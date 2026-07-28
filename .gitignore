@@ -1,0 +1,16 @@
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# outputs of generate/stitch/benchmark, recreate them with the CLI
+/data/
+/out/
+/bench*/
+/diagnostics/
+/*_diag/
+/*.jpg
+/*.png
