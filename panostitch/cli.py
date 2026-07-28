@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import argparse
+import glob
+import os
+import sys
+from typing import List
+
+import cv2
+import numpy as np
+
+from .config import StitchConfig
+from .stitcher import PanoStitcher
+from .synthetic import SCENARIOS, generate
+
+IMG_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp")
+
+
+def load_images(path: str) -> List[np.ndarray]:
+    files = sorted(
+        f for f in glob.glob(os.path.join(path, "*"))
+        if f.lower().endswith(IMG_EXTS)
+    )
+    if not files:
+        sys.exit(f"no images found in {path!r}")
+    imgs = []
+    for f in files:
+        im = cv2.imread(f, cv2.IMREAD_COLOR)
+        if im is None:
+            sys.exit(f"failed to read {f!r}")
+        imgs.append(im)
+    print(f"loaded {len(imgs)} images from {path}")
+    return imgs
+
+
+def _add_stitch_flags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--surface", choices=("spherical", "cylindrical"),
+                   default="spherical")
+    p.add_argument("--detector", choices=("sift", "orb", "akaze"),
+                   default="sift")
+    p.add_argument("--shared-focal", action="store_true")
+    p.add_argument("--no-wave-correct", action="store_true")
+    p.add_argument("--seam-megapix", type=float, default=0.1)
+    p.add_argument("--compose-megapix", type=float, default=-1.0)
+    p.add_argument("--blend-bands", type=int, default=5)
+    p.add_argument("--min-inliers", type=int, default=30)
+    p.add_argument("--diag-dir", default=None,
+                   help="diagnostics output dir (default: <out>_diag)")
+    p.add_argument("--no-diagnostics", action="store_true")
+
+
+def _config_from(args, default_diag: str) -> StitchConfig:
+    return StitchConfig(
+        surface=args.surface,
+        detector=args.detector,
+        shared_focal=args.shared_focal,
+        wave_correct=not args.no_wave_correct,
+        seam_megapix=args.seam_megapix,
+        compose_megapix=args.compose_megapix,
+        blend_bands=args.blend_bands,
+        min_inliers=args.min_inliers,
+        save_diagnostics=not args.no_diagnostics,
+        diag_dir=args.diag_dir or default_diag,
+    )
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(prog="panostitch")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    g = sub.add_parser("generate", help="write a synthetic test dataset")
+    g.add_argument("--scenario", choices=SCENARIOS, required=True)
+    g.add_argument("--out", required=True)
+    g.add_argument("--seed", type=int, default=11)
+
+    s = sub.add_parser("stitch", help="stitch a directory of images")
+    s.add_argument("input", help="directory of overlapping images")
+    s.add_argument("--out", default="panorama.png")
+    _add_stitch_flags(s)
+
+    b = sub.add_parser("benchmark",
+                       help="compare vs cv2.Stitcher and homography chaining")
+    b.add_argument("input")
+    b.add_argument("--out", default="benchmark_out")
+    _add_stitch_flags(b)
+
+    args = ap.parse_args(argv)
+
+    if args.cmd == "generate":
+        paths = generate(args.scenario, args.out, args.seed)
+        print(f"wrote {len(paths)} views + ground_truth.json to {args.out}")
+        return
+
+    if args.cmd == "stitch":
+        images = load_images(args.input)
+        cfg = _config_from(args, os.path.splitext(args.out)[0] + "_diag")
+        result = PanoStitcher(cfg).stitch(images)
+        cv2.imwrite(args.out, result.panorama)
+        r = result.ba_report
+        print(f"\nkept {len(result.topology.kept)} images, "
+              f"rejected {result.topology.rejected or 'none'}")
+        print(f"BA: rms {r.rms_before:.2f}px -> {r.rms_after:.2f}px "
+              f"in {r.iterations} iterations (converged={r.converged})")
+        print("\n" + result.timer.table())
+        print(f"\npanorama ({result.panorama.shape[1]}x"
+              f"{result.panorama.shape[0]}) -> {args.out}")
+        if cfg.save_diagnostics:
+            print(f"diagnostics -> {cfg.diag_dir}/")
+        return
+
+    if args.cmd == "benchmark":
+        from .benchmark import run_benchmark
+        cfg = _config_from(args, os.path.join(args.out, "diag"))
+        run_benchmark(args.input, args.out, cfg)
+
+
+if __name__ == "__main__":
+    main()
