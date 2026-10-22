@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Panostitch
+Comment=Align and stitch fisheye panorama images
+Exec=env MPLCONFIGDIR=/tmp/panostitch-mplconfig /home/des/panostitch-venv/bin/python -m panostitch gui
+Icon=panostitch
+Path=/home/des/Panostitch
+Terminal=false
+StartupNotify=true
+Categories=Graphics;Photography;
