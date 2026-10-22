@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from typing import List
+from typing import Callable, List
 
 import cv2
 import numpy as np
@@ -33,7 +33,10 @@ def descriptor_norm(cfg: StitchConfig) -> int:
     return cv2.NORM_L2 if cfg.detector == "sift" else cv2.NORM_HAMMING
 
 
-def detect_features(images: List[np.ndarray], cfg: StitchConfig) -> List[ImageFeatures]:
+def detect_features(
+        images: List[np.ndarray], cfg: StitchConfig,
+        progress: Callable[[int, int], None] | None = None,
+        ) -> List[ImageFeatures]:
     det = _build_detector(cfg)
     out: List[ImageFeatures] = []
     for idx, img in enumerate(images):
@@ -50,6 +53,8 @@ def detect_features(images: List[np.ndarray], cfg: StitchConfig) -> List[ImageFe
                 ImageFeatures(idx, (w, h), np.zeros((0, 2), np.float32),
                               np.zeros((0, 1), np.float32), np.zeros(0, np.float32))
             )
+            if progress:
+                progress(idx + 1, len(images))
             continue
         pts = np.array([kp.pt for kp in kps], dtype=np.float32) / scale
         resp = np.array([kp.response for kp in kps], dtype=np.float32)
@@ -58,4 +63,6 @@ def detect_features(images: List[np.ndarray], cfg: StitchConfig) -> List[ImageFe
             keep = np.argsort(-resp)[: cfg.max_features]
             pts, desc, resp = pts[keep], desc[keep], resp[keep]
         out.append(ImageFeatures(idx, (w, h), pts, desc, resp))
+        if progress:
+            progress(idx + 1, len(images))
     return out

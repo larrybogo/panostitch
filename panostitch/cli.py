@@ -84,6 +84,12 @@ def main(argv=None) -> None:
     b.add_argument("--out", default="benchmark_out")
     _add_stitch_flags(b)
 
+    ui = sub.add_parser("gui", help="start the local visual test bench")
+    ui.add_argument("--host", default="127.0.0.1")
+    ui.add_argument("--port", type=int, default=8765)
+    ui.add_argument("--path", default="")
+    ui.add_argument("--no-browser", action="store_true")
+
     args = ap.parse_args(argv)
 
     if args.cmd == "generate":
@@ -112,6 +118,11 @@ def main(argv=None) -> None:
         from .benchmark import run_benchmark
         cfg = _config_from(args, os.path.join(args.out, "diag"))
         run_benchmark(args.input, args.out, cfg)
+        return
+
+    if args.cmd == "gui":
+        from .gui import launch
+        launch(args.host, args.port, args.path, not args.no_browser)
 
 
 if __name__ == "__main__":

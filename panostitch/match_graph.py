@@ -82,3 +82,18 @@ def edge_homography(topo: PanoramaTopology, a: int, b: int) -> np.ndarray:
     if (b, a) in topo.edges:
         return np.linalg.inv(topo.edges[(b, a)].H)
     raise KeyError(f"no edge between {a} and {b}")
+
+
+def edge_rotation(topo: PanoramaTopology, a: int, b: int) -> np.ndarray:
+    """Return the ray rotation mapping image b rays into image a rays."""
+    if (a, b) in topo.edges:
+        rotation = topo.edges[(a, b)].R
+        if rotation is None:
+            raise KeyError(f"edge {a}-{b} has no ray rotation")
+        return rotation
+    if (b, a) in topo.edges:
+        rotation = topo.edges[(b, a)].R
+        if rotation is None:
+            raise KeyError(f"edge {b}-{a} has no ray rotation")
+        return rotation.T
+    raise KeyError(f"no edge between {a} and {b}")

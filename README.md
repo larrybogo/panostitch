@@ -68,6 +68,22 @@ python -m panostitch benchmark examples/boat --out bench_out
 python -m panostitch generate --scenario handheld --out data/handheld
 ```
 
+## Visual test bench
+
+The local browser test bench mirrors the first PTGui workflow: load a folder
+and review thumbnails, remove unwanted images from the current project, enter
+the lens projection, focal length and crop factor, align the selected images,
+then create a panorama preview. Removing an image only excludes it from the
+current run; it does not delete the source file.
+
+```bash
+python -m panostitch gui --path "/path/to/images"
+```
+
+It listens on `http://127.0.0.1:8765/` and does not upload images. The lens
+profile is recorded in the run configuration; the full fisheye ray model is
+still a separate calibration step in the engine.
+
 If you would rather have it on your path, `pip install -e .` gives you a
 `panostitch` command that takes exactly the same subcommands.
 

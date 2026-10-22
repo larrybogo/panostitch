@@ -6,8 +6,10 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from .detector import ImageFeatures
+from .config import StitchConfig
+from .fisheye import focal_pixels, lens_center
 from .geometry import make_K, project_to_so3
-from .match_graph import PanoramaTopology, edge_homography
+from .match_graph import PanoramaTopology, edge_homography, edge_rotation
 
 
 @dataclasses.dataclass
@@ -16,10 +18,19 @@ class Camera:
     size: Tuple[int, int]
     focal: float
     R: np.ndarray
+    projection: str = "pinhole"
+    center: Optional[Tuple[float, float]] = None
+    fisheye_factor: float = -0.5
 
     @property
     def K(self) -> np.ndarray:
-        return make_K(self.focal, self.size[0], self.size[1])
+        if self.center is None:
+            return make_K(self.focal, self.size[0], self.size[1])
+        return np.array([
+            [self.focal, 0.0, self.center[0]],
+            [0.0, self.focal, self.center[1]],
+            [0.0, 0.0, 1.0],
+        ])
 
 
 def _centred(H: np.ndarray, size_i: Tuple[int, int],
@@ -61,7 +72,24 @@ def focals_from_homography(Hc: np.ndarray) -> Tuple[Optional[float], Optional[fl
 
 def initialize_cameras(features: List[ImageFeatures],
                        topo: PanoramaTopology,
-                       shared_focal: bool = False) -> Dict[int, Camera]:
+                       cfg: StitchConfig) -> Dict[int, Camera]:
+    if cfg.lens_model == "circular_fisheye":
+        cams: Dict[int, Camera] = {}
+        for k in topo.kept:
+            size = features[k].size
+            cams[k] = Camera(
+                index=k, size=size,
+                focal=focal_pixels(size, cfg.fisheye_horizontal_fov_deg),
+                R=np.eye(3), projection="circular_fisheye",
+                center=lens_center(size, cfg.lens_shift_long_pct,
+                                   cfg.lens_shift_short_pct),
+                fisheye_factor=cfg.fisheye_factor,
+            )
+        for parent, child in topo.tree_edges:
+            cams[child].R = cams[parent].R @ edge_rotation(
+                topo, parent, child)
+        return cams
+
     votes: Dict[int, List[float]] = {k: [] for k in topo.kept}
     for (a, b), pm in topo.edges.items():
         Hc = _centred(pm.H, features[a].size, features[b].size)
@@ -78,7 +106,7 @@ def initialize_cameras(features: List[ImageFeatures],
     cams: Dict[int, Camera] = {}
     for k in topo.kept:
         w, h = features[k].size
-        if shared_focal and global_med is not None:
+        if cfg.shared_focal and global_med is not None:
             f = global_med
         elif votes[k]:
             f = float(np.median(votes[k]))
