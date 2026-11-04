@@ -19,6 +19,37 @@ material, but I had the LLM organize it into sections and fix my grammar,
 so the wording you are reading has been cleaned up rather than written
 cold.
 
+## Project goal
+
+The current goal is a dependable 360-degree workflow for photographs made on
+a level tripod with a nodal panorama head. The main capture is a six-image
+horizontal ring from a calibrated circular-fisheye lens, with optional zenith
+and nadir images for closing the polar gaps. Panostitch should solve that
+known geometry accurately, keep roof beams, furniture, planters and floor
+tiles aligned at the seams, balance exposure between directions, and give the
+photographer a clear Panorama Stitch Map for inspecting and correcting the
+result before export. The editor is intentionally designed around this
+repeatable capture method rather than treating every set as an unconstrained
+handheld panorama.
+
+## To do before making the repository public
+
+This project is private while the release is being prepared. Before changing
+the repository visibility, I plan to:
+
+- [ ] Replace machine-specific paths and personal defaults with portable
+  configuration and launcher instructions.
+- [ ] Scan the complete Git history for credentials, private files, and other
+  material that should not become public.
+- [ ] Verify the licenses for the code, sample images, dependencies, and any
+  bundled assets.
+- [ ] Add basic contribution and security guidance for public users.
+- [ ] Review the README wording, including the project description and the
+  disclosure about development assistance.
+
+Project name and domain registration will be decided separately, after the
+name has been settled and before the public launch.
+
 What matters to me is that the interesting parts are written out here
 rather than called into a library. The bundle adjuster, the max-flow solver
 behind the graph cut seams, the gain compensation solve and the multi-band
