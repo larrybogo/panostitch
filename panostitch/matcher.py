@@ -9,8 +9,8 @@ import numpy as np
 
 from .config import StitchConfig
 from .detector import ImageFeatures, descriptor_norm
-from .fisheye import (focal_pixels, lens_center, pixels_to_rays,
-                      ransac_rotation)
+from .fisheye import (crop_radius, focal_pixels, lens_center, pixels_to_rays,
+                      kabsch_rotation, ransac_rotation)
 
 
 @dataclasses.dataclass
@@ -25,6 +25,85 @@ class PairMatch:
     # For a fisheye lens this maps rays in image j to rays in image i.  H is
     # retained for the pinhole path and for diagnostic overlays.
     R: Optional[np.ndarray] = None
+    # Manual points are stored first in pts_i/pts_j so the bundle adjustment
+    # can give them a deliberate constraint weight without changing the UI
+    # representation of the pair.
+    manual_count: int = 0
+
+
+def _curate_inliers(
+        fi: ImageFeatures, fj: ImageFeatures,
+        ii: np.ndarray, jj: np.ndarray, inlier_mask: np.ndarray,
+        manual: List[Tuple[float, float, float, float]],
+        cfg: StitchConfig) -> np.ndarray:
+    """Keep accurate, well-spread observations for camera optimization.
+
+    RANSAC answers only whether a match agrees with the camera model.  It does
+    not answer whether the match is a useful, distinctive point.  Returning
+    every inlier lets a textured plant or a repeated tile edge dominate the
+    bundle adjustment and fills the editor with near-duplicates.  Rank the
+    automatic inliers by the detector's corner-aware quality score, keep every
+    manual point, and enforce a small separation in both source images.
+    """
+    positions = np.flatnonzero(inlier_mask)
+    if len(positions) <= 1:
+        return positions
+
+    auto_positions = positions[positions < len(ii)]
+    if fi.reliability is not None and fj.reliability is not None:
+        clean = ((fi.reliability[ii[auto_positions]] >= 0.70)
+                 & (fj.reliability[jj[auto_positions]] >= 0.70))
+        auto_positions = auto_positions[clean]
+    manual_positions = positions[positions >= len(ii)]
+    chosen: List[int] = [int(index) for index in manual_positions]
+
+    # Coordinates are full-resolution image coordinates even when detection
+    # ran on a reduced working image.
+    chosen_i: List[np.ndarray] = []
+    chosen_j: List[np.ndarray] = []
+    manual_arr = np.asarray(manual, dtype=np.float64).reshape(-1, 4) if manual else np.zeros((0, 4))
+    for position in manual_positions:
+        manual_index = int(position - len(ii))
+        if 0 <= manual_index < len(manual_arr):
+            chosen_i.append(manual_arr[manual_index, 0:2])
+            chosen_j.append(manual_arr[manual_index, 2:4])
+
+    if len(auto_positions):
+        quality = (fi.responses[ii[auto_positions]].astype(np.float64)
+                   + fj.responses[jj[auto_positions]].astype(np.float64)) * 0.5
+        order = auto_positions[np.argsort(-quality)]
+    else:
+        order = np.zeros(0, dtype=int)
+
+    width_i, height_i = fi.size
+    width_j, height_j = fj.size
+    min_distance = max(18.0, 0.018 * min(
+        min(width_i, height_i), min(width_j, height_j)))
+    max_points = min(
+        int(cfg.max_matches_per_edge),
+        max(int(cfg.min_inliers) * 2, 80),
+    )
+
+    def is_separate(point_i: np.ndarray, point_j: np.ndarray) -> bool:
+        if not chosen_i:
+            return True
+        distances_i = [float(np.linalg.norm(point_i - other)) for other in chosen_i]
+        distances_j = [float(np.linalg.norm(point_j - other)) for other in chosen_j]
+        return all(a >= min_distance and b >= min_distance
+                   for a, b in zip(distances_i, distances_j))
+
+    for position in order:
+        if len(chosen) >= max_points:
+            break
+        point_i = fi.keypoints[ii[position]].astype(np.float64)
+        point_j = fj.keypoints[jj[position]].astype(np.float64)
+        if not is_separate(point_i, point_j):
+            continue
+        chosen.append(int(position))
+        chosen_i.append(point_i)
+        chosen_j.append(point_j)
+
+    return np.asarray(chosen, dtype=int)
 
 
 def _filtered_matches(fi: ImageFeatures, fj: ImageFeatures,
@@ -75,28 +154,81 @@ def match_pair(fi: ImageFeatures, fj: ImageFeatures,
         src = np.vstack([src, manual_arr[:, 2:4]])
 
     if cfg.lens_model == "circular_fisheye":
-        focal_i = focal_pixels(fi.size, cfg.fisheye_horizontal_fov_deg)
-        focal_j = focal_pixels(fj.size, cfg.fisheye_horizontal_fov_deg)
+        crop_i = crop_radius(fi.size, cfg.fisheye_crop_diameter_px,
+                             cfg.fisheye_crop_reference_height_px)
+        crop_j = crop_radius(fj.size, cfg.fisheye_crop_diameter_px,
+                             cfg.fisheye_crop_reference_height_px)
+        focal_i = focal_pixels(fi.size, cfg.fisheye_horizontal_fov_deg,
+                               cfg.fisheye_factor, crop_i)
+        focal_j = focal_pixels(fj.size, cfg.fisheye_horizontal_fov_deg,
+                               cfg.fisheye_factor, crop_j)
         center_i = lens_center(fi.size, cfg.lens_shift_long_pct,
                                 cfg.lens_shift_short_pct)
         center_j = lens_center(fj.size, cfg.lens_shift_long_pct,
                                 cfg.lens_shift_short_pct)
         dst_rays, dst_valid = pixels_to_rays(
-            dst, fi.size, focal_i, center_i, cfg.fisheye_factor)
+            dst, fi.size, focal_i, center_i, cfg.fisheye_factor,
+            (cfg.fisheye_a, cfg.fisheye_b, cfg.fisheye_c), crop_i)
         src_rays, src_valid = pixels_to_rays(
-            src, fj.size, focal_j, center_j, cfg.fisheye_factor)
+            src, fj.size, focal_j, center_j, cfg.fisheye_factor,
+            (cfg.fisheye_a, cfg.fisheye_b, cfg.fisheye_c), crop_j)
         valid = dst_valid & src_valid
         if int(valid.sum()) < 4:
             return None
-        R, rotation_mask = ransac_rotation(
-            src_rays[valid], dst_rays[valid],
-            threshold_deg=cfg.fisheye_ransac_threshold_deg,
-            seed=cfg.seed + fi.index * 1009 + fj.index,
-        )
-        if R is None:
-            return None
+        valid_indices = np.flatnonzero(valid)
+        manual_indices = np.arange(len(ii), len(src), dtype=int)
+        valid_manual_indices = manual_indices[valid[manual_indices]]
+        # Reject matches whose local patch is foliage or sky before estimating
+        # the rotation.  A repeated leaf texture can pass RANSAC, but it is a
+        # poor camera constraint; the user wants tile joins, rims, and frame
+        # corners.  Explicit manual points remain eligible regardless of the
+        # appearance score.
+        reliable = np.ones(len(src), dtype=bool)
+        if fi.reliability is not None and fj.reliability is not None:
+            reliable[:len(ii)] = (
+                (fi.reliability[ii] >= 0.70)
+                & (fj.reliability[jj] >= 0.70))
+        reliable[manual_indices] = True
+        reliable_valid = valid & reliable
+        if int(reliable_valid.sum()) >= 3:
+            valid_indices = np.flatnonzero(reliable_valid)
+            valid_manual_indices = manual_indices[reliable_valid[manual_indices]]
+        else:
+            # Keep the edge diagnosable when a very narrow overlap has fewer
+            # than three clean automatic corners; the final curation still
+            # prefers the clean observations.
+            valid_indices = np.flatnonzero(valid)
+            valid_manual_indices = manual_indices[valid[manual_indices]]
+        if len(valid_manual_indices) >= 3:
+            # Manual correspondences are user evidence, not ordinary feature
+            # candidates.  Use them to establish the rotation, then retain
+            # every manual point in the observation set for bundle adjustment.
+            # Automatic points are admitted only when they agree with that
+            # manually anchored rotation.
+            R = kabsch_rotation(src_rays[valid_manual_indices],
+                                dst_rays[valid_manual_indices])
+            errors = np.zeros(len(valid_indices), dtype=np.float64)
+            errors = np.arccos(np.clip(
+                np.sum((src_rays[valid_indices] @ R.T)
+                       * dst_rays[valid_indices], axis=1), -1.0, 1.0))
+            rotation_mask = errors <= np.deg2rad(
+                cfg.fisheye_ransac_threshold_deg)
+            manual_positions = np.searchsorted(valid_indices,
+                                                valid_manual_indices)
+            rotation_mask[manual_positions] = True
+        else:
+            R, rotation_mask = ransac_rotation(
+                src_rays[valid_indices], dst_rays[valid_indices],
+                threshold_deg=cfg.fisheye_ransac_threshold_deg,
+                seed=cfg.seed + fi.index * 1009 + fj.index,
+            )
+            if R is None:
+                return None
+            manual_positions = np.searchsorted(valid_indices,
+                                                valid_manual_indices)
+            rotation_mask[manual_positions] = True
         mask = np.zeros(len(src), dtype=bool)
-        mask[np.flatnonzero(valid)] = rotation_mask
+        mask[valid_indices] = rotation_mask
         # Keep a homography only as a visualization aid.  It is not used to
         # initialize or warp circular-fisheye cameras.
         if int(mask.sum()) >= 4:
@@ -131,11 +263,16 @@ def match_pair(fi: ImageFeatures, fj: ImageFeatures,
     if H is not None and abs(np.linalg.det(H)) < 1e-8:
         return None
 
+    selected = _curate_inliers(fi, fj, ii, jj, inl, manual, cfg)
+    if len(selected) < 4:
+        return None
+
     return PairMatch(
         i=fi.index, j=fj.index, H=H,
-        pts_i=dst[inl].astype(np.float32),
-        pts_j=src[inl].astype(np.float32),
+        pts_i=dst[selected].astype(np.float32),
+        pts_j=src[selected].astype(np.float32),
         num_raw=num_raw, confidence=conf, R=R,
+        manual_count=min(len(manual), len(selected)),
     )
 
 
@@ -146,15 +283,58 @@ def match_all_pairs(
         ) -> List[PairMatch]:
     out: List[PairMatch] = []
     combinations = list(itertools.combinations(range(len(features)), 2))
+    known_layout = (cfg.capture_layout == "ring6_zenith_nadir"
+                    and len(features) in (6, 8))
+
+    def layout_compatible(pm: PairMatch) -> bool:
+        """Reject a geometrically plausible but layout-impossible edge.
+
+        Repeated tiles and leaves can create a valid-looking pure rotation at
+        the wrong angular separation.  The known ring order gives us a safe
+        test: two ring images must differ by the corresponding multiple of
+        the 60-degree step, with no pitch/roll component.  Polar views are
+        left to their normal ray fit because their yaw phase is not known in
+        advance.
+        """
+        if not known_layout or pm.R is None:
+            return True
+        if pm.i >= 6 or pm.j >= 6:
+            # A ring-to-pole rotation must turn the source optical axis onto
+            # the ring's horizontal plane.  The sign distinguishes zenith
+            # from nadir, but both are valid here; the constrained bundle
+            # stage will determine the pole yaw from all of its observations.
+            if pm.i < 6:
+                return abs(float(pm.R[1, 2])) >= np.cos(np.radians(20.0))
+            return abs(float(pm.R[2, 1])) >= np.cos(np.radians(20.0))
+        delta_index = (pm.j - pm.i) % 6
+        if delta_index > 3:
+            delta_index -= 6
+        expected = np.radians(cfg.ring_step_deg * delta_index)
+        measured = float(np.arctan2(pm.R[0, 2], pm.R[2, 2]))
+        yaw_error = abs(float(np.arctan2(
+            np.sin(measured - expected), np.cos(measured - expected))))
+        # The y-axis remains vertical for the level ring.  A few degrees of
+        # estimator noise is harmless, but a false match with a large tilt is
+        # precisely the kind of point set that caused the previous ghosting.
+        level_error = float(np.arccos(np.clip(pm.R[1, 1], -1.0, 1.0)))
+        return (yaw_error <= np.radians(10.0)
+                and level_error <= np.radians(6.0))
+
     for pair_number, (a, b) in enumerate(combinations, 1):
         points = (manual_points or {}).get((a, b), [])
         pm = match_pair(features[a], features[b], cfg, points)
+        ring_adjacent = (known_layout and a < 6 and b < 6
+                         and ((b - a) % 6 in (1, 5)))
+        polar_pair = known_layout and (a >= 6 or b >= 6) and not (a >= 6 and b >= 6)
         if (pm is None and cfg.lens_model == "circular_fisheye"
-                and a == 0 and b == len(features) - 1):
+                and (ring_adjacent or polar_pair
+                     or (a == 0 and b == len(features) - 1))):
             # The first/last views overlap across the equirectangular seam.
-            # Give that one ring-closing edge a wider descriptor gate and a
-            # lower floor; the ray RANSAC still rejects geometrically false
-            # matches before the edge can enter the graph.
+            # The same wider gate is useful for the narrow ring-to-pole bands
+            # and for adjacent ring views whose overlap is mostly at the
+            # portrait-frame edge.  The layout compatibility test above still
+            # rejects geometrically false rotations before they enter the
+            # graph.
             relaxed = dataclasses.replace(
                 cfg, ratio=max(cfg.ratio, 0.85), mutual_check=False,
                 min_inliers=min(cfg.min_inliers, 8),
@@ -162,7 +342,7 @@ def match_all_pairs(
                     cfg.fisheye_ransac_threshold_deg, 8.0),
             )
             pm = match_pair(features[a], features[b], relaxed, points)
-        if pm is not None:
+        if pm is not None and layout_compatible(pm):
             out.append(pm)
         if progress:
             progress(pair_number, len(combinations))

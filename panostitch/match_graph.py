@@ -36,7 +36,8 @@ def _components(n: int, pairs: List[PairMatch]) -> List[List[int]]:
     return sorted(comps.values(), key=len, reverse=True)
 
 
-def build_topology(num_images: int, pairs: List[PairMatch]) -> PanoramaTopology:
+def build_topology(num_images: int, pairs: List[PairMatch],
+                   require_all: bool = False) -> PanoramaTopology:
     if not pairs:
         raise ValueError("no verified pairwise matches - cannot build a panorama")
 
@@ -45,6 +46,14 @@ def build_topology(num_images: int, pairs: List[PairMatch]) -> PanoramaTopology:
     if len(kept) < 2:
         raise ValueError("largest connected component has fewer than 2 images")
     rejected = sorted(set(range(num_images)) - set(kept))
+    if rejected and require_all:
+        labels = ", ".join(str(index + 1) for index in rejected)
+        raise ValueError(
+            "Images " + labels +
+            " are not connected to the global panorama graph. "
+            "Panostitch will not silently omit uploaded images; add reliable "
+            "control points for those image pairs and align again."
+        )
     kept_set = set(kept)
 
     edges = {(pm.i, pm.j): pm for pm in pairs

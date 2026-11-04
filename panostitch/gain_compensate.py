@@ -25,6 +25,9 @@ def _overlap_slices(wa: WarpedImage, wb: WarpedImage):
 def compute_gains(warped: List[WarpedImage],
                   cfg: StitchConfig) -> Dict[int, np.ndarray]:
     n = len(warped)
+    gains = {w.index: np.ones(3) for w in warped}
+    if not cfg.exposure_compensation:
+        return gains
     inv_sn2 = 1.0 / (cfg.gain_sigma_n ** 2)
     inv_sg2 = 1.0 / (cfg.gain_sigma_g ** 2)
 
@@ -52,16 +55,28 @@ def compute_gains(warped: List[WarpedImage],
                 A[c, i, j] -= N * mi[c] * mj[c] * inv_sn2
                 b[c, i] += N * inv_sg2
 
-    gains = {w.index: np.ones(3) for w in warped}
     if not found_overlap:
         return gains
-    for c in range(3):
+    channels = range(3) if cfg.white_balance else (None,)
+    for c in channels:
+        if c is None:
+            # Exposure compensation remains enabled, but the same scalar is
+            # applied to all channels so source colour balance is preserved.
+            channel_matrix = A.sum(axis=0)
+            channel_vector = b.sum(axis=0)
+        else:
+            channel_matrix = A[c]
+            channel_vector = b[c]
         for i in range(n):
-            if A[c, i, i] == 0.0:
-                A[c, i, i], b[c, i] = 1.0, 1.0
-        g = np.linalg.solve(A[c], b[c])
+            if channel_matrix[i, i] == 0.0:
+                channel_matrix[i, i], channel_vector[i] = 1.0, 1.0
+        g = np.linalg.solve(channel_matrix, channel_vector)
         for i, w in enumerate(warped):
-            gains[w.index][c] = float(np.clip(g[i], 0.2, 5.0))
+            value = float(np.clip(g[i], 0.2, 5.0))
+            if c is None:
+                gains[w.index][:] = value
+            else:
+                gains[w.index][c] = value
     return gains
 
 

@@ -7,7 +7,7 @@ import numpy as np
 
 from .detector import ImageFeatures
 from .config import StitchConfig
-from .fisheye import focal_pixels, lens_center
+from .fisheye import crop_radius, focal_pixels, lens_center
 from .geometry import make_K, project_to_so3
 from .match_graph import PanoramaTopology, edge_homography, edge_rotation
 
@@ -21,6 +21,8 @@ class Camera:
     projection: str = "pinhole"
     center: Optional[Tuple[float, float]] = None
     fisheye_factor: float = -0.5
+    fisheye_distortion: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    fisheye_crop_radius: Optional[float] = None
 
     @property
     def K(self) -> np.ndarray:
@@ -31,6 +33,57 @@ class Camera:
             [0.0, self.focal, self.center[1]],
             [0.0, 0.0, 1.0],
         ])
+
+
+def _rot_x(angle: float) -> np.ndarray:
+    c, s = np.cos(angle), np.sin(angle)
+    return np.array([[1.0, 0.0, 0.0],
+                     [0.0, c, -s],
+                     [0.0, s, c]])
+
+
+def _rot_y(angle: float) -> np.ndarray:
+    c, s = np.cos(angle), np.sin(angle)
+    return np.array([[c, 0.0, s],
+                     [0.0, 1.0, 0.0],
+                     [-s, 0.0, c]])
+
+
+def _rot_z(angle: float) -> np.ndarray:
+    c, s = np.cos(angle), np.sin(angle)
+    return np.array([[c, -s, 0.0],
+                     [s, c, 0.0],
+                     [0.0, 0.0, 1.0]])
+
+
+def known_ring_layout(indices, cfg: StitchConfig) -> bool:
+    """Return whether the explicit six-around layout applies.
+
+    A partially loaded eight-image project must not be silently converted into
+    a different geometry.  Six images means exactly the ring; eight means the
+    complete ring plus the two labelled polar images.
+    """
+    ids = set(int(index) for index in indices)
+    if cfg.capture_layout != "ring6_zenith_nadir":
+        return False
+    return ids == set(range(6)) or ids == set(range(8))
+
+
+def layout_rotation(index: int, yaw: float, cfg: StitchConfig,
+                    pitch: float = 0.0, roll: float = 0.0) -> np.ndarray:
+    """Return the level-ring/zenith/nadir pose for one source index.
+
+    ``R`` maps the camera optical axis into world coordinates through its
+    third column.  Thus image 7's optical axis is +Y and image 8's is -Y,
+    while images 1--6 stay exactly on the horizontal ring.
+    """
+    if index < 6:
+        return _rot_y(yaw) @ _rot_x(pitch) @ _rot_z(roll)
+    if index == 6:
+        return _rot_y(yaw) @ _rot_x(-np.pi * 0.5)
+    if index == 7:
+        return _rot_y(yaw) @ _rot_x(np.pi * 0.5)
+    raise ValueError(f"unsupported known-layout image index {index}")
 
 
 def _centred(H: np.ndarray, size_i: Tuple[int, int],
@@ -79,12 +132,38 @@ def initialize_cameras(features: List[ImageFeatures],
             size = features[k].size
             cams[k] = Camera(
                 index=k, size=size,
-                focal=focal_pixels(size, cfg.fisheye_horizontal_fov_deg),
+                focal=focal_pixels(
+                    size, cfg.fisheye_horizontal_fov_deg,
+                    cfg.fisheye_factor,
+                    crop_radius(size, cfg.fisheye_crop_diameter_px,
+                                cfg.fisheye_crop_reference_height_px)),
                 R=np.eye(3), projection="circular_fisheye",
                 center=lens_center(size, cfg.lens_shift_long_pct,
                                    cfg.lens_shift_short_pct),
                 fisheye_factor=cfg.fisheye_factor,
+                fisheye_distortion=(cfg.fisheye_a, cfg.fisheye_b,
+                                    cfg.fisheye_c),
+                fisheye_crop_radius=crop_radius(
+                    size, cfg.fisheye_crop_diameter_px,
+                    cfg.fisheye_crop_reference_height_px),
             )
+
+        if known_ring_layout(topo.kept, cfg):
+            # The old initializer propagated rotations along the maximum
+            # spanning tree.  That is a useful generic fallback, but for a
+            # levelled Nodal Ninja it compounds a small error at every seam.
+            # Start from the measured capture geometry instead: 60-degree
+            # level steps around the ring and fixed polar axes.  The optimizer
+            # is allowed to make small yaw corrections later.
+            step = np.radians(cfg.ring_step_deg)
+            for index in topo.kept:
+                yaw = (step * index
+                       + np.radians(cfg.ring_yaw_offsets_deg[index])) \
+                    if index < 6 else np.radians(
+                        cfg.polar_yaw_deg[index - 6]) if index < 8 else 0.0
+                cams[index].R = layout_rotation(index, yaw, cfg)
+            return cams
+
         for parent, child in topo.tree_edges:
             cams[child].R = cams[parent].R @ edge_rotation(
                 topo, parent, child)

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import itertools
+import dataclasses
 import json
 import mimetypes
 import os
+import pickle
 import shutil
 import subprocess
 import threading
@@ -13,6 +15,7 @@ import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Tuple
 
 import cv2
@@ -20,10 +23,14 @@ import numpy as np
 import copy
 
 from .cli import IMG_EXTS
+from . import __version__
 from .config import StitchConfig
 from .detector import descriptor_norm, detect_features
+from .bundle_adjust import bundle_adjust
+from .match_graph import build_topology
+from .matcher import PairMatch
 from .matcher import match_pair
-from .stitcher import PanoStitcher
+from .stitcher import PanoStitcher, alignment_quality
 
 
 HTML = r"""<!doctype html>
@@ -51,21 +58,29 @@ p { color:var(--muted); margin:5px 0; }
 .dropdown button { display:block; width:100%; text-align:left; color:var(--text);
                    background:transparent; padding:8px 9px; font-weight:500; }
 .dropdown button:hover { background:#303a4a; }
-.assistant-tabs { display:flex; gap:6px; margin-bottom:16px; }
+dialog { width:min(420px, calc(100vw - 32px)); color:var(--text); background:var(--panel);
+         border:1px solid var(--line); border-radius:10px; padding:22px;
+         box-shadow:0 14px 44px #000b; }
+dialog::backdrop { background:#0009; }
+dialog h2 { margin:0 0 10px; }
+dialog p { margin:8px 0; }
+dialog form { display:flex; flex-direction:column; gap:12px; }
+dialog form button { align-self:flex-end; background:#293241; color:var(--text); }
+.assistant-tabs { display:flex; flex-direction:column; gap:6px; margin-bottom:16px; }
 .assistant-tabs button { flex:1; background:#293241; color:var(--text); }
 .assistant-tabs button.active { background:#536783; }
 .step { border-left:3px solid #657997; padding:0 0 14px 12px; margin:0 0 15px; }
 .step-title { font-weight:700; margin-bottom:8px; }
 .step-number { display:inline-grid; place-items:center; width:22px; height:22px;
                margin-right:5px; border-radius:50%; background:#9eafd2; color:#17202e; }
-.setup-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.setup-grid { display:grid; grid-template-columns:1fr; gap:8px; }
 .setup-grid label { font-size:12px; }
 .setup-grid input, .setup-grid select { width:100%; margin-top:4px; padding:7px; color:var(--text);
                                          background:#0d1015; border:1px solid var(--line); border-radius:5px; }
 .setup-note { color:var(--muted); font-size:12px; margin-top:8px; }
-.folder-row { display:flex; gap:6px; align-items:stretch; }
+.folder-row { display:flex; flex-direction:column; gap:6px; align-items:stretch; }
 .folder-row input { min-width:0; flex:1; }
-.folder-button { flex:0 0 auto; padding:8px 10px; background:#293241; color:var(--text); }
+.folder-button { width:100%; flex:0 0 auto; padding:8px 10px; background:#293241; color:var(--text); }
 .drop-target { margin-top:7px; padding:9px; border:1px dashed #657997; border-radius:6px;
                color:var(--muted); text-align:center; font-size:12px; }
 .drop-target.dragover { border-color:var(--good); background:#183226; color:var(--text); }
@@ -73,16 +88,24 @@ p { color:var(--muted); margin:5px 0; }
 .progress-actions button { background:#293241; color:var(--text); padding:7px 12px; }
 .advanced-panel { display:none; }
 .advanced-panel.visible { display:block; }
+.settings-group { margin-top:14px; padding-top:10px; border-top:1px solid var(--line); }
+.settings-group summary { cursor:pointer; color:var(--text); font-weight:700; margin-bottom:9px; }
+.settings-group label { margin-top:7px; font-size:12px; }
+.settings-group input:not([type="checkbox"]) { margin-top:4px; padding:7px; }
+.check-label { display:flex; align-items:center; gap:7px; color:var(--text) !important; }
+.check-label input { width:auto; margin:0; accent-color:var(--good); }
+.settings-note { font-size:12px; line-height:1.35; }
 .assistant-panel.hidden { display:none; }
-main { display:grid; grid-template-columns:360px 1fr; min-height:calc(100vh - 76px); }
-aside { padding:18px; border-right:1px solid var(--line); background:#14181f; }
-section { padding:18px; min-width:0; }
+.result-panel[hidden] { display:none; }
+main { display:block; min-height:calc(100vh - 76px); }
+aside { padding:10px; border-right:1px solid var(--line); background:#14181f; }
+section { padding:18px 24px 32px; min-width:0; }
 label { display:block; color:var(--muted); margin:0 0 6px; }
 input { width:100%; padding:10px; color:var(--text); background:#0d1015; border:1px solid var(--line); border-radius:6px; }
 button { cursor:pointer; color:#07120b; background:var(--good); border:0; border-radius:6px; padding:10px 13px; font-weight:700; }
 button:disabled { cursor:default; opacity:.5; }
-#run { margin-top:12px; width:100%; }
-#status { margin-top:14px; padding:10px; border:1px solid var(--line); border-radius:6px; white-space:pre-wrap; }
+#run { margin-top:12px; width:auto; }
+#status { margin-top:10px; padding:6px 0; border:0; color:var(--muted); white-space:pre-wrap; }
 #progressModal { display:none; position:fixed; inset:0; z-index:20; align-items:center;
                 justify-content:center; background:#0009; }
 #progressModal.visible { display:flex; }
@@ -93,7 +116,7 @@ button:disabled { cursor:default; opacity:.5; }
 .progress-track { height:14px; overflow:hidden; background:#0b0e13; border:1px solid var(--line); border-radius:8px; }
 .progress-fill { width:0%; height:100%; background:var(--good); transition:width .2s ease; }
 .progress-meta { display:flex; justify-content:space-between; margin-top:8px; color:var(--muted); }
-.summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:14px; }
+.summary { display:none !important; }
 .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
 .card b { display:block; font-size:21px; margin-top:4px; }
 .muted { color:var(--muted); }
@@ -106,14 +129,68 @@ button:disabled { cursor:default; opacity:.5; }
 .pair.selected { outline:2px solid white; }
 .viewer { background:#090b0e; border:1px solid var(--line); border-radius:8px; padding:8px; text-align:center; min-height:160px; }
 .viewer img { max-width:100%; max-height:62vh; object-fit:contain; }
+#panoPanel .viewer { padding:0; }
+#panoPanel .viewer img { display:block; width:100%; max-width:none; max-height:none; height:auto; object-fit:contain; }
+.pano-editor-shell { display:grid; grid-template-columns:minmax(0,1fr) 280px; gap:12px; align-items:start; }
+.pano-editor-sidebar { background:#14181f; border:1px solid var(--line); border-radius:8px; padding:8px; align-self:start; }
+.pano-editor-sidebar details { border:1px solid var(--line); border-radius:6px; margin-bottom:8px; background:#202631; }
+.pano-editor-sidebar details:last-child { margin-bottom:0; }
+.pano-editor-sidebar summary { cursor:pointer; padding:9px 10px; color:var(--text); font-weight:700; }
+.pano-editor-sidebar .pano-settings-body { padding:2px 10px 10px; }
+.pano-editor-sidebar label { margin-top:8px; font-size:12px; }
+.pano-editor-sidebar label:first-child { margin-top:2px; }
+.pano-editor-sidebar input[type="range"] { width:100%; padding:0; accent-color:var(--good); }
+.pano-range { display:grid; grid-template-columns:minmax(0,1fr) 54px; gap:8px; align-items:center; margin-top:4px; }
+.pano-range output { padding:6px 7px; color:var(--text); background:#0d1015; border:1px solid var(--line); border-radius:5px; text-align:center; font-variant-numeric:tabular-nums; }
+.pano-editor-sidebar .check-label { display:flex; gap:7px; align-items:center; color:var(--text); }
+.pano-editor-sidebar .check-label input { width:auto; }
+.pano-editor-sidebar .settings-note { font-size:11px; line-height:1.35; }
+@media (max-width:900px) { .pano-editor-shell { grid-template-columns:1fr; } .pano-editor-sidebar { max-height:none; } }
 .viewer .empty { padding:70px 10px; color:var(--muted); }
 .source-status { color:var(--muted); margin:0 0 10px; }
-.source-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
-.source-card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px; }
-.source-card img { display:block; width:100%; height:120px; object-fit:contain; background:#090b0e; border-radius:5px; }
-.source-card b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:7px; }
-.source-card small { color:var(--muted); }
-.source-remove { width:100%; margin-top:7px; padding:6px 8px; background:#3a2530; color:#ffd8df; }
+.inline-project-controls { max-width:900px; margin:0 0 18px; }
+.inline-project-controls .step { border-left:0; border-top:1px solid var(--line); padding:14px 0; margin:0; }
+.inline-project-controls #loadStep { border-top:0; }
+.inline-project-controls #loadStep { max-width:760px; }
+.inline-project-controls #loadStep .load-images-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.inline-project-controls #loadStep .load-images-row .step-title { margin:0; }
+.inline-project-controls #loadStep .load-images-row #loadFolder { margin:0 !important; }
+.inline-project-controls #loadStep .load-images-row #folderDrop { margin:0; padding:2px 0; border:0; text-align:left; }
+.path-details { margin-top:8px; }
+.path-details summary { display:inline-block; cursor:pointer; color:var(--muted); font-size:12px; }
+.path-details .folder-row { margin-top:7px; }
+.inline-project-controls #loadStep label { margin-bottom:5px; font-size:12px; }
+.inline-project-controls #loadStep .folder-row { max-width:700px; }
+.inline-project-controls #loadStep .folder-row input { max-width:700px; }
+.inline-project-controls .folder-row { flex-direction:row; align-items:center; }
+.inline-project-controls .folder-row input { flex:1; }
+.inline-project-controls .folder-button { display:none; }
+.inline-project-controls #folderDrop { display:inline-block; width:auto; max-width:100%; margin-top:8px; padding:7px 10px; }
+.inline-project-controls #loadFolder { width:auto !important; margin-top:8px !important; padding:8px 14px; }
+.inline-project-controls .setup-grid { grid-template-columns:repeat(4,minmax(120px,1fr)); }
+.inline-project-controls #alignStep { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.inline-project-controls #alignStep .step-title { flex-basis:100%; margin-bottom:0; }
+.inline-project-controls #alignStep label { flex:1 1 220px; margin:0; }
+.inline-project-controls #alignStep button { width:auto !important; margin-top:0 !important; }
+#setupStep { max-width:1100px; }
+#setupStep .setup-grid { grid-template-columns:repeat(4,minmax(130px,1fr)); }
+#alignStep { display:flex; flex-wrap:wrap; align-items:center; gap:8px; max-width:1100px; }
+#alignStep .step-title { flex-basis:100%; margin-bottom:0; }
+#alignStep button { width:auto !important; margin-top:0 !important; }
+#postAlignActions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; flex:1 1 100%; }
+#postAlignActions label { flex:1 1 220px; }
+.advanced-details { margin:0 0 18px; }
+.advanced-details summary { cursor:pointer; color:var(--muted); padding:8px 0; }
+.inline-advanced { display:block; }
+.inline-project-controls + #setupStep, #status { max-width:900px; }
+.source-grid .viewer.empty { min-height:90px; padding:30px 10px; }
+.source-grid { display:flex; flex-wrap:nowrap; gap:8px; align-items:flex-start; overflow-x:auto; padding:2px 0 8px; }
+.source-card { position:relative; flex:0 0 108px; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:5px; }
+.source-card[draggable="true"] { cursor:grab; }
+.source-card.dragging { opacity:.45; border-color:var(--good); }
+.source-card img { display:block; width:96px; height:112px; object-fit:contain; background:#090b0e; border-radius:4px; }
+.source-number { position:absolute; top:8px; left:8px; min-width:18px; padding:1px 4px; border-radius:3px; background:#fff; color:#111; font-weight:800; line-height:17px; text-align:center; }
+.source-remove { position:absolute; top:5px; right:5px; width:20px; height:20px; margin:0; padding:0; border-radius:50%; background:#3a2530; color:#ffd8df; font-size:16px; line-height:18px; }
 .editor { background:#090b0e; border:1px solid var(--line); border-radius:8px; padding:8px; }
 .editor-help { color:var(--muted); margin:8px 0; }
 .pair-picker { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:10px 0; }
@@ -130,23 +207,62 @@ button:disabled { cursor:default; opacity:.5; }
 .control-stage { position:relative; width:max-content; min-width:100%; }
 .control-stage img { position:relative; display:block; z-index:1; }
 .editor-overlay { position:absolute; inset:0; z-index:2; pointer-events:none; }
-.editor-point { position:absolute; transform:translate(-50%,-50%); min-width:18px;
-                padding:2px 4px; border-radius:3px; background:#19e6a0; color:#07120b;
-                font-size:11px; font-weight:800; text-align:center; pointer-events:none; }
-.editor-point.manual { background:#ffd45c; }
-.editor-point.predicted { background:#70a7ff; color:#07120b; }
+.editor-point { position:absolute; transform:translate(-50%,-50%); width:14px; height:14px;
+                padding:0; border:0; background:transparent;
+                color:#ffe45c; font-family:Arial,sans-serif; font-size:11px;
+                font-weight:700; line-height:14px; text-align:left;
+                text-shadow:0 1px 1px #000; -webkit-font-smoothing:antialiased;
+                pointer-events:auto; cursor:grab; touch-action:none; z-index:4; }
+.editor-point::before { content:"+"; position:absolute; left:50%; top:50%;
+                        transform:translate(-50%,-54%); color:#050505;
+                        font-family:monospace; font-size:15px; line-height:12px;
+                        font-weight:700; text-shadow:0 0 1px #fff, 0 0 2px #fff; }
+.editor-point-label { position:absolute; left:10px; top:50%;
+                      transform:translateY(-50%); white-space:nowrap;
+                      pointer-events:none; }
+.editor-point.manual { color:#19e6a0; cursor:grab; }
+.editor-point.pending { color:#70a7ff; cursor:grab; font-size:11px; }
+.editor-point:active { cursor:grabbing; }
 .editor-sight { position:absolute; display:none; transform:translate(-50%,-50%);
                 color:#fff; font-size:24px; font-weight:900; text-shadow:0 0 3px #000;
                 pointer-events:none; }
+.editor-magnifier { position:absolute; display:none; width:148px; height:148px;
+                    border:2px solid #fff; border-radius:50%; overflow:hidden;
+                    box-shadow:0 2px 12px #000b; background:#111; pointer-events:none; z-index:3; }
+.editor-magnifier canvas { display:block; width:100%; height:100%; }
 .control-tools { display:flex; align-items:center; justify-content:center; gap:8px; margin-top:8px; }
 .control-tools button { padding:6px 10px; background:#293241; color:var(--text); }
 .control-tools span { min-width:58px; text-align:center; color:var(--muted); }
+.editor-actions { display:flex; justify-content:flex-end; margin-top:10px; }
+.editor-actions button { background:var(--good); color:#07120b; padding:8px 14px; font-weight:700; }
 .editor-help { color:var(--muted); margin:8px 0; }
+.editor-topbar { display:flex; align-items:center; gap:12px; padding:0 0 10px; }
+.editor-topbar strong { flex:1; font-size:18px; }
+.editor-topbar button { background:#293241; color:var(--text); padding:7px 11px; }
+.editor-topbar #editorMerge { background:var(--good); color:#07120b; }
+body.editor-page { overflow-y:auto; overflow-x:hidden; }
+body.editor-page header, body.editor-page > main > aside,
+body.editor-page section > :not(#controlEditor) { display:none !important; }
+body.editor-page main { display:block; min-height:100vh; }
+body.editor-page section { min-height:100vh; height:auto; padding:12px 14px; }
+body.editor-page #controlEditor { display:flex; flex-direction:column; min-height:100vh; height:auto; }
+body.editor-page #controlEditor .editor-help { margin:0 0 8px; }
+body.editor-page .pair-picker { margin:4px 0 8px; }
+body.editor-page .image-choice-strip { display:grid; grid-template-columns:repeat(auto-fit,minmax(66px,1fr));
+                                       overflow:visible; padding:2px 0 6px; }
+body.editor-page .image-choice { min-width:0; flex:initial; }
+body.editor-page .image-choice img { width:100%; height:58px; }
+body.editor-page .control-workbench { flex:none; height:calc(100vh - 330px); min-height:360px; }
+body.editor-page .control-pane { display:flex; flex-direction:column; min-height:0; }
+body.editor-page .control-viewport { height:auto; min-height:0; flex:1; overflow:auto; scrollbar-gutter:stable; }
+body.editor-page .control-tools { margin-top:8px; }
 table { border-collapse:collapse; width:100%; margin-top:10px; }
 td { border-bottom:1px solid var(--line); padding:6px 4px; text-align:left; }
 td:first-child { color:var(--muted); width:42%; }
 .ok { color:var(--good); } .fail { color:var(--bad); }
-@media(max-width:900px) { main { grid-template-columns:1fr; } aside { border-right:0; border-bottom:1px solid var(--line); } }
+@media(max-width:900px) {
+  .inline-project-controls .setup-grid { grid-template-columns:1fr 1fr; }
+}
 </style>
 </head>
 <body>
@@ -159,58 +275,84 @@ td:first-child { color:var(--muted); width:42%; }
     <div class="progress-actions"><button id="cancelProgress" type="button" hidden>Cancel</button></div>
   </div>
 </div>
+<dialog id="aboutDialog" aria-labelledby="aboutTitle">
+  <form method="dialog">
+    <h2 id="aboutTitle">About Panostitch</h2>
+    <p>Panostitch visual test bench</p>
+    <p><strong>Version __APP_VERSION__</strong></p>
+    <button type="submit">Close</button>
+  </form>
+</dialog>
 <header>
   <nav class="menu-bar">
     <div class="menu"><button>File</button><div class="dropdown"><button onclick="newProject()">New project</button><button onclick="openProject()">Open project…</button><button onclick="saveProject()">Save project…</button><button onclick="resetView()">Reset view</button></div></div>
-    <div class="menu"><button>Edit</button><div class="dropdown"><button onclick="resetView()">Reset results</button></div></div>
     <div class="menu"><button>View</button><div class="dropdown"><button onclick="viewMode='points';showSelected()">Control points</button><button onclick="viewMode='matches';showSelected()">Match lines</button><button onclick="viewMode='warp';showSelected()">Warped blend</button></div></div>
-    <div class="menu"><button>Images</button><div class="dropdown"><button onclick="document.getElementById('path').focus()">Image folder</button><button onclick="setStatus('Images are loaded from the folder path when Run alignment is pressed.')">Image order</button></div></div>
-    <div class="menu"><button>Mask</button><div class="dropdown"><button onclick="setStatus('No feature mask is enabled in this diagnostic build.')">Feature mask</button></div></div>
-    <div class="menu"><button>Control Points</button><div class="dropdown"><button onclick="document.getElementById('pairList').scrollIntoView()">Pair overlays</button><button onclick="setStatus('Control points are the SIFT correspondences shown in the pair overlays.')">About points</button></div></div>
-    <div class="menu"><button>Tools</button><div class="dropdown"><button onclick="document.getElementById('run').click()">Run alignment</button></div></div>
-    <div class="menu"><button>Project</button><div class="dropdown"><button onclick="setStatus('Lens and crop settings are applied to the next run.')">Project settings</button></div></div>
-    <div class="menu"><button>Help</button><div class="dropdown"><button onclick="setStatus('Enter the lens projection, focal length and crop factor before alignment.')">Lens setup help</button></div></div>
+    <div class="menu"><button>Help</button><div class="dropdown"><button onclick="setStatus('Enter the lens projection, focal length and crop factor before alignment.')">Lens setup help</button><button onclick="showAbout()">About</button></div></div>
   </nav>
-  <h1>Panostitch visual test bench</h1><p>Set the lens profile first, then inspect alignment and panorama results.</p>
+  <h1>Panostitch visual test bench</h1><p>Load images, set the lens profile, then align and inspect the result.</p>
 </header>
 <main>
 <aside>
   <div class="assistant-tabs"><button id="assistantTab" class="active">Project Assistant</button><button id="advancedTab">Advanced</button></div>
   <div id="assistantPanel" class="assistant-panel">
-    <div class="step"><div class="step-title"><span class="step-number">1</span>Load images</div>
-      <label for="path">Image folder</label>
-      <div class="folder-row"><input id="path" spellcheck="false" placeholder="/home/des/Downloads/Sample Pano /6 panos"><button id="chooseFolder" class="folder-button" type="button">Choose…</button></div>
-      <div id="folderDrop" class="drop-target">Drop a folder here, or paste its path above</div>
-      <button id="loadFolder" style="margin-top:8px;width:100%;">Choose folder &amp; load images</button>
+    <div id="loadStep" class="step"><div class="load-images-row"><div class="step-title"><span class="step-number">1</span></div><button id="loadFolder" type="button">Load images…</button><span id="folderDrop" class="drop-target">or drag &amp; drop images here</span></div>
+      <details class="path-details"><summary>Enter a folder path</summary><div class="folder-row"><label for="path">Image folder</label><input id="path" spellcheck="false" placeholder="/home/des/Downloads/Sample Pano /6 panos"><button id="chooseFolder" class="folder-button" type="button">Choose…</button></div></details>
     </div>
-    <div class="step"><div class="step-title"><span class="step-number">2</span>Set up panorama</div>
+    <div id="setupStep" class="step" hidden><div class="step-title"><span class="step-number">2</span>Set up panorama</div>
       <div class="setup-grid">
         <label>Lens projection<select id="lensModel"><option value="circular_fisheye">Circular fisheye</option><option value="full_frame_fisheye">Full-frame fisheye</option><option value="rectilinear">Rectilinear</option></select></label>
-        <label>Focal length (mm)<input id="focalLength" type="number" min="0.1" step="0.1" value="7.5"></label>
-        <label>Crop factor<input id="cropFactor" type="number" min="0.1" step="0.1" value="1.5"></label>
+        <label>Focal length (mm)<input id="focalLength" type="number" min="0.1" step="0.01" value="9.78"></label>
+        <label>Crop factor<input id="cropFactor" type="number" min="0.1" step="0.01" value="1.53"></label>
         <label>Output surface<select id="surface"><option value="spherical">Spherical</option><option value="cylindrical">Cylindrical</option></select></label>
+        <label>Capture layout<select id="captureLayout"><option value="ring6_zenith_nadir">Images 1–6 around · 7 Zenith · 8 Nadir</option><option value="custom">Custom / future layout</option></select></label>
       </div>
       <div id="sensorNote" class="setup-note"></div>
-      <div class="setup-note">Lens values are recorded in the run configuration. The full fisheye ray model is the next calibration step.</div>
     </div>
-    <div class="step"><div class="step-title"><span class="step-number">3</span>Align and preview</div>
-      <button id="run" style="width:100%;">Align images</button>
-      <button id="preview" style="width:100%;margin-top:8px;background:#536783;color:var(--text);" disabled>Control points editor</button>
-      <button id="openViewer" style="width:100%;margin-top:8px;background:#536783;color:var(--text);" disabled>Open in SphereView</button>
-      <label style="margin-top:10px;">Save path<input id="savePath" spellcheck="false" value="/home/des/Pictures/panostitch-panorama.jpg"></label>
-      <button id="save" style="width:100%;margin-top:8px;background:#536783;color:var(--text);" disabled>Save equirectangular image</button>
+    <div id="alignStep" class="step" hidden><div class="step-title"><span class="step-number">3</span>Align images</div>
+      <button id="run">Align images</button>
+      <div id="postAlignActions" hidden>
+        <button id="controlEditorButton" style="background:#536783;color:var(--text);" disabled>Control points editor</button>
+        <button id="mergeImages" style="background:#536783;color:var(--text);" disabled>Merge images</button>
+        <button id="preview" style="background:#536783;color:var(--text);" disabled>Preview</button>
+        <button id="openViewer" style="background:#536783;color:var(--text);" disabled>Open in SphereView</button>
+        <label>Save path<input id="savePath" spellcheck="false" value="/home/des/Pictures/panostitch-panorama.jpg"></label>
+        <button id="save" style="background:#536783;color:var(--text);" disabled>Save equirectangular image</button>
+      </div>
     </div>
   </div>
   <div id="advancedPanel" class="advanced-panel">
     <label>Lowe ratio<input id="ratio" type="number" min="0.5" max="0.99" step="0.01" value="0.75"></label>
     <label style="margin-top:10px;">RANSAC threshold (px)<input id="ransac" type="number" min="0.5" step="0.5" value="3.0"></label>
     <label style="margin-top:10px;">Minimum inliers<input id="minInliers" type="number" min="4" step="1" value="30"></label>
+    <details class="settings-group" open><summary>Blending</summary>
+      <label class="check-label"><input id="exposureCompensation" type="checkbox" checked> Exposure compensation</label>
+      <label class="check-label"><input id="findOptimumSeams" type="checkbox" checked> Find optimum seams</label>
+      <label>Blend bands<input id="blendBands" type="number" min="1" max="10" step="1" value="4"></label>
+      <label class="check-label"><input id="regularizePolarHole" type="checkbox" checked> Regular polar holes</label>
+    </details>
+    <details class="settings-group" open><summary>Tone mapping</summary>
+      <label class="check-label"><input id="toneMapping" type="checkbox" checked> Apply tone mapping</label>
+      <label>Brightness<input id="toneBrightness" type="number" min="-1" max="1" step="0.01" value="0.20"></label>
+      <label>Boost shadows<input id="toneShadows" type="number" min="0" max="1" step="0.01" value="0.18"></label>
+      <label>Reduce highlights<input id="toneHighlights" type="number" min="0" max="1" step="0.01" value="0.12"></label>
+      <label>Compression<input id="toneCompression" type="number" min="0" max="1" step="0.01" value="0.15"></label>
+    </details>
+    <details class="settings-group"><summary>Exposure fusion / white balance</summary>
+      <label class="check-label"><input id="exposureFusion" type="checkbox"> Exposure fusion</label>
+      <label>Fusion brightness<input id="fusionBrightness" type="number" min="0" max="1" step="0.01" value="0.50"></label>
+      <label>Boost shadows (EV)<input id="fusionShadows" type="number" min="-2" max="2" step="0.01" value="0"></label>
+      <label>Reduce highlights (EV)<input id="fusionHighlights" type="number" min="0" max="2" step="0.01" value="0"></label>
+      <label>Fusion sigma<input id="fusionSigma" type="number" min="0.03" max="1" step="0.01" value="0.20"></label>
+      <p class="settings-note">This works on one stitched panorama and adjusts its brightness range; it does not require bracketed HDR source images.</p>
+      <label class="check-label"><input id="whiteBalance" type="checkbox" checked> Automatic white balance</label>
+      <label>Final exposure (EV)<input id="postExposure" type="number" min="-3" max="3" step="0.01" value="0"></label>
+      <label>Saturation<input id="postSaturation" type="number" min="0" max="2" step="0.01" value="1.0"></label>
+    </details>
   </div>
-  <div id="status">Ready.</div>
-  <p style="margin-top:16px">The folder path is read by the local Python process; the browser does not upload your images.</p>
+  <div id="status" hidden>Ready.</div>
 </aside>
 <section>
-  <div class="summary">
+  <div class="summary" hidden>
     <div class="card">Images<b id="images">—</b></div>
     <div class="card">Verified pairs<b id="verified">—</b></div>
     <div class="card">Best inliers<b id="best">—</b></div>
@@ -218,51 +360,153 @@ td:first-child { color:var(--muted); width:42%; }
     <div class="card">Lens<b id="lensProfile">—</b></div>
     <div class="card">Optimizer<b id="optimizer">—</b></div>
   </div>
-  <h3>Source images</h3>
-  <p id="sourceStatus" class="source-status">No images loaded.</p>
-  <div id="sourceImages" class="source-grid"><div class="viewer empty">Choose a folder and click Load images.</div></div>
-  <div class="toolbar"><strong>Pair overlays</strong><span id="viewHint" class="muted">green = RANSAC inlier, red = rejected mutual match</span><button id="matchesMode">Match lines</button><button id="warpMode">Warped blend</button><button id="controlMode">Control points</button></div>
-  <div id="pairList"></div>
-  <div class="viewer"><div id="viewerEmpty" class="empty">Run a folder to view match overlays.</div><img id="viewerImg" hidden></div>
-  <table id="pairTable" hidden></table>
+  <h3 id="sourceHeading" hidden>Source images</h3>
+  <p id="sourceStatus" class="source-status" hidden>No images loaded.</p>
+  <div id="sourceImages" class="source-grid" hidden><div class="viewer empty">Choose a folder and click Load images.</div></div>
+  <div id="alignmentResults" class="result-panel" hidden>
+    <div class="toolbar"><strong>Pair overlays</strong><span id="viewHint" class="muted">green = RANSAC inlier, red = rejected mutual match</span><button id="matchesMode">Match lines</button><button id="warpMode">Warped blend</button><button id="controlMode">Control points</button></div>
+    <div id="pairList"></div>
+    <div class="viewer"><div id="viewerEmpty" class="empty">Run a folder to view match overlays.</div><img id="viewerImg" hidden></div>
+    <table id="pairTable" hidden></table>
+  </div>
   <div id="controlEditor" hidden>
+    <div class="editor-topbar"><button id="editorBack" type="button">← Project</button><strong>Control points editor</strong></div>
     <h3>Manual control points</h3>
-    <p class="editor-help">Choose any image number on each side, including 6 → 1. Detected inlier points are numbered in both views. Zoom stays synchronized; pan each image independently with its scrollbars. Click a point on the left, then accept or correct the predicted point on the right.</p>
+    <p class="editor-help">Choose any image number on each side. Detected inlier points are numbered in both views. Zoom stays synchronized; pan each image independently with its scrollbars. Click the exact feature on the left, then click the exact matching feature on the right to save it as M1, M2, and so on. No automatic right-side guess is used. A click never moves a point; drag only after moving the pointer at least 5 pixels.</p>
     <div class="pair-picker">
       <div><strong>Left image</strong><div id="editorLeftChoices" class="image-choice-strip"></div></div>
       <div><strong>Right image</strong><div id="editorRightChoices" class="image-choice-strip"></div></div>
     </div>
     <div class="control-workbench">
-      <div class="control-pane"><div id="editorLeftLabel" class="control-pane-title">Left image</div><div id="editorLeftViewport" class="control-viewport"><div id="editorLeftStage" class="control-stage"><img id="editorLeftImg"><div id="editorLeftOverlay" class="editor-overlay"><span id="editorLeftSight" class="editor-sight">×</span></div></div></div></div>
-      <div class="control-pane"><div id="editorRightLabel" class="control-pane-title">Right image</div><div id="editorRightViewport" class="control-viewport"><div id="editorRightStage" class="control-stage"><img id="editorRightImg"><div id="editorRightOverlay" class="editor-overlay"><span id="editorRightSight" class="editor-sight">×</span></div></div></div></div>
+      <div class="control-pane"><div id="editorLeftLabel" class="control-pane-title">Left image</div><div id="editorLeftViewport" class="control-viewport"><div id="editorLeftStage" class="control-stage"><img id="editorLeftImg"><div id="editorLeftOverlay" class="editor-overlay"><span id="editorLeftSight" class="editor-sight">×</span></div><div id="editorLeftMagnifier" class="editor-magnifier"><canvas width="148" height="148"></canvas></div></div></div></div>
+      <div class="control-pane"><div id="editorRightLabel" class="control-pane-title">Right image</div><div id="editorRightViewport" class="control-viewport"><div id="editorRightStage" class="control-stage"><img id="editorRightImg"><div id="editorRightOverlay" class="editor-overlay"><span id="editorRightSight" class="editor-sight">×</span></div><div id="editorRightMagnifier" class="editor-magnifier"><canvas width="148" height="148"></canvas></div></div></div></div>
     </div>
     <div class="control-tools"><button id="zoomOut">−</button><span id="zoomLabel">Fit</span><button id="zoomIn">+</button><button id="zoomFit">Fit</button></div>
+    <div class="editor-actions"><button id="editorMerge" type="button" disabled>Merge images</button></div>
     <p id="editorStatus" class="editor-help">No manual points added.</p>
   </div>
-  <h3>Panorama</h3>
-  <div class="viewer"><div id="panoEmpty" class="empty">An initial panorama will appear here after alignment.</div><img id="panoImg" hidden></div>
+  <div id="panoPanel" class="result-panel" hidden>
+    <div class="toolbar"><strong>Panorama</strong><button id="panoMapToggle" disabled>Show stitch map</button><span class="muted">red lines = seam ownership · labels = source image numbers</span></div>
+    <div class="pano-editor-shell">
+      <div class="viewer"><div id="panoEmpty" class="empty">An initial panorama will appear here after alignment.</div><img id="panoImg" hidden></div>
+      <div class="pano-editor-sidebar">
+        <details open><summary>Display</summary><div class="pano-settings-body">
+          <label class="check-label"><input id="panoShowMap" type="checkbox" disabled> Show red stitch map</label>
+          <label class="check-label"><input id="panoRegularizePolarHole" type="checkbox"> Regular polar holes</label>
+          <p class="settings-note">The map is diagnostic only. It does not alter the clean saved panorama.</p>
+        </div></details>
+        <details open><summary>Blending</summary><div class="pano-settings-body">
+          <label class="check-label"><input id="panoExposureCompensation" type="checkbox"> Exposure compensation</label>
+          <label class="check-label"><input id="panoFindOptimumSeams" type="checkbox"> Find optimum seams</label>
+          <label>Blend bands<div class="pano-range"><input id="panoBlendBands" type="range" min="1" max="10" step="1" value="4"><output data-value-for="panoBlendBands">4</output></div></label>
+        </div></details>
+        <details><summary>Tone mapping</summary><div class="pano-settings-body">
+          <label class="check-label"><input id="panoToneMapping" type="checkbox"> Apply tone mapping</label>
+          <label>Brightness<div class="pano-range"><input id="panoToneBrightness" type="range" min="-1" max="1" step="0.01"><output data-value-for="panoToneBrightness">0.20</output></div></label>
+          <label>Boost shadows<div class="pano-range"><input id="panoToneShadows" type="range" min="0" max="1" step="0.01"><output data-value-for="panoToneShadows">0.18</output></div></label>
+          <label>Reduce highlights<div class="pano-range"><input id="panoToneHighlights" type="range" min="0" max="1" step="0.01"><output data-value-for="panoToneHighlights">0.12</output></div></label>
+          <label>Compression<div class="pano-range"><input id="panoToneCompression" type="range" min="0" max="1" step="0.01"><output data-value-for="panoToneCompression">0.15</output></div></label>
+        </div></details>
+        <details><summary>Exposure fusion</summary><div class="pano-settings-body">
+          <label class="check-label"><input id="panoExposureFusion" type="checkbox"> Exposure fusion</label>
+          <label>Brightness<div class="pano-range"><input id="panoFusionBrightness" type="range" min="0" max="1" step="0.01"><output data-value-for="panoFusionBrightness">0.50</output></div></label>
+          <label>Boost shadows (EV)<div class="pano-range"><input id="panoFusionShadows" type="range" min="-2" max="2" step="0.01"><output data-value-for="panoFusionShadows">0.00</output></div></label>
+          <label>Reduce highlights (EV)<div class="pano-range"><input id="panoFusionHighlights" type="range" min="0" max="2" step="0.01"><output data-value-for="panoFusionHighlights">0.00</output></div></label>
+          <label>Sigma<div class="pano-range"><input id="panoFusionSigma" type="range" min="0.03" max="1" step="0.01"><output data-value-for="panoFusionSigma">0.20</output></div></label>
+          <p class="settings-note">Works on a single stitched panorama. Move a slider to update the preview.</p>
+        </div></details>
+        <details><summary>White balance</summary><div class="pano-settings-body">
+          <label class="check-label"><input id="panoWhiteBalance" type="checkbox"> Automatic white balance</label>
+        </div></details>
+        <details><summary>Post process</summary><div class="pano-settings-body">
+          <label>Exposure (EV)<div class="pano-range"><input id="panoPostExposure" type="range" min="-3" max="3" step="0.01"><output data-value-for="panoPostExposure">0.00</output></div></label>
+          <label>Saturation<div class="pano-range"><input id="panoPostSaturation" type="range" min="0" max="2" step="0.01"><output data-value-for="panoPostSaturation">1.00</output></div></label>
+          <p class="settings-note">Changes are rendered automatically after you move a control.</p>
+        </div></details>
+      </div>
+    </div>
+  </div>
 </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
 let reports = [];
 let pollTimer = null;
+let panoramaBase = "";
+let panoramaOverlay = "";
+let showPanoramaOverlay = false;
+let panoramaDisplayChosen = false;
 let selectedIndex = -1;
 let viewMode = "points";
 let manualPoints = {};
 let pendingPoint = null;
-let editorLeftIndex = -1;
-let editorRightIndex = -1;
+const editorParams = new URLSearchParams(window.location.search);
+const editorPage = editorParams.get("control-editor") === "1";
+let editorLeftIndex = Number.isInteger(Number(editorParams.get("left"))) ? Number(editorParams.get("left")) : -1;
+let editorRightIndex = Number.isInteger(Number(editorParams.get("right"))) ? Number(editorParams.get("right")) : -1;
 let editorZoom = 0.14;
 let editorFit = false;
 let lastEditorPair = "";
 let editorControlPoints = [];
+let draggingManual = null;
 let sourceEntries = [];
 let removedSources = new Set();
+let draggedSourceName = "";
 let folderSelected = false;
 let pendingProject = null;
+let recoveryApplied = false;
 let needsOptimization = false;
+let editorDirty = false;
+let checkpointTimer = null;
+let checkpointInFlight = null;
+let livePreviewTimer = null;
+let previewInFlight = false;
+let livePreviewInFlight = false;
+let livePreviewQueued = false;
+if (editorPage) { document.body.classList.add("editor-page"); $("controlEditor").hidden = false; }
 $("path").value = __INITIAL_PATH__ || "/home/des/Downloads/Sample Pano /6 panos";
+function buildProjectLayout() {
+  if (editorPage) return;
+  const aside = document.querySelector("main > aside");
+  const section = document.querySelector("main > section");
+  const results = $("alignmentResults");
+  const sourceHeading = section.querySelector("h3");
+  const loadStep = $("loadStep");
+  const setupStep = $("setupStep");
+  const alignStep = $("alignStep");
+  const advancedPanel = $("advancedPanel");
+  const status = $("status");
+  const note = Array.from(aside.querySelectorAll("p")).pop();
+  const controls = document.createElement("div");
+  controls.id = "inlineProjectControls";
+  controls.className = "inline-project-controls";
+  controls.appendChild(loadStep);
+  section.insertBefore(controls, sourceHeading);
+  section.insertBefore(setupStep, results);
+  section.insertBefore(alignStep, results);
+  const details = document.createElement("details");
+  details.id = "advancedDetails";
+  details.className = "advanced-details";
+  const detailsSummary = document.createElement("summary");
+  detailsSummary.textContent = "Advanced alignment settings";
+  advancedPanel.classList.add("inline-advanced");
+  details.append(detailsSummary, advancedPanel);
+  section.insertBefore(details, results);
+  section.insertBefore(status, results);
+  if (note) section.insertBefore(note, results);
+  aside.remove();
+}
+function updateProjectSteps() {
+  const hasImages = sourceEntries.some(source => !removedSources.has(source.name));
+  if ($("setupStep")) $("setupStep").hidden = !hasImages;
+  if ($("alignStep")) $("alignStep").hidden = !hasImages;
+  if ($("sourceHeading")) $("sourceHeading").hidden = !hasImages;
+  if ($("sourceStatus")) $("sourceStatus").hidden = !hasImages;
+  if ($("sourceImages")) $("sourceImages").hidden = !hasImages;
+  if ($("advancedDetails")) $("advancedDetails").hidden = !hasImages;
+}
+buildProjectLayout();
+updateProjectSteps();
 function setImageFolder(value) {
   const path = String(value || "").trim();
   if (!path) return false;
@@ -312,6 +556,10 @@ function updateProgress(data) {
     hideProgress();
     return;
   }
+  if (livePreviewInFlight) {
+    setStatus(data.message || "Updating the Panorama Stitch Map…");
+    return;
+  }
   showProgress(data.operation || "Working…", data.message || "Working…", data.progress ?? 0,
                true);
 }
@@ -319,6 +567,10 @@ function hideProgress() {
   $("progressModal").classList.remove("visible");
   $("cancelProgress").hidden = true;
   $("cancelProgress").disabled = false;
+}
+function showAbout() {
+  const dialog = $("aboutDialog");
+  if (dialog && typeof dialog.showModal === "function") dialog.showModal();
 }
 function updateSensorNote() {
   const crop = parseFloat($("cropFactor").value) || 1;
@@ -328,32 +580,62 @@ function updateSensorNote() {
   $("sensorNote").textContent = `${focal.toFixed(2)} mm × ${crop.toFixed(1)} crop = ${equivalent.toFixed(2)} mm full-frame-equivalent focal length; estimated sensor width ${width.toFixed(1)} mm`;
 }
 function clearAlignmentResults() {
+  if (livePreviewTimer) { clearTimeout(livePreviewTimer); livePreviewTimer = null; }
+  previewInFlight = false; livePreviewInFlight = false; livePreviewQueued = false;
   reports = []; selectedIndex = -1; $("pairList").innerHTML = ""; $("pairTable").hidden = true;
   $("viewerEmpty").hidden = false; $("viewerImg").hidden = true; $("viewerImg").removeAttribute("src");
   $("controlEditor").hidden = true; $("panoEmpty").hidden = false; $("panoEmpty").textContent = "An initial panorama will appear here after alignment."; $("panoImg").hidden = true; $("panoImg").removeAttribute("src");
+  panoramaBase = ""; panoramaOverlay = ""; showPanoramaOverlay = false; panoramaDisplayChosen = false; $("panoMapToggle").disabled = true; $("panoMapToggle").textContent = "Show stitch map"; $("panoShowMap").disabled = true; $("panoShowMap").checked = false;
+  $("alignmentResults").hidden = true; $("panoPanel").hidden = true;
+  $("postAlignActions").hidden = true;
   $("verified").textContent = "—"; $("best").textContent = "—"; $("result").textContent = "—"; $("result").className = ""; $("optimizer").textContent = "—";
-  needsOptimization = false; $("preview").textContent = "Control points editor"; $("save").disabled = true; $("openViewer").disabled = true;
+  needsOptimization = false; editorDirty = false; $("preview").textContent = "Preview"; $("save").disabled = true; $("openViewer").disabled = true; $("controlEditorButton").disabled = true; $("mergeImages").disabled = true; $("editorMerge").disabled = true;
   editorLeftIndex = -1; editorRightIndex = -1; editorControlPoints = []; pendingPoint = null; editorZoom = 0.14; editorFit = false;
 }
-function resetView() { sourceEntries = []; removedSources.clear(); manualPoints = {}; pendingProject = null; clearAlignmentResults(); $("sourceImages").innerHTML = '<div class="viewer empty">Choose a folder and click Load images.</div>'; $("sourceStatus").textContent = "No images loaded."; $("images").textContent = "—"; $("preview").disabled = true; setStatus("View reset."); }
+function resetView() { sourceEntries = []; removedSources.clear(); manualPoints = {}; pendingProject = null; clearAlignmentResults(); updateProjectSteps(); $("sourceImages").innerHTML = '<div class="viewer empty">Choose a folder and click Load images.</div>'; $("sourceStatus").textContent = "No images loaded."; $("images").textContent = "—"; $("preview").disabled = true; setStatus("View reset."); }
 function projectNumber(id, fallback) {
   const value = Number.parseFloat($(id).value);
   return Number.isFinite(value) ? value : fallback;
 }
 function projectSnapshot() {
+  const saved = pendingProject || {};
+  const selected = selectedSourceNames();
+  const excluded = sourceEntries.length
+    ? sourceEntries.filter(source => removedSources.has(source.name)).map(source => source.name)
+    : (saved.excluded_images || []);
   return {
+    ...saved,
     format: "panostitch-project",
-    version: 1,
+    version: 2,
     image_folder: $("path").value.trim(),
-    excluded_images: sourceEntries.filter(source => removedSources.has(source.name)).map(source => source.name),
+    excluded_images: excluded,
+    image_order: selected.length ? selected : (saved.image_order || []),
     settings: {
       lens_model: $("lensModel").value,
-      focal_length_mm: projectNumber("focalLength", 7.5),
-      crop_factor: projectNumber("cropFactor", 1.5),
+      focal_length_mm: projectNumber("focalLength", 9.78),
+      crop_factor: projectNumber("cropFactor", 1.53),
       surface: $("surface").value,
+      capture_layout: $("captureLayout").value,
       ratio: projectNumber("ratio", 0.75),
       ransac_thresh_px: projectNumber("ransac", 3.0),
       min_inliers: Math.round(projectNumber("minInliers", 30)),
+      exposure_compensation: $("exposureCompensation").checked,
+      find_optimum_seams: $("findOptimumSeams").checked,
+      blend_bands: Math.round(projectNumber("blendBands", 4)),
+      regularize_polar_hole: $("regularizePolarHole").checked,
+      tone_mapping: $("toneMapping").checked,
+      tone_brightness: projectNumber("toneBrightness", 0.20),
+      tone_shadow_boost: projectNumber("toneShadows", 0.18),
+      tone_highlight_reduce: projectNumber("toneHighlights", 0.12),
+      tone_compression: projectNumber("toneCompression", 0.15),
+      exposure_fusion: $("exposureFusion").checked,
+      exposure_fusion_brightness: projectNumber("fusionBrightness", 0.50),
+      exposure_fusion_shadow_ev: projectNumber("fusionShadows", 0.0),
+      exposure_fusion_highlight_ev: projectNumber("fusionHighlights", 0.0),
+      exposure_fusion_sigma: projectNumber("fusionSigma", 0.20),
+      white_balance: $("whiteBalance").checked,
+      post_exposure_ev: projectNumber("postExposure", 0.0),
+      post_saturation: projectNumber("postSaturation", 1.0),
     },
     manual_points: manualPoints,
     save_path: $("savePath").value.trim(),
@@ -379,13 +661,88 @@ async function saveProject() {
 function setProjectSettings(settings) {
   const values = settings || {};
   $("lensModel").value = values.lens_model || "circular_fisheye";
-  $("focalLength").value = values.focal_length_mm ?? 7.5;
-  $("cropFactor").value = values.crop_factor ?? 1.5;
+  $("focalLength").value = values.focal_length_mm ?? 9.78;
+  $("cropFactor").value = values.crop_factor ?? 1.53;
   $("surface").value = values.surface || "spherical";
+  $("captureLayout").value = values.capture_layout || "ring6_zenith_nadir";
   $("ratio").value = values.ratio ?? 0.75;
   $("ransac").value = values.ransac_thresh_px ?? 3.0;
   $("minInliers").value = values.min_inliers ?? 30;
+  $("exposureCompensation").checked = values.exposure_compensation ?? true;
+  $("findOptimumSeams").checked = values.find_optimum_seams ?? true;
+  $("blendBands").value = values.blend_bands ?? 4;
+  $("regularizePolarHole").checked = values.regularize_polar_hole ?? true;
+  $("toneMapping").checked = values.tone_mapping ?? true;
+  $("toneBrightness").value = values.tone_brightness ?? 0.20;
+  $("toneShadows").value = values.tone_shadow_boost ?? 0.18;
+  $("toneHighlights").value = values.tone_highlight_reduce ?? 0.12;
+  $("toneCompression").value = values.tone_compression ?? 0.15;
+  $("exposureFusion").checked = values.exposure_fusion ?? false;
+  $("fusionBrightness").value = values.exposure_fusion_brightness ?? 0.50;
+  $("fusionShadows").value = values.exposure_fusion_shadow_ev ?? 0.0;
+  $("fusionHighlights").value = values.exposure_fusion_highlight_ev ?? 0.0;
+  $("fusionSigma").value = values.exposure_fusion_sigma ?? 0.20;
+  $("whiteBalance").checked = values.white_balance ?? true;
+  $("postExposure").value = values.post_exposure_ev ?? 0.0;
+  $("postSaturation").value = values.post_saturation ?? 1.0;
   updateSensorNote();
+  syncPanoControlsFromMain();
+}
+const panoSettingPairs = [
+  ["panoExposureCompensation", "exposureCompensation"],
+  ["panoFindOptimumSeams", "findOptimumSeams"],
+  ["panoBlendBands", "blendBands"],
+  ["panoRegularizePolarHole", "regularizePolarHole"],
+  ["panoToneMapping", "toneMapping"],
+  ["panoToneBrightness", "toneBrightness"],
+  ["panoToneShadows", "toneShadows"],
+  ["panoToneHighlights", "toneHighlights"],
+  ["panoToneCompression", "toneCompression"],
+  ["panoExposureFusion", "exposureFusion"],
+  ["panoFusionBrightness", "fusionBrightness"],
+  ["panoFusionShadows", "fusionShadows"],
+  ["panoFusionHighlights", "fusionHighlights"],
+  ["panoFusionSigma", "fusionSigma"],
+  ["panoWhiteBalance", "whiteBalance"],
+  ["panoPostExposure", "postExposure"],
+  ["panoPostSaturation", "postSaturation"],
+];
+function syncPanoControlsFromMain() {
+  panoSettingPairs.forEach(([panoId, mainId]) => {
+    const pano = $(panoId), main = $(mainId);
+    if (!pano || !main) return;
+    if (pano.type === "checkbox") pano.checked = main.checked;
+    else pano.value = main.value;
+  });
+  updatePanoValueLabels();
+}
+function syncMainSettingsFromPano() {
+  panoSettingPairs.forEach(([panoId, mainId]) => {
+    const pano = $(panoId), main = $(mainId);
+    if (!pano || !main) return;
+    if (main.type === "checkbox") main.checked = pano.checked;
+    else main.value = pano.value;
+  });
+  updatePanoValueLabels();
+}
+function updatePanoValueLabels() {
+  document.querySelectorAll("output[data-value-for]").forEach(output => {
+    const control = $(output.dataset.valueFor);
+    if (control) output.textContent = Number.isFinite(Number(control.value))
+      ? Number(control.value).toFixed(2)
+      : control.value;
+  });
+}
+function setPanoMapVisible(visible) {
+  panoramaDisplayChosen = true;
+  showPanoramaOverlay = Boolean(visible && panoramaOverlay);
+  $("panoShowMap").checked = showPanoramaOverlay;
+  $("panoMapToggle").textContent = showPanoramaOverlay ? "Show panorama" : "Show stitch map";
+  const stateImage = $("panoImg");
+  if (stateImage && !stateImage.hidden && (panoramaBase || panoramaOverlay)) {
+    const name = showPanoramaOverlay ? panoramaOverlay : panoramaBase;
+    stateImage.src = "/artifact/" + encodeURIComponent(name) + "?t=" + Date.now();
+  }
 }
 async function openProject() {
   const path = await chooseProjectPath("open");
@@ -414,12 +771,17 @@ async function newProject() {
   setProjectSettings({}); $("savePath").value = "/home/des/Pictures/panostitch-panorama.jpg";
   setStatus("New project ready. Choose an image folder to begin.");
 }
-function setStatus(text) { $("status").textContent = text; }
+function setStatus(text) {
+  const value = String(text || "");
+  $("status").textContent = value;
+  $("status").hidden = !value || value === "Ready.";
+}
 function renderSourceCards() {
+  updateProjectSteps();
   const sources = sourceEntries.filter(source => !removedSources.has(source.name));
   $("images").textContent = sources.length || "—";
   $("sourceStatus").textContent = sourceEntries.length
-    ? `${sources.length} selected of ${sourceEntries.length} loaded.`
+    ? `${sources.length} selected of ${sourceEntries.length} loaded. Drag the thumbnails to set the capture order.`
     : "No images loaded.";
   const grid = $("sourceImages"); grid.innerHTML = "";
   if (!sources.length) {
@@ -428,20 +790,64 @@ function renderSourceCards() {
   }
   sources.forEach(source => {
     const card = document.createElement("div"); card.className = "source-card";
+    card.draggable = true;
+    card.ondragstart = event => {
+      draggedSourceName = source.name;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", source.name);
+      card.classList.add("dragging");
+    };
+    card.ondragend = () => { draggedSourceName = ""; card.classList.remove("dragging"); };
+    card.ondragover = event => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; };
+    card.ondrop = event => {
+      event.preventDefault();
+      const fromName = draggedSourceName || event.dataTransfer.getData("text/plain");
+      if (!fromName || fromName === source.name) return;
+      const from = sourceEntries.findIndex(item => item.name === fromName);
+      const to = sourceEntries.findIndex(item => item.name === source.name);
+      if (from < 0 || to < 0) return;
+      const reordered = [...sourceEntries];
+      const [moved] = reordered.splice(from, 1);
+      reordered.splice(to, 0, moved);
+      reordered.forEach((item, index) => { item.index = index + 1; });
+      sourceEntries = reordered;
+      manualPoints = {};
+      pendingPoint = null;
+      clearAlignmentResults();
+      renderSourceCards();
+      setStatus("Image order updated. The confirmed order will be used for alignment and pair labels.");
+      scheduleRecoveryCheckpoint();
+    };
     const img = document.createElement("img"); img.src = "/artifact/" + encodeURIComponent(source.thumbnail) + "?t=" + Date.now(); img.alt = source.name;
-    const title = document.createElement("b"); title.textContent = `${source.index}. ${source.name}`; title.title = source.name;
-    const size = document.createElement("small"); size.textContent = `${source.width} × ${source.height}`;
-    const remove = document.createElement("button"); remove.className = "source-remove"; remove.textContent = "Remove";
-    remove.onclick = () => { removedSources.add(source.name); manualPoints = {}; pendingPoint = null; clearAlignmentResults(); $("preview").disabled = true; renderSourceCards(); setStatus(`${source.name} removed from this project. Previous alignment results were cleared; the original file was not deleted.`); };
-    card.append(img, title, size, remove); grid.appendChild(card);
+    const number = document.createElement("span"); number.className = "source-number"; number.textContent = source.index;
+    const remove = document.createElement("button"); remove.type = "button"; remove.className = "source-remove"; remove.textContent = "×"; remove.title = `Remove image ${source.index}`; remove.setAttribute("aria-label", `Remove image ${source.index}`);
+    remove.onclick = () => { removedSources.add(source.name); manualPoints = {}; pendingPoint = null; clearAlignmentResults(); $("preview").disabled = true; renderSourceCards(); setStatus(`${source.name} removed from this project. Previous alignment results were cleared; the original file was not deleted.`); scheduleRecoveryCheckpoint(); };
+    card.append(img, number, remove); grid.appendChild(card);
   });
 }
 function renderSources(data) {
-  sourceEntries = data.source_images || [];
+  if (!recoveryApplied && data.project) {
+    recoveryApplied = true;
+    pendingProject = data.project;
+    manualPoints = data.project.manual_points || {};
+    $("path").value = data.project.image_folder || $("path").value;
+    $("savePath").value = data.project.save_path || $("savePath").value;
+    setProjectSettings(data.project.settings || {});
+    folderSelected = Boolean($("path").value.trim());
+  }
+  if (Array.isArray(data.source_images)) sourceEntries = data.source_images;
   removedSources.clear();
   if (pendingProject) {
     removedSources = new Set(pendingProject.excluded_images || []);
     manualPoints = pendingProject.manual_points || {};
+    const savedOrder = pendingProject.image_order || [];
+    if (savedOrder.length) {
+      const byName = new Map(sourceEntries.map(source => [source.name, source]));
+      const ordered = savedOrder.map(name => byName.get(name)).filter(Boolean);
+      sourceEntries.forEach(source => { if (!savedOrder.includes(source.name)) ordered.push(source); });
+      ordered.forEach((source, index) => { source.index = index + 1; });
+      sourceEntries = ordered;
+    }
     pendingProject = null;
   }
   $("images").textContent = data.images ?? sourceEntries.length ?? "—";
@@ -526,12 +932,15 @@ function editorImagesReady() {
   else applyEditorZoom();
 }
 function editorPointFromEvent(image, event) {
+  return editorPointFromClient(image, event.clientX, event.clientY);
+}
+function editorPointFromClient(image, clientX, clientY) {
   const rect = image.getBoundingClientRect();
   return [
     Math.max(0, Math.min(image.naturalWidth,
-      (event.clientX - rect.left) * image.naturalWidth / rect.width)),
+      (clientX - rect.left) * image.naturalWidth / rect.width)),
     Math.max(0, Math.min(image.naturalHeight,
-      (event.clientY - rect.top) * image.naturalHeight / rect.height)),
+      (clientY - rect.top) * image.naturalHeight / rect.height)),
   ];
 }
 function editorPairKey() {
@@ -541,32 +950,256 @@ function editorPointForSide(point, side) {
   if (editorLeftIndex < editorRightIndex) return side === "left" ? point.left : point.right;
   return side === "left" ? point.right : point.left;
 }
+function scheduleRecoveryCheckpoint() {
+  clearTimeout(checkpointTimer);
+  checkpointTimer = setTimeout(() => { persistRecoveryCheckpoint(false); }, 250);
+}
+async function persistRecoveryCheckpoint(waitForCompletion = false) {
+  const request = fetch("/api/checkpoint", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({manual_points: manualPoints, project: projectSnapshot()}),
+  }).then(async response => {
+    if (!response.ok) throw new Error((await response.json()).error || "Checkpoint failed");
+    return true;
+  }).catch(error => {
+    if (waitForCompletion) setStatus(`Local recovery checkpoint failed: ${error.message}`);
+    return false;
+  });
+  checkpointInFlight = request;
+  const result = await request;
+  if (checkpointInFlight === request) checkpointInFlight = null;
+  return result;
+}
+function markEditorNeedsOptimization(message) {
+  editorDirty = true;
+  needsOptimization = true;
+  $("preview").disabled = true;
+  $("preview").textContent = "Preview";
+  $("mergeImages").disabled = false;
+  $("editorMerge").disabled = false;
+  $("save").disabled = true;
+  $("openViewer").disabled = true;
+  if (message) $("editorStatus").textContent = message;
+  scheduleRecoveryCheckpoint();
+}
+function updateManualPoint(side, manualNumber, point) {
+  const key = editorPairKey();
+  const values = manualPoints[key] && manualPoints[key][manualNumber - 1];
+  if (!values) return;
+  const canonicalSide = editorLeftIndex < editorRightIndex
+    ? side
+    : (side === "left" ? "right" : "left");
+  if (canonicalSide === "left") {
+    values[0] = point[0]; values[1] = point[1];
+  } else {
+    values[2] = point[0]; values[3] = point[1];
+  }
+  const marker = editorControlPoints.find(candidate => candidate.manual === manualNumber);
+  if (marker) {
+    if (canonicalSide === "left") marker.left = [point[0], point[1]];
+    else marker.right = [point[0], point[1]];
+  }
+  markEditorNeedsOptimization(`Moved M${manualNumber}. Click Merge images when all control points are ready.`);
+  renderEditorPoints();
+}
+const EDITOR_DRAG_THRESHOLD_PX = 5;
+function editorPointerMoved(startX, startY, event) {
+  return Math.hypot(event.clientX - startX, event.clientY - startY) >= EDITOR_DRAG_THRESHOLD_PX;
+}
+function setPendingEditorPoint(point) {
+  pendingPoint = {index: editorLeftIndex, point};
+  renderEditorPoints();
+  $("editorStatus").textContent = "Left point marked M?. Click the exact matching feature in the right image to save the pair.";
+}
+function startManualDrag(side, manualNumber, event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const image = $(side === "left" ? "editorLeftImg" : "editorRightImg");
+  if (!image || !image.naturalWidth) return;
+  const startX = event.clientX;
+  const startY = event.clientY;
+  let moved = false;
+  const move = moveEvent => {
+    if (!draggingManual) return;
+    if (!moved && !editorPointerMoved(startX, startY, moveEvent)) return;
+    const point = editorPointFromClient(image, moveEvent.clientX, moveEvent.clientY);
+    moved = true;
+    updateManualPoint(side, manualNumber, point);
+  };
+  const end = endEvent => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", end);
+    draggingManual = null;
+    if (!moved && pendingPoint && side === "right") {
+      commitPendingEditorPoint(editorPointFromClient(image, endEvent.clientX, endEvent.clientY));
+    } else if (!moved) {
+      renderEditorPoints();
+    }
+  };
+  draggingManual = {side, manualNumber};
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", end, {once:true});
+}
+function saveAutomaticEdit(point) {
+  if (!point || point.manual) return;
+  const key = editorPairKey();
+  manualPoints[key] = manualPoints[key] || [];
+  const values = [point.left[0], point.left[1], point.right[0], point.right[1]];
+  manualPoints[key].push(values);
+  const manualNumber = manualPoints[key].length;
+  point.manual = manualNumber;
+  point.autoEdited = true;
+  markEditorNeedsOptimization(`Saved edited automatic point ${manualNumber}. Click Merge images when all control points are ready.`);
+  renderEditorPoints();
+}
+function startAutomaticDrag(side, point, event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const image = $(side === "left" ? "editorLeftImg" : "editorRightImg");
+  if (!image || !image.naturalWidth) return;
+  const startX = event.clientX;
+  const startY = event.clientY;
+  let moved = false;
+  const move = moveEvent => {
+    if (!moved && !editorPointerMoved(startX, startY, moveEvent)) return;
+    const next = editorPointFromClient(image, moveEvent.clientX, moveEvent.clientY);
+    moved = true;
+    const canonicalSide = editorLeftIndex < editorRightIndex
+      ? side
+      : (side === "left" ? "right" : "left");
+    point[canonicalSide] = next;
+    renderEditorPoints();
+  };
+  const end = endEvent => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", end);
+    if (moved) saveAutomaticEdit(point);
+    else if (pendingPoint && side === "right") {
+      commitPendingEditorPoint(editorPointFromClient(image, endEvent.clientX, endEvent.clientY));
+    } else if (!moved && !pendingPoint && side === "left") {
+      setPendingEditorPoint(editorPointFromClient(image, endEvent.clientX, endEvent.clientY));
+    } else {
+      renderEditorPoints();
+    }
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", end, {once:true});
+}
+function commitPendingEditorPoint(rightPoint) {
+  if (!pendingPoint || !rightPoint) return false;
+  const leftPoint = pendingPoint.point;
+  const a = Math.min(editorLeftIndex, editorRightIndex);
+  const b = Math.max(editorLeftIndex, editorRightIndex);
+  const values = editorLeftIndex < editorRightIndex
+    ? [leftPoint[0], leftPoint[1], rightPoint[0], rightPoint[1]]
+    : [rightPoint[0], rightPoint[1], leftPoint[0], leftPoint[1]];
+  const key = `${a}-${b}`;
+  manualPoints[key] = manualPoints[key] || [];
+  manualPoints[key].push(values);
+  const manualNumber = manualPoints[key].length;
+  pendingPoint = null;
+  markEditorNeedsOptimization(`Saved M${manualNumber}. Click Merge images when all control points are ready.`);
+  editorControlPoints.push({
+    left: editorLeftIndex < editorRightIndex ? [values[0], values[1]] : [values[2], values[3]],
+    right: editorLeftIndex < editorRightIndex ? [values[2], values[3]] : [values[0], values[1]],
+    manual: manualNumber,
+  });
+  renderEditorPoints();
+  setStatus("Manual control point added. Click Merge images after finishing your edits.");
+  $("editorStatus").textContent = `Saved M${manualNumber}; ${manualPoints[key].length} manual point pair${manualPoints[key].length === 1 ? "" : "s"} for image pair ${a + 1}–${b + 1}. Click another left-image feature to add more.`;
+  return true;
+}
+function startPendingDrag(side, event) {
+  if (!pendingPoint || side !== "left") return;
+  event.preventDefault();
+  event.stopPropagation();
+  const image = $(side === "left" ? "editorLeftImg" : "editorRightImg");
+  if (!image || !image.naturalWidth) return;
+  let moved = false;
+  const move = moveEvent => {
+    if (!pendingPoint) return;
+    const point = editorPointFromClient(image, moveEvent.clientX, moveEvent.clientY);
+    moved = true;
+    pendingPoint.point = point;
+    renderEditorPoints();
+  };
+  const end = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", end);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", end, {once:true});
+}
 function renderPointLayer(side) {
   const overlay = $(side === "left" ? "editorLeftOverlay" : "editorRightOverlay");
   if (!overlay) return;
   overlay.querySelectorAll(".editor-point").forEach(node => node.remove());
+  const automatic = editorControlPoints.filter(point => !point.manual);
+  const manual = editorControlPoints.filter(point => point.manual);
+  const visibleAutomatic = automatic.length <= 36
+    ? automatic
+    : Array.from({length:36}, (_, index) => automatic[Math.round(index * (automatic.length - 1) / 35)]);
+  const visiblePoints = [...visibleAutomatic, ...manual];
   const addPoint = (point, label, className) => {
     const [x, y] = editorPointForSide(point, side);
     const marker = document.createElement("span");
     marker.className = `editor-point ${className}`;
-    marker.textContent = label;
     marker.style.left = `${x * editorZoom}px`;
     marker.style.top = `${y * editorZoom}px`;
+    const labelNode = document.createElement("span");
+    labelNode.className = "editor-point-label";
+    labelNode.textContent = label;
+    if (point.manual) {
+      // Keep the label attached to its own crosshair. The label may move to
+      // the other side only when the point is close to the image edge; it
+      // must never use a numbered spacing slot that separates M5/M6 from
+      // the actual point.
+      const image = $(side === "left" ? "editorLeftImg" : "editorRightImg");
+      const x = editorPointForSide(point, side)[0] * editorZoom;
+      const imageWidth = image ? image.naturalWidth * editorZoom : 0;
+      if (imageWidth && x > imageWidth - 52) {
+        labelNode.style.left = "-7px";
+        labelNode.style.transform = "translate(-100%, -50%)";
+      } else {
+        labelNode.style.left = "10px";
+        labelNode.style.transform = "translate(0, -50%)";
+      }
+      marker.title = `Manual point M${point.manual}`;
+    }
+    marker.appendChild(labelNode);
+    const image = $(side === "left" ? "editorLeftImg" : "editorRightImg");
+    marker.onpointermove = event => moveEditorSight(side, {
+      currentTarget:image, clientX:event.clientX, clientY:event.clientY,
+    });
+    if (point.manual) {
+      marker.dataset.manual = point.manual;
+      marker.onpointerdown = event => startManualDrag(side, point.manual, event);
+    } else {
+      marker.dataset.automatic = "true";
+      marker.onpointerdown = event => startAutomaticDrag(side, point, event);
+    }
     overlay.appendChild(marker);
   };
   let number = 1;
-  editorControlPoints.forEach(point => {
+  visiblePoints.forEach(point => {
     addPoint(point, point.manual ? `M${point.manual}` : number++, point.manual ? "manual" : "auto");
   });
-  if (pendingPoint) {
-    const [x, y] = side === "left"
-      ? pendingPoint.point
-      : (pendingPoint.prediction || pendingPoint.point);
+  if (pendingPoint && side === "left") {
+    const [x, y] = pendingPoint.point;
     const marker = document.createElement("span");
-    marker.className = "editor-point predicted";
-    marker.textContent = "?";
+    marker.className = "editor-point pending";
+    marker.title = "Pending left point. Drag it if needed, then click the exact match in the right image.";
     marker.style.left = `${x * editorZoom}px`;
     marker.style.top = `${y * editorZoom}px`;
+    const labelNode = document.createElement("span");
+    labelNode.className = "editor-point-label";
+    labelNode.textContent = "M?";
+    marker.appendChild(labelNode);
+    marker.onpointerdown = event => startPendingDrag(side, event);
+    const image = $(side === "left" ? "editorLeftImg" : "editorRightImg");
+    marker.onpointermove = event => moveEditorSight(side, {
+      currentTarget:image, clientX:event.clientX, clientY:event.clientY,
+    });
     overlay.appendChild(marker);
   }
 }
@@ -577,25 +1210,52 @@ function renderEditorPoints() {
 function pointDistance(a, b) {
   return Math.hypot(a[0] - b[0], a[1] - b[1]);
 }
-function nearestEditorPrediction(point) {
-  let nearest = null;
-  let distance = Infinity;
-  editorControlPoints.forEach(candidate => {
-    if (candidate.manual) return;
-    const left = editorPointForSide(candidate, "left");
-    const current = pointDistance(point, left);
-    if (current < distance) {
-      distance = current;
-      nearest = editorPointForSide(candidate, "right");
-    }
+function updateEditorMagnifier(side, event) {
+  const image = event.currentTarget;
+  const magnifier = $(side === "left" ? "editorLeftMagnifier" : "editorRightMagnifier");
+  const canvas = magnifier ? magnifier.querySelector("canvas") : null;
+  if (!image || !image.naturalWidth || !magnifier || !canvas) return;
+  const point = editorPointFromEvent(image, event);
+  const ctx = canvas.getContext("2d");
+  const zoom = 2.4;
+  const sourceWidth = Math.min(image.naturalWidth, canvas.width / Math.max(editorZoom * zoom, 0.01));
+  const sourceHeight = Math.min(image.naturalHeight, canvas.height / Math.max(editorZoom * zoom, 0.01));
+  const sx = Math.max(0, Math.min(image.naturalWidth - sourceWidth, point[0] - sourceWidth / 2));
+  const sy = Math.max(0, Math.min(image.naturalHeight - sourceHeight, point[1] - sourceHeight / 2));
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(image, sx, sy, sourceWidth, sourceHeight, 0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = "rgba(255,255,255,.9)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(canvas.width / 2, 0); ctx.lineTo(canvas.width / 2, canvas.height);
+  ctx.moveTo(0, canvas.height / 2); ctx.lineTo(canvas.width, canvas.height / 2);
+  ctx.stroke();
+  const x = point[0] * editorZoom;
+  const y = point[1] * editorZoom;
+  const imageWidth = image.naturalWidth * editorZoom;
+  const imageHeight = image.naturalHeight * editorZoom;
+  const boxWidth = canvas.width;
+  const boxHeight = canvas.height;
+  const candidates = [
+    [x + 18, y - boxHeight - 18],
+    [x + 18, y + 18],
+    [x - boxWidth - 18, y - boxHeight - 18],
+    [x - boxWidth - 18, y + 18],
+  ];
+  const clamped = candidates.map(([left, top]) => [
+    Math.max(0, Math.min(Math.max(0, imageWidth - boxWidth), left)),
+    Math.max(0, Math.min(Math.max(0, imageHeight - boxHeight), top)),
+  ]);
+  const best = clamped.reduce((chosen, candidate) => {
+    const chosenDistance = Math.hypot(chosen[0] + boxWidth / 2 - x,
+                                      chosen[1] + boxHeight / 2 - y);
+    const candidateDistance = Math.hypot(candidate[0] + boxWidth / 2 - x,
+                                         candidate[1] + boxHeight / 2 - y);
+    return candidateDistance > chosenDistance ? candidate : chosen;
   });
-  return distance <= 180 ? nearest : null;
-}
-function focusEditorPoint(side, point) {
-  if (!point) return;
-  const viewport = $(side === "left" ? "editorLeftViewport" : "editorRightViewport");
-  viewport.scrollLeft = Math.max(0, point[0] * editorZoom - viewport.clientWidth / 2);
-  viewport.scrollTop = Math.max(0, point[1] * editorZoom - viewport.clientHeight / 2);
+  magnifier.style.left = `${best[0]}px`;
+  magnifier.style.top = `${best[1]}px`;
+  magnifier.style.display = "block";
 }
 function moveEditorSight(side, event) {
   const point = editorPointFromEvent(event.currentTarget, event);
@@ -603,13 +1263,19 @@ function moveEditorSight(side, event) {
   sight.style.left = `${point[0] * editorZoom}px`;
   sight.style.top = `${point[1] * editorZoom}px`;
   sight.style.display = "block";
+  updateEditorMagnifier(side, event);
 }
 function hideEditorSight(side) {
   $(side === "left" ? "editorLeftSight" : "editorRightSight").style.display = "none";
+  $(side === "left" ? "editorLeftMagnifier" : "editorRightMagnifier").style.display = "none";
 }
 function showEditor() {
   $("controlEditor").hidden = false;
   renderPairSelectors();
+  if (!reports.length) {
+    $("editorStatus").textContent = "No alignment data is loaded. Return to Project and click Align images first.";
+    return;
+  }
   if (editorLeftIndex < 0 || editorRightIndex < 0) {
     $("editorStatus").textContent = "Choose one image on the left and a different image on the right.";
     return;
@@ -627,12 +1293,8 @@ function showEditor() {
   if (pairKey !== lastEditorPair) { lastEditorPair = pairKey; editorZoom = 0.14; editorFit = false; }
   $("editorLeftLabel").textContent = `Image ${leftSource.index}: ${leftSource.name}`;
   $("editorRightLabel").textContent = `Image ${rightSource.index}: ${rightSource.name}`;
-  const leftName = editorLeftIndex === r.i
-    ? (r.control_left || leftSource.editor || leftSource.thumbnail)
-    : (r.control_right || leftSource.editor || leftSource.thumbnail);
-  const rightName = editorRightIndex === r.i
-    ? (r.control_left || rightSource.editor || rightSource.thumbnail)
-    : (r.control_right || rightSource.editor || rightSource.thumbnail);
+  const leftName = leftSource.editor || leftSource.thumbnail;
+  const rightName = rightSource.editor || rightSource.thumbnail;
   $("editorLeftImg").onload = editorImagesReady;
   $("editorRightImg").onload = editorImagesReady;
   if ($("editorLeftImg").dataset.artifactName !== leftName) {
@@ -652,6 +1314,13 @@ function showEditor() {
     manual: false,
   }));
   (manualPoints[key] || []).forEach((value, index) => {
+    const matchingPoint = editorControlPoints.find(point =>
+      pointDistance(point.left, [value[0], value[1]]) < 1.0 &&
+      pointDistance(point.right, [value[2], value[3]]) < 1.0);
+    if (matchingPoint) {
+      matchingPoint.manual = index + 1;
+      return;
+    }
     const canonical = {left: [value[0], value[1]], right: [value[2], value[3]], manual: index + 1};
     editorControlPoints.push(canonical);
   });
@@ -662,6 +1331,13 @@ function showEditor() {
 function openControlEditor() {
   if (!reports.length) {
     setStatus("Align images before opening the control points editor.");
+    return;
+  }
+  if (!editorPage) {
+    const selected = reports[selectedIndex] || reports[0];
+    const url = `${location.pathname}?control-editor=1&left=${selected.i}&right=${selected.j}`;
+    const editorWindow = window.open(url, "_blank");
+    if (!editorWindow) setStatus("The browser blocked the control-points tab. Allow pop-ups for this local page and try again.");
     return;
   }
   const selected = reports[selectedIndex] || reports[0];
@@ -684,9 +1360,23 @@ function selectPair(index) {
   if (!$("controlEditor").hidden) showEditor();
 }
 function render(data) {
-  reports = data.pairs || [];
+  if (Array.isArray(data.pairs)) reports = data.pairs;
   renderSources(data);
-  needsOptimization = false; $("preview").textContent = "Control points editor"; $("save").disabled = !data.panorama; $("openViewer").disabled = !data.panorama;
+  needsOptimization = editorDirty || Boolean(data.recovery_pending);
+  const previewReady = Boolean(data.can_preview) && !needsOptimization;
+  const viewerReady = Boolean(data.panorama) && ["initial", "optimized"].includes(data.panorama_stage) && !needsOptimization;
+  // A preview is an inspectable artifact even when the optimizer reports a
+  // residual warning.  Keep Save available so the user can export a draft
+  // for comparison; the warning remains visible in the status text and the
+  // saved file is not presented as a validated final alignment.
+  const panoramaReady = viewerReady && data.panorama_stage === "optimized";
+  $("controlEditorButton").disabled = !reports.length;
+  $("mergeImages").disabled = !needsOptimization;
+  $("editorMerge").disabled = !needsOptimization;
+  $("preview").textContent = "Preview";
+  $("preview").disabled = !previewReady;
+  $("save").disabled = !panoramaReady;
+  $("openViewer").disabled = !viewerReady;
   $("images").textContent = data.images ?? "—";
   $("verified").textContent = `${data.verified ?? 0}/${reports.length}`;
   $("best").textContent = data.best_inliers ?? "—";
@@ -694,56 +1384,81 @@ function render(data) {
   $("lensProfile").textContent = data.lens ? `${data.lens.focal_length_mm}mm → ${equivalentFocal.toFixed(2)}mm eq` : "—";
   $("optimizer").textContent = data.optimizer ? `${data.optimizer.rms_before.toFixed(2)} → ${data.optimizer.rms_after.toFixed(2)} px` : "—";
   const aligned = data.status === "aligned" || data.can_preview;
-  $("result").textContent = data.panorama ? (data.panorama_stage === "initial" ? "INITIAL" : "OK") : aligned ? "ALIGNED" : "FAILED";
+  $("result").textContent = data.panorama_stage === "stale" ? "REALIGNMENT READY" : data.panorama ? (data.panorama_stage === "initial" ? "INITIAL" : "OK") : aligned ? "ALIGNED" : "FAILED";
   $("result").className = data.panorama || aligned ? "ok" : "fail";
   const list = $("pairList"); list.innerHTML = "";
   reports.forEach((r, i) => { const b = document.createElement("button"); b.id = "pair-" + i; b.className = "pair " + (r.verified ? "good" : "bad"); b.textContent = `${r.i + 1}–${r.j + 1}: ${r.inliers}`; b.onclick = () => selectPair(i); list.appendChild(b); });
-  if (data.panorama) { $("panoEmpty").hidden = true; $("panoImg").hidden = false; $("panoImg").src = "/artifact/" + encodeURIComponent(data.panorama) + "?t=" + Date.now(); }
-  if (reports.length) selectPair(0);
+  $("alignmentResults").hidden = !reports.length;
+  $("postAlignActions").hidden = !(data.can_preview || data.panorama);
+  $("panoPanel").hidden = !data.panorama;
+  panoramaBase = data.panorama || "";
+  panoramaOverlay = data.panorama_overlay || "";
+  if (panoramaOverlay && !panoramaDisplayChosen) showPanoramaOverlay = true;
+  $("panoMapToggle").disabled = !panoramaOverlay;
+  $("panoShowMap").disabled = !panoramaOverlay;
+  syncPanoControlsFromMain();
+  if (data.panorama_stage === "stale") {
+    $("panoEmpty").hidden = false;
+    $("panoEmpty").textContent = "Alignment updated. Click Preview to rebuild the panorama.";
+    $("panoImg").hidden = true;
+  } else if (data.panorama) {
+    $("panoEmpty").hidden = true;
+    $("panoImg").hidden = false;
+    const panoName = showPanoramaOverlay && panoramaOverlay ? panoramaOverlay : data.panorama;
+    $("panoMapToggle").textContent = showPanoramaOverlay ? "Show panorama" : "Show stitch map";
+    $("panoImg").src = "/artifact/" + encodeURIComponent(panoName) + "?t=" + Date.now();
+  }
+  if (reports.length) {
+    if (editorPage && (editorLeftIndex < 0 || editorRightIndex < 0)) { editorLeftIndex = reports[0].i; editorRightIndex = reports[0].j; }
+    selectPair(0);
+  }
 }
+$("panoMapToggle").onclick = () => {
+  if (!panoramaOverlay) return;
+  setPanoMapVisible(!showPanoramaOverlay);
+};
+$("panoShowMap").onchange = () => setPanoMapVisible($("panoShowMap").checked);
 $("matchesMode").onclick = () => { viewMode = "matches"; $("controlEditor").hidden = true; showSelected(); };
 $("warpMode").onclick = () => { viewMode = "warp"; $("controlEditor").hidden = true; showSelected(); };
 $("controlMode").onclick = openControlEditor;
+$("controlEditorButton").onclick = openControlEditor;
 function addEditorPoint(side, event) {
   const pairIndex = pairForEditor();
   if (pairIndex < 0) { $("editorStatus").textContent = "Choose two different image numbers."; return; }
   const image = event.currentTarget;
+  if (!image || !image.naturalWidth) {
+    $("editorStatus").textContent = "The image is still loading. Try the click again in a moment.";
+    return;
+  }
   const point = editorPointFromEvent(image, event);
   if (side === "left") {
-    pendingPoint = {index: editorLeftIndex, point, prediction: nearestEditorPrediction(point)};
-    renderEditorPoints();
-    focusEditorPoint("right", pendingPoint.prediction);
-    $("editorStatus").textContent = pendingPoint.prediction
-      ? "Predicted match marked with ?. The right view was centered there; correct it if needed, then click the right image."
-      : "No nearby detected match. Find the corresponding feature and click the right image.";
+    setPendingEditorPoint(point);
     return;
   }
   if (!pendingPoint) {
     $("editorStatus").textContent = "Click the left-image point first, then its right-image match.";
     return;
   }
-  const leftPoint = pendingPoint.point;
-  const a = Math.min(editorLeftIndex, editorRightIndex);
-  const b = Math.max(editorLeftIndex, editorRightIndex);
-  const values = editorLeftIndex < editorRightIndex
-    ? [leftPoint[0], leftPoint[1], point[0], point[1]]
-    : [point[0], point[1], leftPoint[0], leftPoint[1]];
-  const key = `${a}-${b}`;
-  manualPoints[key] = manualPoints[key] || [];
-  manualPoints[key].push(values);
-  needsOptimization = true; $("preview").disabled = false; $("preview").textContent = "Optimize panorama"; $("save").disabled = true; $("openViewer").disabled = true;
-  pendingPoint = null;
-  editorControlPoints.push({
-    left: editorLeftIndex < editorRightIndex ? [values[0], values[1]] : [values[2], values[3]],
-    right: editorLeftIndex < editorRightIndex ? [values[2], values[3]] : [values[0], values[1]],
-    manual: manualPoints[key].length,
-  });
-  renderEditorPoints();
-  setStatus("Manual control point added. Run the optimizer to re-align the panorama.");
-  $("editorStatus").textContent = `${manualPoints[key].length} manual point pair${manualPoints[key].length === 1 ? "" : "s"} added for image pair ${a + 1}–${b + 1}. Click another left-image feature to add more.`;
+  commitPendingEditorPoint(point);
 }
-$("editorLeftImg").onclick = event => addEditorPoint("left", event);
-$("editorRightImg").onclick = event => addEditorPoint("right", event);
+function installEditorStageClick(stageId, imageId, side) {
+  const stage = $(stageId);
+  if (!stage) return;
+  stage.addEventListener("click", event => {
+    // Point markers own their clicks because they may be dragged. Empty
+    // image areas, however, must still create a manual point even though the
+    // overlay is positioned above the image.
+    if (event.target instanceof Element && event.target.closest(".editor-point")) return;
+    const image = $(imageId);
+    addEditorPoint(side, {
+      currentTarget: image,
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
+  });
+}
+installEditorStageClick("editorLeftStage", "editorLeftImg", "left");
+installEditorStageClick("editorRightStage", "editorRightImg", "right");
 $("editorLeftImg").onmousemove = event => moveEditorSight("left", event);
 $("editorRightImg").onmousemove = event => moveEditorSight("right", event);
 $("editorLeftImg").onmouseenter = event => moveEditorSight("left", event);
@@ -779,11 +1494,16 @@ $("chooseFolder").onclick = async () => {
 };
 async function loadCurrentFolder() {
   const restoringProject = pendingProject;
-  $("loadFolder").disabled = true; clearAlignmentResults();
+  const selectedPath = $("path").value.trim();
+  if (!selectedPath) {
+    setStatus("Choose an image folder first.");
+    return;
+  }
+  sourceEntries = []; updateProjectSteps(); $("loadFolder").disabled = true; clearAlignmentResults();
   $("preview").disabled = true; manualPoints = restoringProject ? (restoringProject.manual_points || {}) : {}; pendingPoint = null; removedSources = new Set(restoringProject ? (restoringProject.excluded_images || []) : []);
   $("sourceStatus").textContent = "Loading images…"; $("sourceImages").innerHTML = '<div class="viewer empty">Reading the image folder…</div>';
-  showProgress("Loading images", `Opening ${$("path").value}…`, 0); setStatus(`Loading images from ${$("path").value}…`);
-  const response = await fetch("/api/load", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: $("path").value})});
+  showProgress("Loading images", `Opening ${selectedPath}…`, 0); setStatus(`Loading images from ${selectedPath}…`);
+  const response = await fetch("/api/load", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: selectedPath, project: projectSnapshot()})});
   if (!response.ok) { const error = await response.json(); hideProgress(); setStatus(error.error || "Could not load images."); $("loadFolder").disabled = false; return; }
   poll();
 };
@@ -797,38 +1517,129 @@ $("loadFolder").onclick = async () => {
   }
   loadCurrentFolder();
 };
-$("assistantTab").onclick = () => { $("assistantTab").classList.add("active"); $("advancedTab").classList.remove("active"); $("assistantPanel").classList.remove("hidden"); $("advancedPanel").classList.remove("visible"); };
-$("advancedTab").onclick = () => { $("advancedTab").classList.add("active"); $("assistantTab").classList.remove("active"); $("assistantPanel").classList.add("hidden"); $("advancedPanel").classList.add("visible"); };
+if ($("assistantTab") && $("advancedTab")) {
+  $("assistantTab").onclick = () => { $("assistantTab").classList.add("active"); $("advancedTab").classList.remove("active"); $("assistantPanel").classList.remove("hidden"); $("advancedPanel").classList.remove("visible"); };
+  $("advancedTab").onclick = () => { $("advancedTab").classList.add("active"); $("assistantTab").classList.remove("active"); $("assistantPanel").classList.add("hidden"); $("advancedPanel").classList.add("visible"); };
+}
 updateSensorNote();
+poll();
 async function poll() {
   const r = await fetch("/api/state"); const data = await r.json();
   updateProgress(data);
-  if (data.status === "running") { setStatus(data.message); pollTimer = setTimeout(poll, 800); return; }
+  if (data.status === "running") { if (!livePreviewInFlight) setStatus(data.message); pollTimer = setTimeout(poll, 800); return; }
   if (data.status === "loaded") { renderSources(data); setStatus(data.message); $("loadFolder").disabled = false; return; }
-  if (data.status === "aligned") { render(data); setStatus(data.message); $("run").disabled = false; $("preview").disabled = !data.can_preview; $("save").disabled = !data.panorama; $("openViewer").disabled = !data.panorama; return; }
-  if (data.status === "done") { render(data); setStatus(data.message); $("run").disabled = false; $("preview").disabled = !data.can_preview; $("save").disabled = !data.panorama; $("openViewer").disabled = !data.panorama; return; }
-  if (data.status === "cancelled") { setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; $("preview").disabled = !data.can_preview; $("save").disabled = !data.panorama; $("openViewer").disabled = !data.panorama; return; }
-  if (data.status === "error") { setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; $("preview").disabled = !data.can_preview; $("save").disabled = !data.panorama; $("openViewer").disabled = !data.panorama; return; }
+  if (data.status === "recovered") { render(data); setStatus(data.message); $("run").disabled = false; $("loadFolder").disabled = false; return; }
+  if (data.status === "aligned") { render(data); setStatus(data.message); $("run").disabled = false; return; }
+  if (data.status === "optimized") { finishPreviewCycle(); editorDirty = false; needsOptimization = false; render(data); setStatus(data.message); $("run").disabled = false; return; }
+  if (data.status === "merged") { editorDirty = false; needsOptimization = false; render(data); hideProgress(); setStatus(data.message); window.alert("Your manual control points have been added and the panorama images have been recalibrated and realigned accordingly. Click Preview to inspect the result."); $("run").disabled = false; return; }
+  if (data.status === "done") { finishPreviewCycle(); render(data); setStatus(data.message); $("run").disabled = false; return; }
+  if (data.status === "cancelled") { finishPreviewCycle(); setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; $("preview").disabled = !data.can_preview; $("save").disabled = !data.panorama; $("openViewer").disabled = !data.panorama; return; }
+  if (data.status === "error") { finishPreviewCycle(); render(data); hideProgress(); setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; return; }
   setStatus(data.message || "Ready.");
 }
 $("run").onclick = async () => {
   const selected = selectedSourceNames();
   if (selected.length < 2) { setStatus("Select at least two images before alignment."); return; }
   $("run").disabled = true; $("preview").disabled = true; reports = []; $("pairList").innerHTML = ""; showProgress("Aligning images", "Starting alignment…", 0); setStatus("Starting alignment…");
-  const response = await fetch("/api/run", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: $("path").value, excluded_images: sourceEntries.filter(source => removedSources.has(source.name)).map(source => source.name), settings: {lens_model: $("lensModel").value, focal_length_mm: parseFloat($("focalLength").value), crop_factor: parseFloat($("cropFactor").value), surface: $("surface").value, ratio: parseFloat($("ratio").value), ransac_thresh_px: parseFloat($("ransac").value), min_inliers: parseInt($("minInliers").value, 10)}, manual_points: manualPoints})});
+  const snapshot = projectSnapshot();
+  const response = await fetch("/api/run", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: $("path").value, image_order: selectedSourceNames(), excluded_images: sourceEntries.filter(source => removedSources.has(source.name)).map(source => source.name), settings: snapshot.settings, manual_points: manualPoints, project: snapshot})});
   if (!response.ok) { const error = await response.json(); hideProgress(); setStatus(error.error || "Could not start alignment."); $("run").disabled = false; return; }
   poll();
 };
-$("preview").onclick = async () => {
+async function mergeImages() {
   if (!needsOptimization) {
-    openControlEditor();
+    setStatus("No new control points need merging.");
     return;
   }
-  $("preview").disabled = true; showProgress("Optimizing panorama", "Starting…", 0); setStatus("Running optimizer with the new control points…");
-  const response = await fetch("/api/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({manual_points: manualPoints})});
-  if (!response.ok) { const error = await response.json(); hideProgress(); setStatus(error.error || "Could not start panorama preview."); $("preview").disabled = false; return; }
+  if (!window.confirm("Merge the manual control points into all panorama images and realign them now?")) return;
+  if (!(await persistRecoveryCheckpoint(true))) return;
+  $("mergeImages").disabled = true; $("editorMerge").disabled = true; $("preview").disabled = true;
+  showProgress("Merging images", "Saving points and recalculating all image positions…", 0);
+  setStatus("Merging the control points into the full panorama alignment…");
+  const response = await fetch("/api/merge", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({manual_points: manualPoints})});
+  if (!response.ok) {
+    const error = await response.json();
+    hideProgress();
+    setStatus(error.error || "Could not merge the panorama images.");
+    $("mergeImages").disabled = false; $("editorMerge").disabled = false;
+    return;
+  }
   poll();
-};
+}
+function scheduleLivePreview(delay = 350) {
+  if (!panoramaBase || needsOptimization) {
+    livePreviewQueued = false;
+    return;
+  }
+  livePreviewQueued = true;
+  if (livePreviewTimer) clearTimeout(livePreviewTimer);
+  livePreviewTimer = setTimeout(() => {
+    livePreviewTimer = null;
+    buildPreview(true);
+  }, delay);
+}
+function finishPreviewCycle() {
+  const rerun = livePreviewQueued;
+  previewInFlight = false;
+  livePreviewInFlight = false;
+  if (rerun) {
+    livePreviewQueued = false;
+    scheduleLivePreview(250);
+  }
+}
+async function buildPreview(live = false) {
+  if (needsOptimization) {
+    setStatus("Merge the manual points before changing the live stitch map.");
+    return;
+  }
+  if (previewInFlight) {
+    if (live) livePreviewQueued = true;
+    return;
+  }
+  if (!live) {
+    if (livePreviewTimer) { clearTimeout(livePreviewTimer); livePreviewTimer = null; }
+    livePreviewQueued = false;
+  }
+  previewInFlight = true;
+  livePreviewInFlight = live;
+  $("preview").disabled = true;
+  if (live) setStatus("Updating the Panorama Stitch Map…");
+  else showProgress("Building panorama preview", "Rebuilding the panorama with the current alignment…", 0);
+  const response = await fetch("/api/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({manual_points: manualPoints, settings: projectSnapshot().settings})});
+  if (!response.ok) {
+    const error = await response.json();
+    finishPreviewCycle();
+    hideProgress();
+    setStatus(error.error || "Could not create the panorama preview.");
+    $("preview").disabled = false;
+    return;
+  }
+  poll();
+}
+[
+  "exposureCompensation", "findOptimumSeams", "blendBands", "toneMapping",
+  "toneBrightness", "toneShadows", "toneHighlights", "toneCompression",
+  "exposureFusion", "fusionBrightness", "fusionShadows", "fusionHighlights", "fusionSigma",
+  "whiteBalance", "postExposure", "postSaturation"
+].forEach(id => {
+  const control = $(id);
+  if (control) control.addEventListener("input", () => {
+    syncPanoControlsFromMain();
+    scheduleRecoveryCheckpoint();
+  });
+});
+panoSettingPairs.forEach(([panoId]) => {
+  const control = $(panoId);
+  if (control) control.addEventListener("input", () => {
+    syncMainSettingsFromPano();
+    scheduleRecoveryCheckpoint();
+    scheduleLivePreview();
+  });
+});
+$("mergeImages").onclick = mergeImages;
+$("editorMerge").onclick = mergeImages;
+$("preview").onclick = () => buildPreview(false);
+$("editorBack").onclick = () => { if (window.opener && !window.opener.closed) window.close(); else window.location.href = location.pathname; };
 $("openViewer").onclick = async () => {
   $("openViewer").disabled = true; showProgress("Opening panorama viewer", "Starting SphereView…", 10); setStatus("Opening the available panorama in SphereView…");
   const response = await fetch("/api/open-viewer", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
@@ -860,6 +1671,104 @@ $("save").onclick = async () => {
 </html>"""
 
 
+def _session_root() -> Path:
+    return Path.home() / ".local" / "state" / "panostitch" / "sessions"
+
+
+def _new_session_dir(prefix: str) -> Path:
+    root = _session_root()
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{time.time_ns()}"
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def _recovery_path() -> Path:
+    root = _session_root()
+    root.mkdir(parents=True, exist_ok=True)
+    return root.parent / "recovery.json"
+
+
+def _project_from_spec(spec: Dict[str, Any],
+                       manual_points: Dict[str, Any] | None = None) -> Dict[str, Any]:
+    """Build the reopenable project description from an alignment spec."""
+    points = manual_points if manual_points is not None else spec.get("manual_points") or {}
+    return {
+        "format": "panostitch-project",
+        "version": 2,
+        "image_folder": str(spec.get("image_dir") or ""),
+        "excluded_images": list(spec.get("excluded_images") or []),
+        "image_order": list(spec.get("image_order") or []),
+        "settings": dict(spec.get("settings") or {}),
+        "manual_points": points,
+        "save_path": str(spec.get("save_path") or ""),
+        "alignment": {},
+    }
+
+
+def _write_recovery(state: Dict[str, Any], lock: threading.Lock) -> None:
+    """Atomically save enough state to reopen a session after a crash."""
+    keys = (
+        "status", "progress", "operation", "message", "images", "verified",
+        "best_inliers", "pairs", "panorama", "panorama_overlay",
+        "panorama_stage", "quality_ok",
+        "coverage_warnings", "coverage_pixels", "can_preview", "source_images",
+        "manual_points", "run_spec", "lens", "optimizer", "layout",
+        "kept_images", "rejected_images", "alignment_warning", "artifact_dir",
+        "recovery_pending", "capture_roles", "project",
+    )
+    with lock:
+        payload = {key: state[key] for key in keys if key in state}
+    artifact_dir = payload.get("artifact_dir")
+    if not artifact_dir or not Path(artifact_dir).is_dir():
+        return
+    payload["saved_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    target = _recovery_path()
+    temporary = target.with_suffix(".tmp")
+    try:
+        with temporary.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, sort_keys=True, allow_nan=False)
+            handle.write("\n")
+        os.replace(temporary, target)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def _read_recovery() -> Dict[str, Any] | None:
+    target = _recovery_path()
+    try:
+        with target.open("r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    artifact_dir = payload.get("artifact_dir")
+    if not artifact_dir or not Path(artifact_dir).is_dir():
+        return None
+    previous = payload.get("status", "unknown")
+    if not isinstance(payload.get("project"), dict):
+        spec = payload.get("run_spec")
+        if isinstance(spec, dict):
+            payload["project"] = _project_from_spec(
+                spec, payload.get("manual_points") or spec.get("manual_points") or {})
+    payload["status"] = "recovered"
+    payload["recovery_pending"] = previous in ("running", "error", "optimized", "merged") or bool(payload.get("recovery_pending"))
+    payload["message"] = (
+        "Recovered the last Panostitch session from local checkpoint "
+        f"({previous}). Your uploaded images and saved manual points are still available."
+    )
+    return payload
+
+
+def _clear_recovery() -> None:
+    try:
+        _recovery_path().unlink()
+    except FileNotFoundError:
+        pass
+
+
 def _image_files(image_dir: str) -> List[Path]:
     root = Path(image_dir)
     return sorted(
@@ -867,6 +1776,21 @@ def _image_files(image_dir: str) -> List[Path]:
          if path.is_file() and path.suffix.lower() in IMG_EXTS),
         key=lambda path: path.name,
     )
+
+
+def _ordered_image_files(image_dir: str, image_order: List[str] | None = None,
+                         excluded_names: set[str] | None = None) -> List[Path]:
+    """Return files in the order confirmed in the source-image strip."""
+    files = _image_files(image_dir)
+    if excluded_names:
+        files = [path for path in files if path.name not in excluded_names]
+    if not image_order:
+        return files
+    by_name = {path.name: path for path in files}
+    ordered = [by_name[name] for name in image_order if name in by_name]
+    ordered_names = {path.name for path in ordered}
+    ordered.extend(path for path in files if path.name not in ordered_names)
+    return ordered
 
 
 def _set_progress(state: Dict[str, Any], lock: threading.Lock,
@@ -889,13 +1813,12 @@ def _raise_if_cancelled(cancel: threading.Event | None) -> None:
 def _load_images_with_progress(image_dir: str, state: Dict[str, Any],
                                lock: threading.Lock,
                                excluded_names: set[str] | None = None,
+                               image_order: List[str] | None = None,
                                progress_start: int = 0,
                                progress_end: int = 100,
                                cancel: threading.Event | None = None
                                ) -> Tuple[List[Path], List[np.ndarray]]:
-    files = _image_files(image_dir)
-    if excluded_names:
-        files = [path for path in files if path.name not in excluded_names]
+    files = _ordered_image_files(image_dir, image_order, excluded_names)
     if not files:
         raise ValueError(f"No images found in {image_dir!r}")
     images: List[np.ndarray] = []
@@ -915,6 +1838,38 @@ def _load_images_with_progress(image_dir: str, state: Dict[str, Any],
     return files, images
 
 
+def _load_selected_pair_with_progress(
+        image_dir: str, state: Dict[str, Any], lock: threading.Lock,
+        selected_pair: Tuple[int, int], excluded_names: set[str] | None = None,
+        image_order: List[str] | None = None,
+        progress_start: int = 0, progress_end: int = 100,
+        cancel: threading.Event | None = None
+        ) -> Tuple[List[Path], List[np.ndarray]]:
+    """Load only the two active editor images for a targeted optimization."""
+    files = _ordered_image_files(image_dir, image_order, excluded_names)
+    a, b = selected_pair
+    if a == b or a < 0 or b < 0 or a >= len(files) or b >= len(files):
+        raise ValueError("The selected control-point image pair is no longer available.")
+    selected_files = [files[a], files[b]]
+    images: List[np.ndarray] = []
+    for number, path in enumerate(selected_files, 1):
+        _raise_if_cancelled(cancel)
+        with lock:
+            fraction = number / len(selected_files)
+            progress = progress_start + int((progress_end - progress_start) * fraction)
+            state.update(
+                status="running", progress=progress,
+                operation="Loading selected images",
+                message=f"Loading selected image {number}/2: {path.name}",
+            )
+        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        if image is None:
+            raise ValueError(f"Failed to read {path.name!r}")
+        images.append(image)
+    _raise_if_cancelled(cancel)
+    return selected_files, images
+
+
 def _save_source_previews(files: List[Path], images: List[np.ndarray],
                           out_dir: Path) -> List[Dict[str, Any]]:
     previews: List[Dict[str, Any]] = []
@@ -927,25 +1882,40 @@ def _save_source_previews(files: List[Path], images: List[np.ndarray],
         target = out_dir / name
         if not cv2.imwrite(str(target), thumb):
             raise ValueError(f"Could not write preview for {path.name!r}")
+        editor_name = f"source_editor_{index}.jpg"
+        editor_target = out_dir / editor_name
+        if not cv2.imwrite(str(editor_target), image,
+                           [cv2.IMWRITE_JPEG_QUALITY, 95]):
+            raise ValueError(f"Could not write editor image for {path.name!r}")
         previews.append({
             "index": index,
             "name": path.name,
             "width": width,
             "height": height,
             "thumbnail": name,
+            "editor": editor_name,
         })
     return previews
 
 
 def _load_job(image_dir: str, state: Dict[str, Any],
-              lock: threading.Lock, cancel: threading.Event) -> None:
+              lock: threading.Lock, cancel: threading.Event,
+              project: Dict[str, Any] | None = None) -> None:
     try:
         image_dir = os.path.abspath(os.path.expanduser(image_dir))
-        out_dir = Path("/tmp") / f"panostitch-gui-load-{os.getpid()}-{time.time_ns()}"
-        out_dir.mkdir(parents=True, exist_ok=True)
+        out_dir = _new_session_dir("load")
+        project = dict(project or {})
+        project.setdefault("format", "panostitch-project")
+        project.setdefault("version", 2)
+        project.setdefault("alignment", {})
+        project["image_folder"] = image_dir
+        excluded_images = [str(name) for name in (project.get("excluded_images") or [])]
+        image_order = [str(name) for name in (project.get("image_order") or [])]
         files, images = _load_images_with_progress(
-            image_dir, state, lock, progress_start=0, progress_end=100,
-            cancel=cancel)
+            image_dir, state, lock, set(excluded_images), image_order,
+            progress_start=0, progress_end=100, cancel=cancel)
+        project["image_order"] = [path.name for path in files]
+        project["excluded_images"] = excluded_images
         source_images = _save_source_previews(files, images, out_dir)
         with lock:
             state.clear()
@@ -956,7 +1926,9 @@ def _load_job(image_dir: str, state: Dict[str, Any],
                 images=len(images),
                 source_images=source_images,
                 artifact_dir=str(out_dir),
+                project=project,
             )
+        _write_recovery(state, lock)
     except _OperationCancelled:
         with lock:
             state.update(status="cancelled", progress=100,
@@ -1222,29 +2194,137 @@ def _number(settings: Dict[str, Any], name: str, default: float) -> float:
     return value if np.isfinite(value) else default
 
 
+def _flag(settings: Dict[str, Any], name: str, default: bool) -> bool:
+    value = settings.get(name, default)
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "0", "false", "no", "off")
+    return bool(value)
+
+
 def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
-    crop_factor = max(_number(settings, "crop_factor", 1.5), 0.1)
-    focal_length_mm = max(_number(settings, "focal_length_mm", 7.5), 0.1)
+    crop_factor = max(_number(settings, "crop_factor", 1.53), 0.1)
+    focal_length_mm = max(_number(settings, "focal_length_mm", 9.78), 0.1)
     return StitchConfig(
-        # Keep feature detection and seam analysis bounded, while composing and
-        # saving at the full resolution of the selected source images.
-        max_features=1800,
-        work_megapix=0.30,
-        ba_max_iters=8,
+        # Keep feature detection bounded, but give the difficult sofa/planter
+        # and roof overlaps enough reliable points for a dense
+        # control-point solve. Composition remains at the selected preview or
+        # full output resolution below.
+        max_features=3000,
+        work_megapix=0.50,
+        # The known six-around layout now solves per-image yaw plus small
+        # bounded pitch/roll corrections.  Give that constrained solve enough
+        # iterations to settle before rendering the baseline preview.
+        ba_max_iters=12,
         compose_megapix=-1.0,
-        seam_megapix=0.05,
-        blend_bands=4,
+        # Seam routing needs enough spatial detail to bend around
+        # furniture, roof beams, pots, and tile edges instead of producing
+        # broad geometry-only cuts.  The direct six-image comparison showed
+        # that 0.20 MP changes ownership paths substantially while preserving
+        # the solved camera geometry and RMS.
+        seam_megapix=0.20,
+        exposure_compensation=_flag(settings, "exposure_compensation", True),
+        find_optimum_seams=_flag(settings, "find_optimum_seams", True),
+        blend_bands=max(1, min(int(_number(settings, "blend_bands", 4)), 10)),
+        tone_mapping=_flag(settings, "tone_mapping", True),
+        tone_brightness=_number(settings, "tone_brightness", 0.20),
+        tone_shadow_boost=max(0.0, _number(settings, "tone_shadow_boost", 0.18)),
+        tone_highlight_reduce=max(0.0, _number(settings, "tone_highlight_reduce", 0.12)),
+        tone_compression=max(0.0, _number(settings, "tone_compression", 0.15)),
+        post_exposure_ev=_number(settings, "post_exposure_ev", 0.0),
+        post_saturation=max(0.0, _number(settings, "post_saturation", 1.0)),
+        white_balance=_flag(settings, "white_balance", True),
+        exposure_fusion=_flag(settings, "exposure_fusion", False),
+        exposure_fusion_brightness=min(max(_number(settings, "exposure_fusion_brightness", 0.50), 0.0), 1.0),
+        exposure_fusion_shadow_ev=min(max(_number(settings, "exposure_fusion_shadow_ev", 0.0), -2.0), 2.0),
+        exposure_fusion_highlight_ev=min(max(_number(settings, "exposure_fusion_highlight_ev", 0.0), 0.0), 2.0),
+        exposure_fusion_sigma=min(max(_number(settings, "exposure_fusion_sigma", 0.20), 0.03), 1.0),
+        regularize_polar_hole=_flag(settings, "regularize_polar_hole", True),
         save_diagnostics=False,
         lens_model=str(settings.get("lens_model", "circular_fisheye")),
         lens_focal_mm=focal_length_mm,
         crop_factor=crop_factor,
         sensor_width_mm=36.0 / crop_factor,
+        capture_layout=str(settings.get("capture_layout", "ring6_zenith_nadir")),
         surface=str(settings.get("surface", "spherical")),
         ratio=min(max(_number(settings, "ratio", 0.75), 0.5), 0.99),
         ransac_thresh_px=max(_number(settings, "ransac_thresh_px", 3.0), 0.5),
         min_inliers=max(int(_number(settings, "min_inliers", 30)), 4),
         diag_dir=str(out_dir / "diag"),
     ).validate()
+
+
+def _capture_roles(settings: Dict[str, Any], count: int) -> List[str]:
+    """Describe the intentional capture geometry in source-image order."""
+    layout = str(settings.get("capture_layout", "ring6_zenith_nadir"))
+    if layout == "ring6_zenith_nadir" and count == 6:
+        return ["ring"] * 6
+    if layout == "ring6_zenith_nadir" and count == 8:
+        return ["ring"] * 6 + ["zenith", "nadir"]
+    return ["unspecified"] * count
+
+
+def _capture_role_message(roles: List[str]) -> str:
+    if roles == ["ring"] * 6:
+        return " Capture roles: images 1–6 form the level 360° ring."
+    if roles == ["ring"] * 6 + ["zenith", "nadir"]:
+        return " Capture roles: images 1–6 ring, image 7 Zenith, image 8 Nadir."
+    return " Capture roles are unspecified for this image count/layout."
+
+
+def _coverage_message(coverage_pixels: Dict[int, int]) -> str:
+    if not coverage_pixels:
+        return " Source pixel ownership is not available for this stage."
+    ordered = sorted((int(index), int(count)) for index, count in coverage_pixels.items())
+    detail = ", ".join(f"image {index + 1}: {count:,} px" for index, count in ordered)
+    return " Source pixel ownership: " + detail + "."
+
+
+def _save_panorama_editor_overlay(panorama: np.ndarray,
+                                  label_map: np.ndarray,
+                                  path: Path) -> None:
+    """Save a stitch-map inspection view without changing the pano itself."""
+    if panorama.shape[:2] != label_map.shape[:2]:
+        raise ValueError("Panorama and stitch-label dimensions do not match")
+    overlay = panorama.copy()
+    valid = label_map >= 0
+    edge = np.zeros(valid.shape, dtype=np.uint8)
+    for shifted_valid, shifted_labels in (
+        (np.roll(valid, 1, axis=1), np.roll(label_map, 1, axis=1)),
+        (np.roll(valid, -1, axis=1), np.roll(label_map, -1, axis=1)),
+        (np.roll(valid, 1, axis=0), np.roll(label_map, 1, axis=0)),
+        (np.roll(valid, -1, axis=0), np.roll(label_map, -1, axis=0)),
+    ):
+        edge |= (valid & ((~shifted_valid) | (label_map != shifted_labels))).astype(np.uint8)
+    edge = cv2.dilate(edge, np.ones((2, 2), dtype=np.uint8)) > 0
+    overlay[edge] = (0, 0, 255)
+
+    height, width = label_map.shape
+    for source_index in sorted(int(value) for value in np.unique(label_map)
+                               if int(value) >= 0):
+        ys, xs = np.where(label_map == source_index)
+        if not len(xs):
+            continue
+        # Circular mean keeps image 1's number near the centre of its region
+        # when that region crosses the equirectangular left/right boundary.
+        angles = xs.astype(np.float64) / max(width, 1) * 2.0 * np.pi
+        angle = float(np.arctan2(np.sin(angles).mean(), np.cos(angles).mean()))
+        x = int(round((angle % (2.0 * np.pi)) / (2.0 * np.pi) * width))
+        band = ys[(ys > height * 0.22) & (ys < height * 0.78)]
+        y = int(np.median(band if len(band) else ys))
+        text = str(source_index + 1)
+        scale = max(0.55, min(1.25, height / 900.0))
+        thickness = max(1, int(round(scale * 2)))
+        (tw, th), baseline = cv2.getTextSize(
+            text, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness)
+        x = max(tw + 6, min(width - 6, x))
+        y = max(th + baseline + 6, min(height - 6, y))
+        cv2.rectangle(overlay, (x - tw - 7, y - th - baseline - 5),
+                      (x + 5, y + 4), (235, 235, 235), -1)
+        cv2.putText(overlay, text, (x - tw, y - 3),
+                    cv2.FONT_HERSHEY_SIMPLEX, scale, (30, 30, 30),
+                    thickness, cv2.LINE_AA)
+    if not cv2.imwrite(str(path), overlay, [cv2.IMWRITE_JPEG_QUALITY, 100]):
+        raise ValueError(f"Could not write panorama stitch map: {path}")
 
 
 def _open_in_sphereview(path: Path) -> str:
@@ -1280,8 +2360,7 @@ def _choose_folder(initial_path: str = "") -> Tuple[str | None, str | None]:
     initial_arg = f"--filename={initial}{os.sep}" if initial.is_dir() else None
     choices = (
         ("zenity", ["--file-selection", "--directory",
-                    "--title=Choose image folder", "--modal",
-                    "--width=900", "--height=600"]),
+                    "--title=Choose image folder", "--modal"]),
         ("kdialog", ["--getexistingdirectory", str(initial if initial.is_dir() else Path.home()),
                       "Choose image folder"]),
         ("yad", ["--file-selection", "--directory",
@@ -1356,7 +2435,7 @@ def _choose_project_path(initial_path: str = "", save: bool = False) -> Tuple[st
         initial = Path.cwd() / initial
     if save:
         if initial.is_dir() or not initial.suffix:
-            initial = initial / "panostitch-project.panostitch.json" if initial.is_dir() else initial.with_suffix(".panostitch.json")
+            initial = initial / "panostitch-project.panostitch" if initial.is_dir() else initial.with_suffix(".panostitch")
         initial_arg = f"--filename={initial}" if initial.parent.is_dir() else None
     else:
         initial_arg = f"--filename={initial}" if initial.is_file() else None
@@ -1364,12 +2443,12 @@ def _choose_project_path(initial_path: str = "", save: bool = False) -> Tuple[st
     choices = (
         ("zenity", ["--file-selection", "--title=" + title, "--modal",
                     "--width=900", "--height=600",
-                    "--file-filter=Panostitch project | *.panostitch.json"]
+                    "--file-filter=Panostitch project | *.panostitch"]
          + (["--save", "--confirm-overwrite"] if save else [])),
         ("kdialog", (["--getsavefilename", str(initial), title]
                       if save else ["--getopenfilename", str(initial.parent), title])),
         ("yad", ["--file-selection", "--title=" + title, "--center",
-                 "--file-filter=Panostitch project | *.panostitch.json"]
+                 "--file-filter=Panostitch project | *.panostitch"]
          + (["--save", "--confirm-overwrite"] if save else [])),
     )
     for executable_name, arguments in choices:
@@ -1399,8 +2478,8 @@ def _project_file_path(value: str) -> Path:
     target = Path(os.path.expanduser(value.strip()))
     if not target.is_absolute():
         target = Path.cwd() / target
-    if target.suffix.lower() not in (".json", ".panostitch"):
-        target = target.with_name(target.name + ".panostitch.json")
+    if target.suffix.lower() not in (".panostitch", ".json"):
+        target = target.with_name(target.name + ".panostitch")
     return target
 
 
@@ -1412,13 +2491,20 @@ def _read_project_file(path: str) -> Dict[str, Any]:
         project = json.load(handle)
     if not isinstance(project, dict) or project.get("format") != "panostitch-project":
         raise ValueError("This is not a Panostitch project file.")
-    if int(project.get("version", 0)) != 1:
+    version = int(project.get("version", 0))
+    if version not in (1, 2):
         raise ValueError("This Panostitch project version is not supported.")
     project.setdefault("image_folder", "")
     project.setdefault("excluded_images", [])
+    project.setdefault("image_order", [])
     project.setdefault("settings", {})
     project.setdefault("manual_points", {})
     project.setdefault("save_path", "")
+    project.setdefault("alignment", {})
+    # Version 1 projects are still valid.  Upgrade them in memory so the next
+    # save writes the current native schema without requiring a conversion
+    # command from the user.
+    project["version"] = 2
     return project
 
 
@@ -1427,7 +2513,7 @@ def _write_project_file(path: str, project: Dict[str, Any]) -> Path:
     if not target.parent.is_dir():
         raise ValueError("The project folder does not exist.")
     payload = dict(project)
-    payload.update(format="panostitch-project", version=1)
+    payload.update(format="panostitch-project", version=2)
     temporary = target.with_name(
         f".{target.name}.tmp-{os.getpid()}-{threading.get_ident()}"
     )
@@ -1440,6 +2526,34 @@ def _write_project_file(path: str, project: Dict[str, Any]) -> Path:
         if temporary.exists():
             temporary.unlink()
     return target
+
+
+def _project_alignment_snapshot(state: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the solved alignment metadata that belongs in a project file.
+
+    The source photographs stay referenced by path; the project itself stores
+    the reproducible settings and the solved camera layout, not a second copy
+    of every photograph or the temporary rendered JPEGs.
+    """
+    snapshot: Dict[str, Any] = {}
+    for key in (
+            "status", "panorama_stage", "quality_ok", "optimizer",
+            "kept_images", "rejected_images", "coverage_warnings",
+            "coverage_pixels", "layout"):
+        if key in state and state[key] is not None:
+            snapshot[key] = state[key]
+    artifact_dir = state.get("artifact_dir")
+    layout_name = state.get("layout")
+    if artifact_dir and layout_name:
+        layout_path = Path(artifact_dir) / str(layout_name)
+        try:
+            with layout_path.open("r", encoding="utf-8") as handle:
+                layout = json.load(handle)
+            if isinstance(layout, dict):
+                snapshot["camera_layout"] = layout
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            pass
+    return snapshot
 
 
 def _normalize_manual_points(manual_points: Dict[str, Any]
@@ -1483,8 +2597,35 @@ def _editor_control_payload(
                     if index not in {item[0] for item in mandatory}]
         slots = max(0, 80 - len(mandatory))
         if len(optional) > slots:
-            keep = np.linspace(0, len(optional) - 1, slots).astype(int)
-            optional = [optional[int(index)] for index in keep]
+            # The old linspace selection followed descriptor order, which can
+            # leave most displayed points in one textured area.  Sample the
+            # overlap on a grid instead so the editor exposes points across
+            # tiles, pillars, pots, and other useful geometry.
+            grid_cols, grid_rows = 10, 8
+            max_x = max((max(point[0][0], point[1][0])
+                         for _, point in optional), default=1.0)
+            max_y = max((max(point[0][1], point[1][1])
+                         for _, point in optional), default=1.0)
+            chosen_cells = set()
+            sampled = []
+            for index, point in optional:
+                left, right, _ = point
+                x = (left[0] + right[0]) * 0.5 / max(max_x, 1.0)
+                y = (left[1] + right[1]) * 0.5 / max(max_y, 1.0)
+                cell = (min(grid_cols - 1, max(0, int(x * grid_cols))),
+                        min(grid_rows - 1, max(0, int(y * grid_rows))))
+                if cell in chosen_cells:
+                    continue
+                chosen_cells.add(cell)
+                sampled.append((index, point))
+                if len(sampled) >= slots:
+                    break
+            if len(sampled) < slots:
+                chosen = {index for index, _ in sampled}
+                sampled.extend((index, point) for index, point in optional
+                               if index not in chosen)
+                sampled = sampled[:slots]
+            optional = sampled
         entries = optional + mandatory
     payload: List[Dict[str, Any]] = []
     for _, ((left, right, inlier)) in entries:
@@ -1496,18 +2637,293 @@ def _editor_control_payload(
     return payload
 
 
+def _reports_from_layout(existing: List[Dict[str, Any]], result: Any,
+                         manual_points: Dict[Tuple[int, int], List[Tuple[float, float, float, float]]]
+                         ) -> List[Dict[str, Any]]:
+    """Refresh editor correspondences from an optimizer-only stitch run.
+
+    This deliberately does not create overlay or panorama images.  Existing
+    artifact names are retained so the visual pair browser keeps working,
+    while the point coordinates and optimizer statistics reflect the new
+    camera layout.
+    """
+    old_by_pair = {(int(report.get("i", -1)), int(report.get("j", -1))): report
+                   for report in existing}
+    pair_by_key = {(pair.i, pair.j): pair for pair in result.pairs}
+    reports: List[Dict[str, Any]] = []
+    for a, b in itertools.combinations(range(len(result.features)), 2):
+        key = (a, b)
+        old = dict(old_by_pair.get(key) or {})
+        manual = manual_points.get(key, [])
+        pair = pair_by_key.get(key)
+        base = {
+            "i": a, "j": b,
+            "keypoints_i": len(result.features[a].keypoints),
+            "keypoints_j": len(result.features[b].keypoints),
+            "raw_i": old.get("raw_i", 0), "raw_j": old.get("raw_j", 0),
+            "lowe_i": old.get("lowe_i", 0), "lowe_j": old.get("lowe_j", 0),
+            "mutual": old.get("mutual", 0),
+            "manual_points": len(manual),
+            "inliers": len(pair.pts_i) if pair is not None else 0,
+            "confidence": float(pair.confidence) if pair is not None else 0.0,
+            "status": "verified" if pair is not None else "not verified",
+            "verified": pair is not None,
+        }
+        base.update({name: old[name] for name in
+                     ("overlay", "control", "warp", "control_left", "control_right",
+                      "overlay_scale", "overlay_left_width", "control_scale",
+                      "control_left_width") if name in old})
+        points: List[Tuple[Tuple[float, float], Tuple[float, float], bool]] = []
+        if pair is not None:
+            points.extend(
+                [((float(left[0]), float(left[1])),
+                  (float(right[0]), float(right[1])), True)
+                 for left, right in zip(pair.pts_i, pair.pts_j)]
+            )
+        for value in manual:
+            candidate = ((float(value[0]), float(value[1])),
+                         (float(value[2]), float(value[3])), True)
+            duplicate = any(
+                np.hypot(point[0][0] - candidate[0][0],
+                         point[0][1] - candidate[0][1]) < 1.0
+                and np.hypot(point[1][0] - candidate[1][0],
+                            point[1][1] - candidate[1][1]) < 1.0
+                for point in points
+            )
+            if not duplicate:
+                points.append(candidate)
+        base["control_points"] = _editor_control_payload(points, len(manual))
+        reports.append(base)
+    return reports
+
+
+def _reports_from_selected_pair(
+        existing: List[Dict[str, Any]], result: Any,
+        selected_pair: Tuple[int, int],
+        manual_points: Dict[Tuple[int, int], List[Tuple[float, float, float, float]]]
+        ) -> List[Dict[str, Any]]:
+    """Replace only one pair report after a pair-only optimizer pass."""
+    a, b = sorted(selected_pair)
+    old_by_pair = {(int(report.get("i", -1)), int(report.get("j", -1))): report
+                   for report in existing}
+    old = dict(old_by_pair.get((a, b)) or {})
+    pair = next((item for item in result.pairs if item.i == 0 and item.j == 1), None)
+    if pair is None:
+        raise ValueError("The selected image pair could not be recalibrated.")
+    points: List[Tuple[Tuple[float, float], Tuple[float, float], bool]] = [
+        ((float(left[0]), float(left[1])),
+         (float(right[0]), float(right[1])), True)
+        for left, right in zip(pair.pts_i, pair.pts_j)
+    ]
+    manual = manual_points.get((a, b), [])
+    for value in manual:
+        candidate = ((float(value[0]), float(value[1])),
+                     (float(value[2]), float(value[3])), True)
+        duplicate = any(
+            np.hypot(point[0][0] - candidate[0][0],
+                     point[0][1] - candidate[0][1]) < 1.0
+            and np.hypot(point[1][0] - candidate[1][0],
+                        point[1][1] - candidate[1][1]) < 1.0
+            for point in points
+        )
+        if not duplicate:
+            points.append(candidate)
+    updated = dict(old)
+    updated.update({
+        "i": a, "j": b,
+        "keypoints_i": len(result.features[0].keypoints),
+        "keypoints_j": len(result.features[1].keypoints),
+        "manual_points": len(manual),
+        "inliers": len(pair.pts_i),
+        "confidence": float(pair.confidence),
+        "status": "verified",
+        "verified": True,
+        "control_points": _editor_control_payload(points, len(manual)),
+    })
+    reports = [updated if (int(report.get("i", -1)), int(report.get("j", -1))) == (a, b)
+               else report for report in existing]
+    if not any((int(report.get("i", -1)), int(report.get("j", -1))) == (a, b)
+               for report in existing):
+        reports.append(updated)
+    return reports
+
+
+def _reports_from_global_result(
+        existing: List[Dict[str, Any]], result: Any,
+        manual_points: Dict[Tuple[int, int], List[Tuple[float, float, float, float]]]
+        ) -> List[Dict[str, Any]]:
+    """Refresh the pair reports after a full global realignment."""
+    old_by_pair = {(int(report.get("i", -1)), int(report.get("j", -1))): report
+                   for report in existing}
+    reports = [dict(report) for report in existing]
+    updated_by_pair: Dict[Tuple[int, int], Dict[str, Any]] = {}
+    for pair in result.pairs:
+        a, b = sorted((int(pair.i), int(pair.j)))
+        points: List[Tuple[Tuple[float, float], Tuple[float, float], bool]] = [
+            ((float(left[0]), float(left[1])),
+             (float(right[0]), float(right[1])), True)
+            for left, right in zip(pair.pts_i, pair.pts_j)
+        ]
+        manual = manual_points.get((a, b), [])
+        for value in manual:
+            candidate = ((float(value[0]), float(value[1])),
+                         (float(value[2]), float(value[3])), True)
+            duplicate = any(
+                np.hypot(point[0][0] - candidate[0][0],
+                         point[0][1] - candidate[0][1]) < 1.0
+                and np.hypot(point[1][0] - candidate[1][0],
+                             point[1][1] - candidate[1][1]) < 1.0
+                for point in points
+            )
+            if not duplicate:
+                points.append(candidate)
+        old = dict(old_by_pair.get((a, b)) or {})
+        old.update({
+            "i": a, "j": b,
+            "keypoints_i": len(result.features[a].keypoints),
+            "keypoints_j": len(result.features[b].keypoints),
+            "manual_points": len(manual),
+            "inliers": len(pair.pts_i),
+            "confidence": float(pair.confidence),
+            "status": "verified",
+            "verified": True,
+            "control_points": _editor_control_payload(points, len(manual)),
+        })
+        updated_by_pair[(a, b)] = old
+    for index, report in enumerate(reports):
+        key = (int(report.get("i", -1)), int(report.get("j", -1)))
+        if key in updated_by_pair:
+            reports[index] = updated_by_pair[key]
+    return reports
+
+
+def _save_layout_artifact(result: Any, path: Path,
+                          image_indices: List[int] | None = None) -> None:
+    remap = (lambda index: image_indices[index]) if image_indices else (lambda index: index)
+    payload = {
+        "reference": remap(result.topology.reference),
+        "kept": [remap(index) for index in result.topology.kept],
+        "rejected": [remap(index) for index in result.topology.rejected],
+        "cameras": {
+            str(remap(index)): {
+                "focal": float(camera.focal),
+                "rotation": np.asarray(camera.R, dtype=float).tolist(),
+            }
+            for index, camera in result.cameras.items()
+        },
+    }
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2)
+        handle.write("\n")
+    os.replace(temporary, path)
+
+
+def _save_alignment_cache(result: Any, path: Path) -> None:
+    """Persist the expensive feature/match stage for repeatable merge edits."""
+    payload = {
+        "version": 1,
+        "features": result.features,
+        "pairs": result.pairs,
+        "topology": result.topology,
+        "cameras_init": result.cameras_init,
+    }
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("wb") as handle:
+        pickle.dump(payload, handle, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(temporary, path)
+
+
+def _load_alignment_cache(path: Path) -> Dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        with path.open("rb") as handle:
+            payload = pickle.load(handle)
+        if not isinstance(payload, dict) or payload.get("version") != 1:
+            return None
+        if not all(key in payload for key in ("features", "pairs", "topology", "cameras_init")):
+            return None
+        return payload
+    except (OSError, EOFError, pickle.PickleError, ValueError, TypeError):
+        return None
+
+
+def _merge_cached_alignment(cache: Dict[str, Any],
+                            manual_points: Dict[Tuple[int, int], List[Tuple[float, float, float, float]]],
+                            cfg: StitchConfig) -> Any:
+    """Re-run global bundle adjustment without reading full-resolution pixels."""
+    features = cache["features"]
+    cached_pairs: List[PairMatch] = cache["pairs"]
+    by_key = {(int(pair.i), int(pair.j)): pair for pair in cached_pairs}
+    missing = [key for key in manual_points if key not in by_key]
+    if missing:
+        pairs = list(cached_pairs)
+        raise ValueError("manual points refer to a pair absent from the saved alignment")
+
+    pairs: List[PairMatch] = []
+    for original in cached_pairs:
+        key = (int(original.i), int(original.j))
+        values = manual_points.get(key, [])
+        pts_i = np.asarray(original.pts_i, dtype=np.float32)
+        pts_j = np.asarray(original.pts_j, dtype=np.float32)
+        additions_i: List[np.ndarray] = []
+        additions_j: List[np.ndarray] = []
+        for value in values:
+            left = np.asarray(value[:2], dtype=np.float32)
+            right = np.asarray(value[2:4], dtype=np.float32)
+            duplicate = any(
+                float(np.linalg.norm(left - point)) < 1.0
+                and float(np.linalg.norm(right - other)) < 1.0
+                for point, other in zip(pts_i, pts_j)
+            )
+            if not duplicate:
+                additions_i.append(left)
+                additions_j.append(right)
+        original_manual_count = min(
+            int(getattr(original, "manual_count", 0)), len(pts_i))
+        existing_manual_i = pts_i[:original_manual_count]
+        existing_manual_j = pts_j[:original_manual_count]
+        automatic_i = pts_i[original_manual_count:]
+        automatic_j = pts_j[original_manual_count:]
+        if additions_i:
+            added_i = np.asarray(additions_i, dtype=np.float32)
+            added_j = np.asarray(additions_j, dtype=np.float32)
+            pts_i = np.vstack([existing_manual_i, added_i, automatic_i])
+            pts_j = np.vstack([existing_manual_j, added_j, automatic_j])
+        else:
+            pts_i = np.vstack([existing_manual_i, automatic_i])
+            pts_j = np.vstack([existing_manual_j, automatic_j])
+        pairs.append(dataclasses.replace(
+            original, pts_i=pts_i, pts_j=pts_j,
+            manual_count=original_manual_count + len(additions_i)))
+
+    topology = build_topology(len(features), pairs, require_all=True)
+    cameras = copy.deepcopy(cache["cameras_init"])
+    report = bundle_adjust(cameras, topology, cfg)
+    return SimpleNamespace(
+        panorama=np.zeros((1, 1, 3), dtype=np.uint8),
+        corner=(0, 0), label_map=np.zeros((1, 1), dtype=np.int32),
+        cameras=cameras, cameras_init=copy.deepcopy(cache["cameras_init"]),
+        features=features, pairs=pairs, topology=topology,
+        ba_report=report, surface_scale=float(np.median([c.focal for c in cameras.values()])),
+        coverage_warnings=[], coverage_pixels={},
+    )
+
+
 def _run_job(image_dir: str, settings: Dict[str, Any],
              manual_points: Dict[str, Any],
              excluded_images: List[str],
+             image_order: List[str],
              state: Dict[str, Any], lock: threading.Lock,
-             cancel: threading.Event) -> None:
+             cancel: threading.Event,
+             project: Dict[str, Any] | None = None) -> None:
     try:
         image_dir = os.path.abspath(os.path.expanduser(image_dir))
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        out_dir = Path("/tmp") / f"panostitch-gui-{stamp}-{os.getpid()}"
-        out_dir.mkdir(parents=True, exist_ok=True)
+        out_dir = _new_session_dir("run")
         files, images = _load_images_with_progress(
-            image_dir, state, lock, set(excluded_images or []),
+            image_dir, state, lock, set(excluded_images or []), image_order,
             progress_start=0, progress_end=12, cancel=cancel)
         _raise_if_cancelled(cancel)
         source_images = _save_source_previews(files, images, out_dir)
@@ -1549,7 +2965,11 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
         best = max((r["inliers"] for r in reports), default=0)
         message = f"Inspected {len(images)} images and {len(reports)} pairs; {verified} verified."
         initial_panorama = None
+        initial_panorama_overlay = None
+        initial_layout = None
         initial_message = " Initial panorama unavailable until the overlap graph has enough connected pairs."
+        initial_coverage_warnings: List[int] = []
+        initial_coverage_pixels: Dict[str, int] = {}
         _set_progress(state, lock, 57,
                       message + " Building the initial alignment panorama…",
                       "Building initial panorama")
@@ -1557,10 +2977,14 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
             initial_cfg = copy.copy(cfg)
             initial_cfg.min_inliers = min(cfg.min_inliers, 6)
             initial_cfg.min_confidence = 0.0
-            # The initial panorama is for fast visual inspection. For the
-            # current 3376-pixel-wide sources, this is roughly a 3700-pixel
-            # panorama width, close to the user's PTGui preview size.
+            # The initial panorama is the user's first visual result, so it
+            # must use the same constrained camera optimization as Preview.
+            # Otherwise the UI would show the known-layout starting poses and
+            # hide the better alignment already available to the optimizer.
+            # For the current 3376-pixel-wide sources, this is roughly a
+            # 3700-pixel panorama width, close to the reference preview.
             initial_cfg.compose_megapix = 1.5
+            initial_cfg.ba_max_iters = max(initial_cfg.ba_max_iters, 12)
             def initial_progress(percent: int, detail: str) -> None:
                 _raise_if_cancelled(cancel)
                 _set_progress(
@@ -1568,16 +2992,40 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                     detail, "Building initial panorama")
 
             initial_result = PanoStitcher(initial_cfg).stitch(
-                images, normalized_manual, optimize=False,
+                images, normalized_manual, optimize=True,
+                require_all_images=True,
                 progress=initial_progress)
             _raise_if_cancelled(cancel)
+            _save_alignment_cache(initial_result, out_dir / "alignment_cache.pkl")
+            initial_layout = "global_layout.json"
+            _save_layout_artifact(initial_result, out_dir / initial_layout)
+            initial_coverage_warnings = list(initial_result.coverage_warnings)
+            initial_coverage_pixels = {
+                str(index + 1): int(count)
+                for index, count in initial_result.coverage_pixels.items()
+            }
             initial_panorama = "initial_panorama.jpg"
-            if not cv2.imwrite(
-                    str(out_dir / initial_panorama), initial_result.panorama,
-                    [cv2.IMWRITE_JPEG_QUALITY, 100]):
+            # Keep the image suffix on the temporary file so OpenCV can
+            # select the JPEG writer before the file is atomically renamed.
+            initial_tmp = out_dir / ".initial_panorama.panostitch-tmp.jpg"
+            if not cv2.imwrite(str(initial_tmp), initial_result.panorama,
+                               [cv2.IMWRITE_JPEG_QUALITY, 100]):
                 initial_panorama = None
             else:
+                os.replace(initial_tmp, out_dir / initial_panorama)
+                initial_panorama_overlay = "initial_panorama_editor.jpg"
+                _save_panorama_editor_overlay(
+                    initial_result.panorama, initial_result.label_map,
+                    out_dir / initial_panorama_overlay)
                 initial_message = " Initial panorama ready for inspection."
+                initial_message += _coverage_message(initial_result.coverage_pixels)
+                if initial_coverage_warnings:
+                    labels = ", ".join(str(index + 1)
+                                        for index in initial_coverage_warnings)
+                    initial_message += (
+                        f" Images {labels} have limited seam coverage in this"
+                        " diagnostic view; Preview will show the full result."
+                    )
         except _OperationCancelled:
             raise
         except Exception as exc:
@@ -1586,22 +3034,41 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
             state.clear()
             state.update(status="aligned", progress=100,
                          operation="Alignment complete",
-                         message=message + initial_message + " Review the pairs, then preview the panorama.",
+                         message=message + initial_message + _capture_role_message(_capture_roles(settings, len(images))) + " Review the pairs, then preview the panorama.",
                          images=len(images),
                          verified=verified, best_inliers=best, pairs=reports,
-                         panorama=initial_panorama, panorama_stage="initial",
+                         panorama=initial_panorama,
+                         panorama_overlay=initial_panorama_overlay,
+                         panorama_stage="initial",
+                         layout=initial_layout,
+                         kept_images=[int(index) for index in initial_result.topology.kept] if initial_panorama else [],
+                         rejected_images=[int(index) for index in initial_result.topology.rejected] if initial_panorama else [],
+                         quality_ok=False,
+                         coverage_warnings=initial_coverage_warnings,
+                         coverage_pixels=initial_coverage_pixels,
                          can_preview=True, artifact_dir=str(out_dir),
                          source_images=source_images,
                          manual_points=manual_points,
                          run_spec={"image_dir": image_dir,
                                    "settings": settings,
                                    "manual_points": manual_points,
-                                   "excluded_images": excluded_images},
+                                   "excluded_images": excluded_images,
+                                   "image_order": [path.name for path in files]},
+                         project=(dict(project) if isinstance(project, dict)
+                                  else _project_from_spec(
+                                      {"image_dir": image_dir,
+                                       "settings": settings,
+                                       "manual_points": manual_points,
+                                       "excluded_images": excluded_images,
+                                       "image_order": [path.name for path in files]},
+                                      manual_points)),
+                         capture_roles=_capture_roles(settings, len(images)),
                          lens={"model": cfg.lens_model,
                                "focal_length_mm": cfg.lens_focal_mm,
                                "equivalent_focal_length_mm": cfg.lens_focal_mm * cfg.crop_factor,
                                "crop_factor": cfg.crop_factor,
                                "sensor_width_mm": cfg.sensor_width_mm})
+        _write_recovery(state, lock)
     except _OperationCancelled:
         with lock:
             state.clear()
@@ -1610,9 +3077,10 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                          message="Alignment cancelled.")
     except Exception as exc:
         with lock:
-            state.clear()
             state.update(status="error", progress=100,
-                         message=f"Could not run test: {exc}")
+                         operation="Alignment failed",
+                         message=f"Could not run test: {exc}",
+                         can_preview=bool(state.get("run_spec")))
 
 
 def _preview_job(state: Dict[str, Any], lock: threading.Lock,
@@ -1630,6 +3098,7 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                          if updated_manual_points is not None
                          else dict(spec.get("manual_points") or {}))
         excluded_images = list(spec.get("excluded_images") or [])
+        image_order = list(spec.get("image_order") or [])
         out_dir = Path(artifact_dir)
         spec["manual_points"] = manual_points
         _set_progress(state, lock, 2,
@@ -1638,7 +3107,7 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
         with lock:
             state.update(run_spec=spec, manual_points=manual_points)
         files, images = _load_images_with_progress(
-            image_dir, state, lock, set(excluded_images),
+            image_dir, state, lock, set(excluded_images), image_order,
             progress_start=2, progress_end=10, cancel=cancel)
         cfg = _build_config(settings, out_dir)
         # This button is for interactive inspection. Match the sharp,
@@ -1656,28 +3125,60 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                 detail, "Building panorama preview")
 
         result = PanoStitcher(cfg).stitch(
-            images, normalized_manual, progress=preview_progress)
+            images, normalized_manual, require_all_images=True,
+            progress=preview_progress)
         _raise_if_cancelled(cancel)
         panorama = "panorama.jpg"
         _set_progress(state, lock, 98, "Writing the preview image…",
                       "Building panorama preview")
-        if not cv2.imwrite(str(out_dir / panorama), result.panorama,
+        # OpenCV chooses the encoder from the filename extension.  A trailing
+        # `.tmp` makes cv2.imwrite fail with "could not find a writer", even
+        # though the final artifact is a JPEG.
+        panorama_tmp = out_dir / ".panorama.panostitch-tmp.jpg"
+        if not cv2.imwrite(str(panorama_tmp), result.panorama,
                            [cv2.IMWRITE_JPEG_QUALITY, 100]):
             raise ValueError("Could not write panorama preview")
-        viewer_message = _open_in_sphereview(out_dir / panorama)
+        os.replace(panorama_tmp, out_dir / panorama)
+        panorama_overlay = "panorama_editor.jpg"
+        _save_panorama_editor_overlay(
+            result.panorama, result.label_map, out_dir / panorama_overlay)
         report = result.ba_report
+        quality_ok, residual_limit = alignment_quality(report, result.cameras)
+        coverage_warnings = list(result.coverage_warnings)
+        warning_parts = []
+        if not quality_ok:
+            warning_parts.append(
+                f"Alignment warning: RMS {report.rms_after:.2f}px is above "
+                f"the {residual_limit:.2f}px save target."
+            )
+        if coverage_warnings:
+            labels = ", ".join(str(index + 1) for index in coverage_warnings)
+            warning_parts.append(
+                f"Coverage warning: image(s) {labels} have limited seam "
+                "coverage in this preview."
+            )
         message = ("Panorama preview completed. Optimizer RMS: "
                    f"{report.rms_before:.2f}px → {report.rms_after:.2f}px."
-                   + viewer_message)
+                   + _coverage_message(result.coverage_pixels)
+                   + (" " + " ".join(warning_parts) if warning_parts else ""))
         with lock:
             state.update(status="done", progress=100,
-                         operation="Preview complete", message=message, panorama=panorama,
-                         panorama_stage="optimized", can_preview=True, run_spec=spec,
+                         operation="Preview complete", message=message,
+                         panorama=panorama, panorama_overlay=panorama_overlay,
+                         panorama_stage="optimized", can_preview=True,
+                         quality_ok=quality_ok and not coverage_warnings,
+                         alignment_warning=(" ".join(warning_parts) or None),
+                         coverage_warnings=coverage_warnings,
+                         coverage_pixels={str(index + 1): int(count) for index, count in result.coverage_pixels.items()},
+                         recovery_pending=False,
+                         run_spec=spec,
                          manual_points=manual_points,
+                         project=_project_from_spec(spec, manual_points),
                          optimizer={"rms_before": report.rms_before,
                                     "rms_after": report.rms_after,
                                     "iterations": report.iterations,
                                     "converged": report.converged})
+        _write_recovery(state, lock)
     except _OperationCancelled:
         with lock:
             state.update(status="cancelled", progress=100,
@@ -1689,6 +3190,223 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
             state.update(status="error", progress=100,
                          message=f"Could not create preview: {exc}",
                          can_preview=True)
+        _write_recovery(state, lock)
+
+
+def _optimize_job(state: Dict[str, Any], lock: threading.Lock,
+                  updated_manual_points: Dict[str, Any] | None = None,
+                  selected_pair: Tuple[int, int] | None = None,
+                  cancel: threading.Event | None = None) -> None:
+    """Save manual correspondences and optimize the selected pair only.
+
+    Unlike the panorama preview job, this never warps, blends, or writes a
+    panorama.  The existing panorama remains available for inspection while
+    the selected pair's recalibrated layout and point data are stored in the
+    current project state.
+    """
+    try:
+        with lock:
+            spec = dict(state.get("run_spec") or {})
+            artifact_dir = state.get("artifact_dir")
+            previous_reports = list(state.get("pairs") or [])
+        if not spec or not artifact_dir:
+            raise ValueError("Align images before optimizing control points")
+        image_dir = str(spec["image_dir"])
+        settings = dict(spec.get("settings") or {})
+        manual_points = (dict(updated_manual_points)
+                         if updated_manual_points is not None
+                         else dict(spec.get("manual_points") or {}))
+        excluded_images = list(spec.get("excluded_images") or [])
+        image_order = list(spec.get("image_order") or [])
+        if selected_pair is None:
+            raise ValueError("Choose the two images to optimize in the control-points editor.")
+        selected_pair = tuple(sorted((int(selected_pair[0]), int(selected_pair[1]))))
+        out_dir = Path(artifact_dir)
+        spec["manual_points"] = manual_points
+        normalized_manual = _normalize_manual_points(manual_points)
+        pair_manual = normalized_manual.get(selected_pair, [])
+        _set_progress(state, lock, 2,
+                      "Loading the two selected images for control-point optimization…",
+                      "Optimizing control points")
+        with lock:
+            state.update(run_spec=spec, manual_points=manual_points)
+        _, images = _load_selected_pair_with_progress(
+            image_dir, state, lock, selected_pair, set(excluded_images), image_order,
+            progress_start=2, progress_end=10, cancel=cancel)
+        cfg = _build_config(settings, out_dir)
+
+        def optimize_progress(percent: int, detail: str) -> None:
+            _raise_if_cancelled(cancel)
+            _set_progress(state, lock, 10 + int(0.88 * percent),
+                          detail, "Optimizing control points")
+
+        result = PanoStitcher(cfg).stitch(
+            images, {(0, 1): pair_manual}, optimize=True, render=False,
+            progress=optimize_progress)
+        _raise_if_cancelled(cancel)
+        reports = _reports_from_selected_pair(
+            previous_reports, result, selected_pair, normalized_manual)
+        layout_name = f"pair_layout_{selected_pair[0] + 1}_{selected_pair[1] + 1}.json"
+        _save_layout_artifact(result, out_dir / layout_name,
+                              image_indices=list(selected_pair))
+        report = result.ba_report
+        verified = sum(1 for item in reports if item["verified"])
+        best = max((item["inliers"] for item in reports), default=0)
+        message = (f"Saved {len(pair_manual)} manual control point(s) and optimized only images {selected_pair[0] + 1} and {selected_pair[1] + 1}. "
+                   f"Optimizer RMS: {report.rms_before:.2f}px → {report.rms_after:.2f}px. "
+                   "The existing panorama was left unchanged; add more points or open it in SphereView.")
+        with lock:
+            state.update(status="optimized", progress=100,
+                         operation="Control points optimized", message=message,
+                         images=state.get("images", len(images)), verified=verified,
+                         best_inliers=best, pairs=reports,
+                         can_preview=True, run_spec=spec,
+                         manual_points=manual_points,
+                         project=_project_from_spec(spec, manual_points),
+                         layout=layout_name,
+                         quality_ok=False,
+                         alignment_warning=(f"The selected-pair alignment was "
+                                            "updated; rebuild Preview before saving."),
+                         optimizer={"rms_before": report.rms_before,
+                                    "rms_after": report.rms_after,
+                                    "iterations": report.iterations,
+                                    "converged": report.converged})
+        _write_recovery(state, lock)
+    except _OperationCancelled:
+        with lock:
+            state.update(status="cancelled", progress=100,
+                         operation="Optimization cancelled",
+                         message="Control-point optimization cancelled. The previous panorama and saved points remain available.",
+                         can_preview=True)
+    except Exception as exc:
+        with lock:
+            state.update(status="error", progress=100,
+                         operation="Optimization failed",
+                         message=f"Could not optimize control points: {exc}",
+                         can_preview=True)
+        _write_recovery(state, lock)
+
+
+def _merge_job(state: Dict[str, Any], lock: threading.Lock,
+               updated_manual_points: Dict[str, Any] | None = None,
+               cancel: threading.Event | None = None) -> None:
+    """Apply all edited control points to one global panorama layout.
+
+    This deliberately stops before warping and blending.  The separate Preview
+    action renders the newly aligned panorama after the user has confirmed the
+    global merge.
+    """
+    try:
+        with lock:
+            spec = dict(state.get("run_spec") or {})
+            artifact_dir = state.get("artifact_dir")
+            previous_reports = list(state.get("pairs") or [])
+        if not spec or not artifact_dir:
+            raise ValueError("Align images before merging control points")
+        image_dir = str(spec["image_dir"])
+        settings = dict(spec.get("settings") or {})
+        manual_points = (dict(updated_manual_points)
+                         if updated_manual_points is not None
+                         else dict(spec.get("manual_points") or {}))
+        excluded_images = list(spec.get("excluded_images") or [])
+        image_order = list(spec.get("image_order") or [])
+        out_dir = Path(artifact_dir)
+        spec["manual_points"] = manual_points
+        normalized_manual = _normalize_manual_points(manual_points)
+        _set_progress(state, lock, 2,
+                      "Loading the saved alignment for global realignment…",
+                      "Merging images")
+        with lock:
+            state.update(run_spec=spec, manual_points=manual_points,
+                         recovery_pending=True)
+        cfg = _build_config(settings, out_dir)
+        cache = _load_alignment_cache(out_dir / "alignment_cache.pkl")
+        if cache is not None:
+            _set_progress(state, lock, 20,
+                          "Reusing the saved feature and match data; full-resolution images are not reloaded.",
+                          "Merging images")
+            result = _merge_cached_alignment(cache, normalized_manual, cfg)
+            image_count = len(result.features)
+        else:
+            # Compatibility fallback for sessions created before the local
+            # alignment cache existed.
+            _set_progress(state, lock, 8,
+                          "Saved alignment unavailable; loading images once to rebuild it…",
+                          "Merging images")
+            files, images = _load_images_with_progress(
+                image_dir, state, lock, set(excluded_images), image_order,
+                progress_start=8, progress_end=16, cancel=cancel)
+
+            def merge_progress(percent: int, detail: str) -> None:
+                _raise_if_cancelled(cancel)
+                _set_progress(state, lock, 16 + int(0.82 * percent),
+                              detail, "Merging images")
+
+            result = PanoStitcher(cfg).stitch(
+                images, normalized_manual, optimize=True, render=False,
+                require_all_images=True,
+                progress=merge_progress)
+            image_count = len(images)
+        _raise_if_cancelled(cancel)
+        layout_name = "global_layout.json"
+        _save_layout_artifact(result, out_dir / layout_name)
+        reports = _reports_from_global_result(
+            previous_reports, result, normalized_manual)
+        report = result.ba_report
+        quality_ok, residual_limit = alignment_quality(report, result.cameras)
+        verified = sum(1 for item in reports if item["verified"])
+        best = max((item["inliers"] for item in reports), default=0)
+        rejected = ", ".join(str(index + 1) for index in result.topology.rejected)
+        coverage = (f" Images kept in the global panorama: "
+                    f"{len(result.topology.kept)}/{image_count}.")
+        if rejected:
+            coverage += f" Images rejected from the panorama: {rejected}."
+        message = (
+            "Your manual control points have been added and the panorama "
+            "images have been recalibrated and realigned accordingly. "
+            f"Optimizer RMS: {report.rms_before:.2f}px → "
+            f"{report.rms_after:.2f}px." + coverage +
+            " Click Preview to inspect the updated alignment before saving."
+        )
+        if not quality_ok:
+            message += (f" Alignment warning: RMS {report.rms_after:.2f}px is "
+                        f"above the {residual_limit:.2f}px save target; "
+                        "saving stays disabled until the alignment is corrected.")
+        with lock:
+            state.update(status="merged", progress=100,
+                         operation="Images merged and realigned",
+                         message=message + _capture_role_message(_capture_roles(settings, image_count)), images=image_count,
+                         verified=verified, best_inliers=best,
+                         pairs=reports, can_preview=True,
+                         run_spec=spec, manual_points=manual_points,
+                         project=_project_from_spec(spec, manual_points),
+                         layout=layout_name,
+                         kept_images=[int(index) for index in result.topology.kept],
+                         rejected_images=[int(index) for index in result.topology.rejected],
+                         panorama_stage="stale",
+                         quality_ok=False,
+                         recovery_pending=False,
+                         alignment_warning=(None if quality_ok else
+                                            f"RMS {report.rms_after:.2f}px is above "
+                                            f"the {residual_limit:.2f}px save target."),
+                         optimizer={"rms_before": report.rms_before,
+                                    "rms_after": report.rms_after,
+                                    "iterations": report.iterations,
+                                    "converged": report.converged})
+        _write_recovery(state, lock)
+    except _OperationCancelled:
+        with lock:
+            state.update(status="cancelled", progress=100,
+                         operation="Merge cancelled",
+                         message="Image merge cancelled. The previous panorama remains available.",
+                         can_preview=True)
+    except Exception as exc:
+        with lock:
+            state.update(status="error", progress=100,
+                         operation="Merge failed",
+                         message=f"Could not merge the panorama images: {exc}",
+                         can_preview=True)
+        _write_recovery(state, lock)
 
 
 class _SaveCancelled(Exception):
@@ -1762,13 +3480,13 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
            initial_path: str = "", open_browser: bool = True) -> None:
     # Keep interactive alignment from monopolizing the desktop CPU.
     cv2.setNumThreads(2)
-    state: Dict[str, Any] = {"status": "idle", "message": "Ready."}
+    state: Dict[str, Any] = _read_recovery() or {"status": "idle", "message": "Ready."}
     lock = threading.Lock()
     cancel_event = threading.Event()
     page = HTML.replace(
         "__INITIAL_PATH__",
         json.dumps(initial_path or "/home/des/Downloads/Sample Pano /6 panos"),
-    )
+    ).replace("__APP_VERSION__", __version__)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
@@ -1792,6 +3510,13 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                                        if k != "artifact_dir"}).encode()
                 self._send(body, "application/json")
                 return
+            if parsed.path == "/api/version":
+                self._send(json.dumps({
+                    "name": "panostitch",
+                    "version": __version__,
+                    "source": str(Path(__file__).resolve().parent.parent),
+                }).encode(), "application/json")
+                return
             if parsed.path.startswith("/artifact/"):
                 name = urllib.parse.unquote(parsed.path[len("/artifact/"):])
                 with lock:
@@ -1809,7 +3534,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
 
         def do_POST(self) -> None:
             endpoint = urllib.parse.urlparse(self.path).path
-            if endpoint not in ("/api/load", "/api/run", "/api/preview",
+            if endpoint not in ("/api/load", "/api/run", "/api/preview", "/api/merge", "/api/optimize", "/api/checkpoint",
                                 "/api/open-viewer", "/api/save",
                                 "/api/choose-folder", "/api/choose-save-path",
                                 "/api/choose-project-path", "/api/open-project",
@@ -1819,6 +3544,23 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 return
             length = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(length) or b"{}")
+            if endpoint == "/api/checkpoint":
+                points = payload.get("manual_points") or {}
+                project = payload.get("project")
+                with lock:
+                    if not state.get("artifact_dir"):
+                        self._send(json.dumps({"error": "Align images before saving control-point recovery data."}).encode(),
+                                   "application/json", 400)
+                        return
+                    if isinstance(state.get("run_spec"), dict):
+                        state["run_spec"]["manual_points"] = points
+                    state.update(manual_points=points,
+                                 recovery_pending=bool(state.get("run_spec")))
+                    if isinstance(project, dict):
+                        state["project"] = project
+                _write_recovery(state, lock)
+                self._send(b'{"ok":true}', "application/json")
+                return
             if endpoint == "/api/choose-folder":
                 selected, error = _choose_folder(str(payload.get("path", "")))
                 if not selected:
@@ -1863,6 +3605,14 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     project = payload.get("project")
                     if not isinstance(project, dict):
                         raise ValueError("No project data was provided.")
+                    # The browser owns the editable settings and manual
+                    # points; the server owns the solved camera layout.  Join
+                    # both sides at save time so a native project records the
+                    # complete state without putting temporary binary caches
+                    # into the JSON file.
+                    with lock:
+                        project = dict(project)
+                        project["alignment"] = _project_alignment_snapshot(state)
                     target = _write_project_file(str(payload.get("path", "")), project)
                 except (OSError, TypeError, ValueError) as exc:
                     self._send(json.dumps({"error": f"Could not save project: {exc}"}).encode(),
@@ -1879,6 +3629,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                         return
                     state.clear()
                     state.update(status="idle", message="New project ready.")
+                _clear_recovery()
                 cancel_event.clear()
                 self._send(b'{"ok":true}', "application/json")
                 return
@@ -1910,8 +3661,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     source_root = state.get("artifact_dir")
                     panorama = state.get("panorama")
                     panorama_stage = state.get("panorama_stage")
-                if panorama_stage not in ("initial", "optimized") or not source_root or not panorama:
-                    self._send(json.dumps({"error": "Create a panorama before saving it."}).encode(),
+                    quality_ok = state.get("quality_ok", True)
+                if panorama_stage != "optimized" or not source_root or not panorama:
+                    self._send(json.dumps({"error": "Build a Preview before saving the final panorama."}).encode(),
                                "application/json", 400)
                     return
                 if not output_path:
@@ -1940,6 +3692,11 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 return
             if endpoint == "/api/preview":
                 with lock:
+                    if state.get("status") == "running":
+                        self._send(json.dumps({
+                            "error": "Another panorama operation is still running."
+                        }).encode(), "application/json", 409)
+                        return
                     ready = bool(state.get("can_preview"))
                 if not ready:
                     self._send(json.dumps({"error": "Align images before creating a preview."}).encode(),
@@ -1951,8 +3708,56 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                                  message="Starting panorama preview…")
                 cancel_event.clear()
                 updated_manual_points = payload.get("manual_points")
+                updated_settings = payload.get("settings")
+                with lock:
+                    if (isinstance(updated_settings, dict)
+                            and isinstance(state.get("run_spec"), dict)):
+                        state["run_spec"]["settings"] = updated_settings
+                        state["project"] = _project_from_spec(
+                            state["run_spec"], state.get("manual_points") or {})
                 threading.Thread(target=_preview_job,
                                  args=(state, lock, updated_manual_points, cancel_event),
+                                 daemon=True).start()
+                self._send(b'{"ok":true}', "application/json")
+                return
+            if endpoint == "/api/merge":
+                with lock:
+                    ready = bool(state.get("can_preview"))
+                if not ready:
+                    self._send(json.dumps({"error": "Align images before merging control points."}).encode(),
+                               "application/json", 400)
+                    return
+                with lock:
+                    state.update(status="running", progress=0,
+                                 operation="Merging images",
+                                 message="Starting global control-point merge…")
+                cancel_event.clear()
+                updated_manual_points = payload.get("manual_points")
+                threading.Thread(target=_merge_job,
+                                 args=(state, lock, updated_manual_points, cancel_event),
+                                 daemon=True).start()
+                self._send(b'{"ok":true}', "application/json")
+                return
+            if endpoint == "/api/optimize":
+                with lock:
+                    ready = bool(state.get("can_preview"))
+                if not ready:
+                    self._send(json.dumps({"error": "Align images before optimizing control points."}).encode(),
+                               "application/json", 400)
+                    return
+                with lock:
+                    state.update(status="running", progress=0,
+                                 operation="Optimizing control points",
+                                 message="Starting control-point optimization…")
+                cancel_event.clear()
+                updated_manual_points = payload.get("manual_points")
+                selected_pair = payload.get("selected_pair")
+                try:
+                    selected_pair = (int(selected_pair[0]), int(selected_pair[1]))
+                except (TypeError, ValueError, IndexError):
+                    selected_pair = None
+                threading.Thread(target=_optimize_job,
+                                 args=(state, lock, updated_manual_points, selected_pair, cancel_event),
                                  daemon=True).start()
                 self._send(b'{"ok":true}', "application/json")
                 return
@@ -1962,27 +3767,34 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 return
             if endpoint == "/api/load":
                 cancel_event.clear()
+                project = payload.get("project")
+                if not isinstance(project, dict):
+                    project = None
                 with lock:
                     state.clear()
                     state.update(status="running", progress=0,
                                  operation="Loading images",
                                  message="Opening the image folder…")
                 threading.Thread(target=_load_job,
-                                 args=(image_dir, state, lock, cancel_event),
+                                 args=(image_dir, state, lock, cancel_event, project),
                                  daemon=True).start()
                 self._send(b'{"ok":true}', "application/json")
                 return
             settings = payload.get("settings") or {}
             manual_points = payload.get("manual_points") or {}
+            project = payload.get("project")
+            if not isinstance(project, dict):
+                project = None
             excluded_images = [str(name) for name in (payload.get("excluded_images") or [])]
+            image_order = [str(name) for name in (payload.get("image_order") or [])]
             cancel_event.clear()
             with lock:
                 state.clear()
                 state.update(status="running", progress=0,
                              operation="Aligning images", message="Starting…")
             threading.Thread(target=_run_job,
-                             args=(image_dir, settings, manual_points, excluded_images,
-                                   state, lock, cancel_event),
+                             args=(image_dir, settings, manual_points, excluded_images, image_order,
+                                   state, lock, cancel_event, project),
                              daemon=True).start()
             self._send(b'{"ok":true}', "application/json")
 

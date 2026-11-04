@@ -40,6 +40,10 @@ def _add_stitch_flags(p: argparse.ArgumentParser) -> None:
                    default="sift")
     p.add_argument("--shared-focal", action="store_true")
     p.add_argument("--no-wave-correct", action="store_true")
+    p.add_argument("--capture-layout",
+                   choices=("auto", "custom", "ring6_zenith_nadir"),
+                   default="auto",
+                   help="capture geometry; use ring6_zenith_nadir for six level ring images plus optional zenith/nadir")
     p.add_argument("--seam-megapix", type=float, default=0.1)
     p.add_argument("--compose-megapix", type=float, default=-1.0)
     p.add_argument("--blend-bands", type=int, default=5)
@@ -55,6 +59,7 @@ def _config_from(args, default_diag: str) -> StitchConfig:
         detector=args.detector,
         shared_focal=args.shared_focal,
         wave_correct=not args.no_wave_correct,
+        capture_layout=args.capture_layout,
         seam_megapix=args.seam_megapix,
         compose_megapix=args.compose_megapix,
         blend_bands=args.blend_bands,

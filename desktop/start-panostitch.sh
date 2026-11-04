@@ -1,21 +1,43 @@
 #!/bin/sh
 set -eu
 
-URL="http://127.0.0.1:8765/"
+PROJECT_ROOT="/home/des/Panostitch"
+VERSION="1.0.19"
 PYTHON="/home/des/panostitch-venv/bin/python"
 
-if curl -fsS --max-time 1 "$URL" >/dev/null 2>&1; then
-    xdg-open "$URL" >/dev/null 2>&1 &
-    exit 0
-fi
+export PYTHONPATH="$PROJECT_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 
-env MPLCONFIGDIR=/tmp/panostitch-mplconfig "$PYTHON" -m panostitch gui --no-browser &
+version_matches() {
+    curl -fsS --max-time 1 "http://127.0.0.1:$1/api/version" 2>/dev/null \
+        | grep -Fq '"version": "'"$VERSION"'"'
+}
+
+# Reuse this build if it is already running.  If an older build is still
+# listening on the default port, use the next free local port instead of
+# accidentally opening the stale program from the dock.
+port=8765
+while [ "$port" -le 8775 ]; do
+    if version_matches "$port"; then
+        URL="http://127.0.0.1:$port/"
+        xdg-open "$URL" >/dev/null 2>&1 &
+        exit 0
+    fi
+    if ! curl -fsS --max-time 1 "http://127.0.0.1:$port/" >/dev/null 2>&1; then
+        break
+    fi
+    port=$((port + 1))
+done
+
+URL="http://127.0.0.1:$port/"
+
+env MPLCONFIGDIR=/tmp/panostitch-mplconfig "$PYTHON" -m panostitch gui \
+    --no-browser --host 127.0.0.1 --port "$port" &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' INT TERM EXIT
 
 attempt=0
 while [ "$attempt" -lt 50 ]; do
-    if curl -fsS --max-time 1 "$URL" >/dev/null 2>&1; then
+    if version_matches "$port"; then
         xdg-open "$URL" >/dev/null 2>&1 &
         wait "$server_pid"
         exit $?

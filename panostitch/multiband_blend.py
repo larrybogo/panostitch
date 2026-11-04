@@ -27,13 +27,19 @@ def _pull_push_fill(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
 
 
 def blend(warped: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
-          num_bands: int, collect_bands: bool = False
+          num_bands: int, collect_bands: bool = False,
+          y_bounds: Tuple[int, int] | None = None
           ) -> Tuple[np.ndarray, Tuple[int, int], np.ndarray,
                      Optional[List[np.ndarray]]]:
     x0 = min(w.corner[0] for w in warped)
-    y0 = min(w.corner[1] for w in warped)
     x1 = max(w.corner[0] + w.image.shape[1] for w in warped)
-    y1 = max(w.corner[1] + w.image.shape[0] for w in warped)
+    if y_bounds is None:
+        y0 = min(w.corner[1] for w in warped)
+        y1 = max(w.corner[1] + w.image.shape[0] for w in warped)
+    else:
+        y0, y1 = map(int, y_bounds)
+        if y1 <= y0:
+            raise ValueError("invalid blend y bounds")
 
     bands = max(1, min(num_bands, int(np.log2(max(8, min(x1 - x0, y1 - y0)))) - 2))
     step = 1 << bands

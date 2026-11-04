@@ -53,7 +53,16 @@ def camera_longitude(cam: Camera) -> float:
     return float(np.arctan2(z[0], z[2]))
 
 
-def unwrap_longitudes(cameras, tree_edges, reference) -> dict:
+def unwrap_longitudes(cameras, tree_edges, reference,
+                      capture_layout: str = "auto") -> dict:
+    # For the known level panohead layout the camera poses are already a
+    # global solution.  Walking a spanning tree here would reintroduce the
+    # very seam-to-seam yaw drift that the constrained optimizer removed.
+    if (capture_layout == "ring6_zenith_nadir"
+            and (set(cameras) == set(range(6))
+                 or set(cameras) == set(range(8)))):
+        return {index: camera_longitude(camera)
+                for index, camera in cameras.items()}
     theta = {reference: camera_longitude(cameras[reference])}
     for parent, child in tree_edges:
         raw = camera_longitude(cameras[child])
@@ -66,16 +75,24 @@ def _roi(cam: Camera, scale: float, surface: str,
          theta_c: float) -> Tuple[int, int, int, int]:
     if cam.projection == "circular_fisheye":
         w, h = cam.size
-        count = 256
-        edge = np.linspace(0.0, 1.0, count)
-        border = np.vstack([
-            np.column_stack([edge * (w - 1), np.zeros(count)]),
-            np.column_stack([edge * (w - 1), np.full(count, h - 1)]),
-            np.column_stack([np.zeros(count), edge * (h - 1)]),
-            np.column_stack([np.full(count, w - 1), edge * (h - 1)]),
+        count = 720
+        radius = (cam.fisheye_crop_radius
+                  if cam.fisheye_crop_radius is not None
+                  else 0.5 * min(w, h))
+        angle = np.linspace(0.0, 2.0 * np.pi, count, endpoint=False)
+        image_center = ((w - 1) * 0.5, (h - 1) * 0.5)
+        border = np.column_stack([
+            image_center[0] + radius * np.cos(angle),
+            image_center[1] + radius * np.sin(angle),
         ])
+        # For a horizontal camera the extrema are on the circular border, but
+        # for a zenith/nadir camera the most extreme latitude is at the lens
+        # centre.  Omitting that point collapses a polar warp to a thin strip
+        # and prevents the cap image from contributing to the panorama.
+        border = np.vstack([border, image_center])
         rays, valid = pixels_to_rays(
-            border, cam.size, cam.focal, cam.center, cam.fisheye_factor)
+            border, cam.size, cam.focal, cam.center, cam.fisheye_factor,
+            cam.fisheye_distortion, cam.fisheye_crop_radius)
         if not valid.any():
             return 0, 0, 1, 1
         world = rays[valid] @ cam.R.T
@@ -101,6 +118,36 @@ def _roi(cam: Camera, scale: float, surface: str,
 
 def warp_image(img: np.ndarray, cam: Camera, scale: float,
                surface: str, theta_center: float | None = None) -> WarpedImage:
+    corner, map_x, map_y, valid = _warp_maps(
+        cam, scale, surface, theta_center)
+    warped = cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR,
+                       borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    ones = np.full(img.shape[:2], 255, np.uint8)
+    mask = cv2.remap(ones, map_x, map_y, cv2.INTER_NEAREST,
+                     borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    mask[~valid] = 0
+    return WarpedImage(index=cam.index, corner=corner, image=warped, mask=mask)
+
+
+def warp_mask(cam: Camera, scale: float, surface: str,
+              theta_center: float | None = None) -> Tuple[Tuple[int, int], np.ndarray]:
+    """Return only a camera footprint in panorama coordinates.
+
+    The known six-around capture uses this for the polar boundary. It avoids
+    rendering a throw-away image when the scene pose has a small correction but
+    the photographer still wants the regular, level panohead hole geometry.
+    """
+    corner, map_x, map_y, valid = _warp_maps(
+        cam, scale, surface, theta_center)
+    ones = np.full(cam.size[::-1], 255, np.uint8)
+    mask = cv2.remap(ones, map_x, map_y, cv2.INTER_NEAREST,
+                     borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    mask[~valid] = 0
+    return corner, mask
+
+
+def _warp_maps(cam: Camera, scale: float, surface: str,
+               theta_center: float | None = None):
     if theta_center is None:
         theta_center = camera_longitude(cam)
     x0, y0, x1, y1 = _roi(cam, scale, surface, theta_center)
@@ -114,7 +161,8 @@ def warp_image(img: np.ndarray, cam: Camera, scale: float,
         camera_rays = np.einsum("ab,ijb->ija", cam.R.T, d)
         points, valid_model = rays_to_pixels(
             camera_rays.reshape(-1, 3), cam.focal, cam.center,
-            cam.fisheye_factor)
+            cam.fisheye_factor, cam.size, cam.fisheye_distortion,
+            cam.fisheye_crop_radius)
         map_x = points[:, 0].reshape(us.shape).astype(np.float32)
         map_y = points[:, 1].reshape(vs.shape).astype(np.float32)
         valid = valid_model.reshape(us.shape)
@@ -128,13 +176,7 @@ def warp_image(img: np.ndarray, cam: Camera, scale: float,
     map_x[~valid] = -1e4
     map_y[~valid] = -1e4
 
-    warped = cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR,
-                       borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-    ones = np.full(img.shape[:2], 255, np.uint8)
-    mask = cv2.remap(ones, map_x, map_y, cv2.INTER_NEAREST,
-                     borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-    mask[~valid] = 0
-    return WarpedImage(index=cam.index, corner=(x0, y0), image=warped, mask=mask)
+    return (x0, y0), map_x, map_y, valid
 
 
 def scaled_camera(cam: Camera, factor: float) -> Camera:
@@ -144,4 +186,7 @@ def scaled_camera(cam: Camera, factor: float) -> Camera:
         cam.center[0] * factor, cam.center[1] * factor)
     return Camera(index=cam.index, size=(w, h), focal=cam.focal * factor,
                   R=cam.R.copy(), projection=cam.projection, center=center,
-                  fisheye_factor=cam.fisheye_factor)
+                  fisheye_factor=cam.fisheye_factor,
+                  fisheye_distortion=cam.fisheye_distortion,
+                  fisheye_crop_radius=(None if cam.fisheye_crop_radius is None
+                                       else cam.fisheye_crop_radius * factor))

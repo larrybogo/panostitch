@@ -70,7 +70,7 @@ python -m panostitch generate --scenario handheld --out data/handheld
 
 ## Visual test bench
 
-The local browser test bench mirrors the first PTGui workflow: load a folder
+The local browser test bench mirrors a conventional panorama workflow: load a folder
 and review thumbnails, remove unwanted images from the current project, enter
 the lens projection, focal length and crop factor, align the selected images,
 then create a panorama preview. Removing an image only excludes it from the
@@ -81,8 +81,118 @@ python -m panostitch gui --path "/path/to/images"
 ```
 
 It listens on `http://127.0.0.1:8765/` and does not upload images. The lens
-profile is recorded in the run configuration; the full fisheye ray model is
-still a separate calibration step in the engine.
+profile is recorded in the run configuration.
+
+### Manual control points
+
+The control-points editor stores each pair in source-image pixel coordinates,
+using the lower-numbered image first. The two endpoints are independent: a
+click on the left marks a pending point, and a click on the right records the
+matching endpoint. Existing markers no longer turn a normal click into a drag;
+a point moves only after the pointer has moved at least five screen pixels.
+The label may be offset for readability, but its crosshair remains exactly on
+the stored coordinate. This makes it safe to place a control point directly on
+top of a detected feature. The editor also accepts a click on an existing
+marker to finish a pending pair without changing that marker's coordinates.
+The magnifier chooses the clearest available quadrant when the target is near
+an image edge.
+
+Manual correspondences are not decorative annotations. During a merge they
+are added to the saved pair observations with extra bundle-adjustment weight,
+so a deliberate chair edge, tile corner, or planter rim can outvote a larger
+set of weak texture matches. The six-image level layout also permits a small,
+bounded automatic pitch/roll correction on images 2–6, matching the small
+per-image corrections found on a level panohead. Manual points can
+temporarily widen that bound to 2 degrees, while both paths remain softly
+anchored to the known level geometry.
+
+The current folder, confirmed image order, excluded images, lens settings,
+manual points, and output path are checkpointed locally in
+`~/.local/state/panostitch/recovery.json`. The checkpoint is refreshed after
+loading, reordering, excluding, and editing points, and is restored when the
+local program is restarted. Use File → Save project… when you also want a
+portable native `.panostitch` project file. Older `.panostitch.json` files are
+still accepted and are upgraded in memory when opened.
+
+### Rendering controls and stitch map
+
+The Advanced panel exposes the appearance decisions that are normally hidden
+inside a one-click stitcher:
+
+- **Exposure compensation** balances brightness and colour between adjacent
+  source images. **Automatic white balance** can be disabled when the source
+  files already share a deliberate colour grade.
+- **Find optimum seams** lets the seam finder choose the least-visible path
+  through each overlap. **Blend bands** controls how wide the multi-band blend
+  is; six bands is the normal preview setting for this fisheye capture.
+- Seam finding uses a higher-resolution 0.20 MP working map in the normal GUI
+  path. This gives the graph-cut seam enough detail to route around visible
+  objects and produces the jagged, content-aware ownership boundaries shown in
+  the Panorama Stitch Map, rather than coarse straight cuts.
+- **Tone mapping** provides a restrained display adjustment with
+  brightness, shadow lift, highlight protection and compression controls.
+  Final exposure and saturation are separate output adjustments.
+- **Exposure fusion** remains disabled for this workflow because it is meant
+  for bracketed exposures of the same direction, not the six different
+  directions in a 360-degree ring.
+
+After alignment and Preview, the Panorama panel includes **Show stitch map**.
+The normal panorama remains clean; the map is a separate diagnostic image with
+red source-ownership boundaries and numbered labels for images 1–6 (and 7/8
+when polar images are present). This is useful for spotting a seam that needs
+manual attention without changing the saved equirectangular output.
+
+The stitch-map view also has a right-hand control panel. Its
+Blending section lets the photographer turn exposure compensation and optimum
+seam finding on or off, choose the blend width, and press **Apply and preview**
+to rebuild the result. Tone mapping, white balance, final exposure and
+saturation are available in the same panel, so the choices can be made while
+looking at the actual stitched panorama.
+
+For a six-image level panohead, **Regular polar holes** keeps the
+zenith/nadir boundary on the shared nominal circular-fisheye footprint while
+retaining the optimized pose for the scene pixels. This avoids a slightly
+curved or uneven black hole when the alignment solver makes tiny per-image
+pitch/roll corrections.
+
+The default GUI solve uses 3,000 SIFT features at a 0.50 MP working scale and
+then applies the known level panohead geometry with small bounded automatic
+pitch/roll corrections. This is intentionally a constrained correction, not a
+free tilt of the panorama: it removes residual lens-centre and mounting error
+while preserving the level tripod setup.
+
+The `.panostitch` file is deliberately a readable JSON-based native format,
+not a copy of another application's project format. In addition to the editable project
+settings and manual points, version 2 records the latest solved camera layout,
+optimizer summary, image ownership and coverage warnings when an alignment is
+available. Source photographs are referenced by their folder and filename;
+they are not duplicated inside the project file.
+
+### Circular-fisheye calibration
+
+The bundled profile for the supplied panohead test set follows the measured
+13.10 values from the Lens Settings, Image Parameters, and Crop tabs:
+
+- circular fisheye, fisheye factor `-0.5` (equisolid)
+- horizontal field of view `131.36°`
+- focal length `9.78 mm`, crop factor `1.53`
+- lens correction `a=0.03`, `b=0.082`, `c=-0.018`
+- long/short image shift `0.82%` / `0.49%`
+- circular lens boundary `5164 px` diameter in a `3376×6000` source frame
+
+The last value is lens geometry from the calibration crop settings, not a request to crop
+the photographs. The source image remains intact; the stitcher simply ignores
+pixels outside the calibrated circular lens boundary. The radial model is
+used in both directions: the ideal fisheye radius is converted to the observed
+source radius with the a/b/c polynomial, and matching uses its inverse. This
+keeps the polar coverage and the zenith/nadir black caps consistent with the
+calibrated lens instead of treating the entire portrait rectangle as a valid
+fisheye image.
+
+Long/short shift values stay in the calibration file's optical sign convention. The
+fisheye mapping converts them to image-pixel coordinates because image Y grows
+downward. That conversion is shared by feature matching, optimization, and
+rendering.
 
 If you would rather have it on your path, `pip install -e .` gives you a
 `panostitch` command that takes exactly the same subcommands.
