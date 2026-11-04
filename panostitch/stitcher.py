@@ -43,6 +43,11 @@ class StitchResult:
     timer: StageTimer
     coverage_warnings: List[int] = dataclasses.field(default_factory=list)
     coverage_pixels: Dict[int, int] = dataclasses.field(default_factory=dict)
+    # Raw warped inputs used to redraw the panorama when only live rendering
+    # settings change.  This intentionally stays in memory; it is not part of
+    # the JSON recovery checkpoint.
+    render_cache: Dict[str, object] | None = dataclasses.field(
+        default=None, repr=False)
 
 
 def alignment_quality(report: BAReport, cameras: Dict[int, Camera]) -> tuple[bool, float]:
@@ -313,6 +318,9 @@ class PanoStitcher:
 
         with timer.stage("8 gain compensation"):
             notify(78, "Balancing exposure")
+            raw_seam_warps = [dataclasses.replace(
+                warped, image=warped.image.copy(), mask=warped.mask.copy())
+                for warped in seam_warps]
             gains = compute_gains(seam_warps, cfg)
             for w in seam_warps:
                 w.image = apply_gain(w.image, gains[w.index])
@@ -329,6 +337,7 @@ class PanoStitcher:
         with timer.stage("10 warp (compose)"):
             notify(86, "Warping images for preview")
             comp_warps: List[WarpedImage] = []
+            raw_comp_warps: List[WarpedImage] = []
             compose_factor = 1.0
             ordered_cameras = sorted(cameras)
             for position, idx in enumerate(ordered_cameras, 1):
@@ -344,6 +353,8 @@ class PanoStitcher:
                 cam_c = scaled_camera(cameras[idx], big.shape[1] / w)
                 wi = warp_image(big, cam_c, scale_full * cf, cfg.surface,
                                 theta_c[idx])
+                raw_comp_warps.append(dataclasses.replace(
+                    wi, image=wi.image.copy(), mask=wi.mask.copy()))
                 wi.image = apply_gain(wi.image, gains[wi.index])
                 comp_warps.append(wi)
                 notify(
@@ -498,4 +509,201 @@ class PanoStitcher:
             ba_report=report, surface_scale=scale_full, timer=timer,
             coverage_warnings=coverage_warnings,
             coverage_pixels=coverage_pixels,
+            render_cache={
+                "seam_warps": raw_seam_warps,
+                "comp_warps": raw_comp_warps,
+                "cameras": copy.deepcopy(cameras),
+                "cameras_init": copy.deepcopy(cameras_init),
+                "features": features,
+                "pairs": pairs,
+                "topology": topo,
+                "ba_report": report,
+                "surface_scale": scale_full,
+                "theta_c": dict(theta_c),
+                "compose_factor": compose_factor,
+            },
+        )
+
+    def render_from_cache(self, cache: Dict[str, object],
+                          progress: Callable[[int, str], None] | None = None,
+                          require_all_images: bool = False,
+                          strict_alignment: bool = False) -> StitchResult:
+        """Redraw a solved panorama without repeating feature matching or BA.
+
+        The Panorama Stitch Map is an editing surface, so changing exposure,
+        seams, blend width, or tone should be a render operation rather than a
+        new alignment.  The cache contains the unmodified warped images from
+        the completed solve; this method reapplies the current render options
+        to those pixels and returns a normal ``StitchResult``.
+        """
+        cfg = self.cfg
+        timer = StageTimer()
+
+        def notify(percent: int, message: str) -> None:
+            if progress:
+                progress(max(0, min(100, int(percent))), message)
+
+        def clone(items: List[WarpedImage]) -> List[WarpedImage]:
+            return [dataclasses.replace(
+                item, image=item.image.copy(), mask=item.mask.copy())
+                for item in items]
+
+        seam_warps = clone(cache["seam_warps"])  # type: ignore[arg-type]
+        raw_comp_warps = clone(cache["comp_warps"])  # type: ignore[arg-type]
+        cameras = copy.deepcopy(cache["cameras"])  # type: ignore[arg-type]
+        cameras_init = copy.deepcopy(cache["cameras_init"])  # type: ignore[arg-type]
+        features = cache["features"]  # type: ignore[assignment]
+        pairs = cache["pairs"]  # type: ignore[assignment]
+        topo = cache["topology"]  # type: ignore[assignment]
+        report = cache["ba_report"]  # type: ignore[assignment]
+        scale_full = float(cache["surface_scale"])
+        theta_c = dict(cache["theta_c"])  # type: ignore[arg-type]
+        compose_factor = float(cache["compose_factor"])
+
+        with timer.stage("8 gain compensation"):
+            notify(12, "Balancing exposure")
+            gains = compute_gains(seam_warps, cfg)
+            for warped in seam_warps:
+                warped.image = apply_gain(warped.image, gains[warped.index])
+
+        with timer.stage("9 seam finding"):
+            notify(28, "Finding blend seams")
+            if cfg.find_optimum_seams:
+                seam_masks_small = find_seams(seam_warps)
+            else:
+                seam_masks_small = {
+                    warped.index: warped.mask.copy() for warped in seam_warps
+                }
+
+        with timer.stage("10 compose"):
+            notify(45, "Preparing the live stitch map")
+            comp_warps = []
+            for warped in raw_comp_warps:
+                current = dataclasses.replace(
+                    warped, image=apply_gain(warped.image, gains[warped.index]))
+                comp_warps.append(current)
+
+        with timer.stage("11 blend"):
+            notify(58, "Blending the panorama")
+            seam_masks: Dict[int, np.ndarray] = {}
+            for warped in comp_warps:
+                small = seam_masks_small[warped.index]
+                resized = cv2.resize(
+                    small, (warped.image.shape[1], warped.image.shape[0]),
+                    interpolation=cv2.INTER_NEAREST)
+                seam_masks[warped.index] = cv2.bitwise_and(
+                    resized, warped.mask)
+
+            indices = set(cameras)
+            if (cfg.lens_model == "circular_fisheye"
+                    and cfg.capture_layout == "ring6_zenith_nadir"
+                    and indices == set(range(8))):
+                _force_polar_caps(comp_warps, seam_masks,
+                                  scale_full * compose_factor)
+            elif (cfg.lens_model == "circular_fisheye"
+                  and cfg.capture_layout == "ring6_zenith_nadir"
+                  and indices == set(range(6))):
+                _regularize_ring_polar_boundary(
+                    comp_warps, seam_masks, cameras, cfg,
+                    scale_full * compose_factor, theta_c)
+
+            cx0 = min(warped.corner[0] for warped in comp_warps)
+            cy0 = min(warped.corner[1] for warped in comp_warps)
+            cx1 = max(warped.corner[0] + warped.image.shape[1]
+                      for warped in comp_warps)
+            cy1 = max(warped.corner[1] + warped.image.shape[0]
+                      for warped in comp_warps)
+            owned = np.zeros((cy1 - cy0, cx1 - cx0), bool)
+            for warped in comp_warps:
+                gx, gy = warped.corner[0] - cx0, warped.corner[1] - cy0
+                hh, ww = warped.mask.shape
+                owned[gy:gy + hh, gx:gx + ww] |= (
+                    seam_masks[warped.index] > 0)
+            for warped in comp_warps:
+                gx, gy = warped.corner[0] - cx0, warped.corner[1] - cy0
+                hh, ww = warped.mask.shape
+                region = owned[gy:gy + hh, gx:gx + ww]
+                orphan = (~region) & (warped.mask > 0)
+                if orphan.any():
+                    seam_masks[warped.index][orphan] = 255
+                    region |= orphan
+            if (cfg.lens_model == "circular_fisheye"
+                    and cfg.capture_layout == "ring6_zenith_nadir"
+                    and indices == set(range(6))):
+                _regularize_ring_polar_boundary(
+                    comp_warps, seam_masks, cameras, cfg,
+                    scale_full * compose_factor, theta_c)
+
+            coverage_warnings: List[int] = []
+            if require_all_images:
+                for warped in comp_warps:
+                    valid = int(np.count_nonzero(warped.mask))
+                    owned_pixels = int(np.count_nonzero(
+                        seam_masks[warped.index] > 0))
+                    if owned_pixels == 0 or owned_pixels < max(
+                            500, int(valid * 0.03)):
+                        coverage_warnings.append(warped.index)
+            if strict_alignment and coverage_warnings:
+                labels = ", ".join(str(index + 1)
+                                    for index in sorted(set(coverage_warnings)))
+                raise ValueError(
+                    "Images " + labels +
+                    " did not receive meaningful panorama coverage after "
+                    "the live seam update.")
+
+            blend_warps = comp_warps
+            crop_x0 = min(warped.corner[0] for warped in comp_warps)
+            spherical_y_bounds = None
+            spherical_target_height = None
+            if cfg.surface == "spherical":
+                period = max(1, int(round(2.0 * math.pi * scale_full
+                                          * compose_factor)))
+                spherical_target_height = max(
+                    1, int(round(math.pi * scale_full * compose_factor)))
+                spherical_y0 = int(round(
+                    -0.5 * math.pi * scale_full * compose_factor))
+                spherical_y_bounds = (
+                    spherical_y0, spherical_y0 + spherical_target_height)
+                crop_x1 = crop_x0 + period
+                periodic: List[WarpedImage] = []
+                for warped in comp_warps:
+                    for shift in (-period, 0, period):
+                        shifted_x0 = warped.corner[0] + shift
+                        shifted_x1 = shifted_x0 + warped.image.shape[1]
+                        if shifted_x1 > crop_x0 and shifted_x0 < crop_x1:
+                            periodic.append(dataclasses.replace(
+                                warped, corner=(shifted_x0, warped.corner[1])))
+                if periodic:
+                    blend_warps = periodic
+            pano, corner, label, _ = blend(
+                blend_warps, seam_masks, cfg.blend_bands,
+                y_bounds=spherical_y_bounds)
+            if blend_warps is not comp_warps:
+                left = crop_x0 - corner[0]
+                right = left + period
+                if 0 <= left < right <= pano.shape[1]:
+                    pano = pano[:, left:right]
+                    label = label[:, left:right]
+                    corner = (crop_x0, corner[1])
+            if spherical_target_height is not None:
+                pano = pano[:spherical_target_height]
+                label = label[:spherical_target_height]
+
+        with timer.stage("12 tone mapping"):
+            notify(88, "Applying live colour settings")
+            pano = apply_tone_mapping(pano, cfg, label >= 0)
+
+        coverage_pixels = {
+            int(index): int(np.count_nonzero(label == index))
+            for index in sorted(cameras)
+        }
+        notify(100, "Panorama Stitch Map updated")
+        return StitchResult(
+            panorama=pano, corner=corner, label_map=label,
+            cameras=cameras, cameras_init=cameras_init,
+            features=features, pairs=pairs, topology=topo,
+            ba_report=report, surface_scale=scale_full, timer=timer,
+            coverage_warnings=sorted(set(coverage_warnings)),
+            coverage_pixels=coverage_pixels,
+            render_cache=cache,
         )

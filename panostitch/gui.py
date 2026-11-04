@@ -345,6 +345,7 @@ td:first-child { color:var(--muted); width:42%; }
       <label>Fusion sigma<input id="fusionSigma" type="number" min="0.03" max="1" step="0.01" value="0.20"></label>
       <p class="settings-note">This works on one stitched panorama and adjusts its brightness range; it does not require bracketed HDR source images.</p>
       <label class="check-label"><input id="whiteBalance" type="checkbox" checked> Automatic white balance</label>
+      <label class="check-label"><input id="postProcess" type="checkbox" checked> Apply post process</label>
       <label>Final exposure (EV)<input id="postExposure" type="number" min="-3" max="3" step="0.01" value="0"></label>
       <label>Saturation<input id="postSaturation" type="number" min="0" max="2" step="0.01" value="1.0"></label>
     </details>
@@ -419,6 +420,7 @@ td:first-child { color:var(--muted); width:42%; }
           <label class="check-label"><input id="panoWhiteBalance" type="checkbox"> Automatic white balance</label>
         </div></details>
         <details><summary>Post process</summary><div class="pano-settings-body">
+          <label class="check-label"><input id="panoPostProcess" type="checkbox"> Apply post process</label>
           <label>Exposure (EV)<div class="pano-range"><input id="panoPostExposure" type="range" min="-3" max="3" step="0.01"><output data-value-for="panoPostExposure">0.00</output></div></label>
           <label>Saturation<div class="pano-range"><input id="panoPostSaturation" type="range" min="0" max="2" step="0.01"><output data-value-for="panoPostSaturation">1.00</output></div></label>
           <p class="settings-note">Changes are rendered automatically after you move a control.</p>
@@ -634,6 +636,7 @@ function projectSnapshot() {
       exposure_fusion_highlight_ev: projectNumber("fusionHighlights", 0.0),
       exposure_fusion_sigma: projectNumber("fusionSigma", 0.20),
       white_balance: $("whiteBalance").checked,
+      post_process: $("postProcess").checked,
       post_exposure_ev: projectNumber("postExposure", 0.0),
       post_saturation: projectNumber("postSaturation", 1.0),
     },
@@ -683,6 +686,7 @@ function setProjectSettings(settings) {
   $("fusionHighlights").value = values.exposure_fusion_highlight_ev ?? 0.0;
   $("fusionSigma").value = values.exposure_fusion_sigma ?? 0.20;
   $("whiteBalance").checked = values.white_balance ?? true;
+  $("postProcess").checked = values.post_process ?? true;
   $("postExposure").value = values.post_exposure_ev ?? 0.0;
   $("postSaturation").value = values.post_saturation ?? 1.0;
   updateSensorNote();
@@ -704,6 +708,7 @@ const panoSettingPairs = [
   ["panoFusionHighlights", "fusionHighlights"],
   ["panoFusionSigma", "fusionSigma"],
   ["panoWhiteBalance", "whiteBalance"],
+  ["panoPostProcess", "postProcess"],
   ["panoPostExposure", "postExposure"],
   ["panoPostSaturation", "postSaturation"],
 ];
@@ -950,14 +955,14 @@ function editorPointForSide(point, side) {
   if (editorLeftIndex < editorRightIndex) return side === "left" ? point.left : point.right;
   return side === "left" ? point.right : point.left;
 }
-function scheduleRecoveryCheckpoint() {
+function scheduleRecoveryCheckpoint(markRecoveryPending = true) {
   clearTimeout(checkpointTimer);
-  checkpointTimer = setTimeout(() => { persistRecoveryCheckpoint(false); }, 250);
+  checkpointTimer = setTimeout(() => { persistRecoveryCheckpoint(false, markRecoveryPending); }, 250);
 }
-async function persistRecoveryCheckpoint(waitForCompletion = false) {
+async function persistRecoveryCheckpoint(waitForCompletion = false, markRecoveryPending = true) {
   const request = fetch("/api/checkpoint", {
     method:"POST", headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({manual_points: manualPoints, project: projectSnapshot()}),
+    body:JSON.stringify({manual_points: manualPoints, project: projectSnapshot(), recovery_pending: Boolean(markRecoveryPending || editorDirty)}),
   }).then(async response => {
     if (!response.ok) throw new Error((await response.json()).error || "Checkpoint failed");
     return true;
@@ -1605,7 +1610,7 @@ async function buildPreview(live = false) {
   $("preview").disabled = true;
   if (live) setStatus("Updating the Panorama Stitch Map…");
   else showProgress("Building panorama preview", "Rebuilding the panorama with the current alignment…", 0);
-  const response = await fetch("/api/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({manual_points: manualPoints, settings: projectSnapshot().settings})});
+  const response = await fetch("/api/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({manual_points: manualPoints, settings: projectSnapshot().settings, live})});
   if (!response.ok) {
     const error = await response.json();
     finishPreviewCycle();
@@ -1616,23 +1621,24 @@ async function buildPreview(live = false) {
   }
   poll();
 }
-[
+  [
   "exposureCompensation", "findOptimumSeams", "blendBands", "toneMapping",
   "toneBrightness", "toneShadows", "toneHighlights", "toneCompression",
   "exposureFusion", "fusionBrightness", "fusionShadows", "fusionHighlights", "fusionSigma",
-  "whiteBalance", "postExposure", "postSaturation"
+  "whiteBalance", "postProcess", "postExposure", "postSaturation"
 ].forEach(id => {
   const control = $(id);
   if (control) control.addEventListener("input", () => {
     syncPanoControlsFromMain();
-    scheduleRecoveryCheckpoint();
+    scheduleRecoveryCheckpoint(false);
+    scheduleLivePreview();
   });
 });
 panoSettingPairs.forEach(([panoId]) => {
   const control = $(panoId);
   if (control) control.addEventListener("input", () => {
     syncMainSettingsFromPano();
-    scheduleRecoveryCheckpoint();
+    scheduleRecoveryCheckpoint(false);
     scheduleLivePreview();
   });
 });
@@ -2238,6 +2244,7 @@ def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
         exposure_fusion_shadow_ev=min(max(_number(settings, "exposure_fusion_shadow_ev", 0.0), -2.0), 2.0),
         exposure_fusion_highlight_ev=min(max(_number(settings, "exposure_fusion_highlight_ev", 0.0), 0.0), 2.0),
         exposure_fusion_sigma=min(max(_number(settings, "exposure_fusion_sigma", 0.20), 0.03), 1.0),
+        post_process=_flag(settings, "post_process", True),
         regularize_polar_hole=_flag(settings, "regularize_polar_hole", True),
         save_diagnostics=False,
         lens_model=str(settings.get("lens_model", "circular_fisheye")),
@@ -3040,6 +3047,8 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                          panorama=initial_panorama,
                          panorama_overlay=initial_panorama_overlay,
                          panorama_stage="initial",
+                         render_cache=(initial_result.render_cache
+                                       if initial_panorama else None),
                          layout=initial_layout,
                          kept_images=[int(index) for index in initial_result.topology.kept] if initial_panorama else [],
                          rejected_images=[int(index) for index in initial_result.topology.rejected] if initial_panorama else [],
@@ -3085,7 +3094,8 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
 
 def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                  updated_manual_points: Dict[str, Any] | None = None,
-                 cancel: threading.Event | None = None) -> None:
+                 cancel: threading.Event | None = None,
+                 live: bool = False) -> None:
     try:
         with lock:
             spec = dict(state.get("run_spec") or {})
@@ -3101,14 +3111,21 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
         image_order = list(spec.get("image_order") or [])
         out_dir = Path(artifact_dir)
         spec["manual_points"] = manual_points
-        _set_progress(state, lock, 2,
-                      "Loading the selected images for panorama preview…",
-                      "Building panorama preview")
         with lock:
+            render_cache = state.get("render_cache") if live else None
             state.update(run_spec=spec, manual_points=manual_points)
-        files, images = _load_images_with_progress(
-            image_dir, state, lock, set(excluded_images), image_order,
-            progress_start=2, progress_end=10, cancel=cancel)
+        if live and render_cache:
+            _set_progress(state, lock, 8,
+                          "Reusing the solved camera layout for the live map…",
+                          "Updating Panorama Stitch Map")
+            images = None
+        else:
+            _set_progress(state, lock, 2,
+                          "Loading the selected images for panorama preview…",
+                          "Building panorama preview")
+            _, images = _load_images_with_progress(
+                image_dir, state, lock, set(excluded_images), image_order,
+                progress_start=2, progress_end=10, cancel=cancel)
         cfg = _build_config(settings, out_dir)
         # This button is for interactive inspection. Match the sharp,
         # responsive initial panorama; reserve full-resolution composition
@@ -3116,17 +3133,27 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
         cfg.compose_megapix = 1.5
         normalized_manual = _normalize_manual_points(manual_points)
         _set_progress(state, lock, 12,
-                      "Running optimizer and building panorama preview…",
-                      "Building panorama preview")
+                      ("Redrawing seams, blending, and colour settings…"
+                       if live else
+                       "Running optimizer and building panorama preview…"),
+                      "Updating Panorama Stitch Map" if live
+                      else "Building panorama preview")
         def preview_progress(percent: int, detail: str) -> None:
             _raise_if_cancelled(cancel)
             _set_progress(
                 state, lock, 12 + int(84 * percent / 100),
-                detail, "Building panorama preview")
+                detail, "Updating Panorama Stitch Map" if live
+                else "Building panorama preview")
 
-        result = PanoStitcher(cfg).stitch(
-            images, normalized_manual, require_all_images=True,
-            progress=preview_progress)
+        stitcher = PanoStitcher(cfg)
+        if live and render_cache:
+            result = stitcher.render_from_cache(
+                render_cache, require_all_images=True,
+                progress=preview_progress)
+        else:
+            result = stitcher.stitch(
+                images, normalized_manual, require_all_images=True,
+                progress=preview_progress)
         _raise_if_cancelled(cancel)
         panorama = "panorama.jpg"
         _set_progress(state, lock, 98, "Writing the preview image…",
@@ -3171,6 +3198,7 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                          coverage_warnings=coverage_warnings,
                          coverage_pixels={str(index + 1): int(count) for index, count in result.coverage_pixels.items()},
                          recovery_pending=False,
+                         render_cache=result.render_cache,
                          run_spec=spec,
                          manual_points=manual_points,
                          project=_project_from_spec(spec, manual_points),
@@ -3384,6 +3412,7 @@ def _merge_job(state: Dict[str, Any], lock: threading.Lock,
                          kept_images=[int(index) for index in result.topology.kept],
                          rejected_images=[int(index) for index in result.topology.rejected],
                          panorama_stage="stale",
+                         render_cache=None,
                          quality_ok=False,
                          recovery_pending=False,
                          alignment_warning=(None if quality_ok else
@@ -3507,7 +3536,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             if parsed.path == "/api/state":
                 with lock:
                     body = json.dumps({k: v for k, v in state.items()
-                                       if k != "artifact_dir"}).encode()
+                                       if k not in ("artifact_dir", "render_cache")}).encode()
                 self._send(body, "application/json")
                 return
             if parsed.path == "/api/version":
@@ -3547,6 +3576,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             if endpoint == "/api/checkpoint":
                 points = payload.get("manual_points") or {}
                 project = payload.get("project")
+                requested_pending = payload.get("recovery_pending")
                 with lock:
                     if not state.get("artifact_dir"):
                         self._send(json.dumps({"error": "Align images before saving control-point recovery data."}).encode(),
@@ -3554,8 +3584,14 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                         return
                     if isinstance(state.get("run_spec"), dict):
                         state["run_spec"]["manual_points"] = points
+                        if isinstance(project, dict) and isinstance(
+                                project.get("settings"), dict):
+                            state["run_spec"]["settings"] = dict(
+                                project["settings"])
+                    if requested_pending is None:
+                        requested_pending = bool(state.get("recovery_pending"))
                     state.update(manual_points=points,
-                                 recovery_pending=bool(state.get("run_spec")))
+                                 recovery_pending=bool(requested_pending))
                     if isinstance(project, dict):
                         state["project"] = project
                 _write_recovery(state, lock)
@@ -3709,6 +3745,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 cancel_event.clear()
                 updated_manual_points = payload.get("manual_points")
                 updated_settings = payload.get("settings")
+                live = bool(payload.get("live"))
                 with lock:
                     if (isinstance(updated_settings, dict)
                             and isinstance(state.get("run_spec"), dict)):
@@ -3716,7 +3753,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                         state["project"] = _project_from_spec(
                             state["run_spec"], state.get("manual_points") or {})
                 threading.Thread(target=_preview_job,
-                                 args=(state, lock, updated_manual_points, cancel_event),
+                                 args=(state, lock, updated_manual_points, cancel_event, live),
                                  daemon=True).start()
                 self._send(b'{"ok":true}', "application/json")
                 return

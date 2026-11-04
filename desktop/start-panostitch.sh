@@ -2,7 +2,7 @@
 set -eu
 
 PROJECT_ROOT="/home/des/Panostitch"
-VERSION="1.0.19"
+VERSION="1.0.20"
 PYTHON="/home/des/panostitch-venv/bin/python"
 
 export PYTHONPATH="$PROJECT_ROOT${PYTHONPATH:+:$PYTHONPATH}"

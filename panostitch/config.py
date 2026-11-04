@@ -119,6 +119,7 @@ class StitchConfig:
     exposure_fusion_shadow_ev: float = 0.0
     exposure_fusion_highlight_ev: float = 0.0
     exposure_fusion_sigma: float = 0.2
+    post_process: bool = True
     # A level panohead gives the six ring lenses a common polar boundary.
     # Keep corrected scene poses for alignment, but use the nominal level ring
     # footprint so small pitch/roll corrections do not curve the regular

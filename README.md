@@ -132,9 +132,10 @@ inside a one-click stitcher:
 - **Tone mapping** provides a restrained display adjustment with
   brightness, shadow lift, highlight protection and compression controls.
   Final exposure and saturation are separate output adjustments.
-- **Exposure fusion** remains disabled for this workflow because it is meant
-  for bracketed exposures of the same direction, not the six different
-  directions in a 360-degree ring.
+- **Exposure fusion** is a single-panorama tonal adjustment in this workflow.
+  It can be used with ordinary one-shot source images; it does not require
+  bracketed HDR exposures. Brightness, shadow lift, highlight reduction and
+  sigma are available as live controls.
 
 After alignment and Preview, the Panorama panel includes **Show stitch map**.
 The normal panorama remains clean; the map is a separate diagnostic image with
@@ -142,12 +143,24 @@ red source-ownership boundaries and numbered labels for images 1–6 (and 7/8
 when polar images are present). This is useful for spotting a seam that needs
 manual attention without changing the saved equirectangular output.
 
-The stitch-map view also has a right-hand control panel. Its
-Blending section lets the photographer turn exposure compensation and optimum
-seam finding on or off, choose the blend width, and press **Apply and preview**
-to rebuild the result. Tone mapping, white balance, final exposure and
-saturation are available in the same panel, so the choices can be made while
-looking at the actual stitched panorama.
+The stitch-map view also has a right-hand control panel. Its Blending section
+lets the photographer turn exposure compensation and optimum seam finding on
+or off and choose the blend width. Tone mapping, exposure fusion, white
+balance, final exposure and saturation are available in the same panel.
+Sliders redraw the Panorama Stitch Map automatically from the existing solved
+camera layout, so the result appears while the control is being adjusted
+instead of starting a second feature-matching solve. Each editing section has
+an enable checkbox: when it is unticked, that section's sliders are ignored
+and its effect returns to the neutral default. The slider positions are kept
+so the section can be re-enabled without losing the photographer's chosen
+values.
+
+The live renderer keeps a raw warped-image cache after the initial solve. It
+reuses that cache for exposure, seam, blend and colour changes, which makes
+the visual controls responsive while preserving the more expensive alignment
+result. A manual control-point merge still marks the geometry as stale and
+requires an explicit Preview before saving, because it changes camera poses
+rather than just appearance settings.
 
 For a six-image level panohead, **Regular polar holes** keeps the
 zenith/nadir boundary on the shared nominal circular-fisheye footprint while
