@@ -36,9 +36,7 @@ def compute_gains(warped: List[WarpedImage],
     found_overlap = False
 
     for i in range(n):
-        for j in range(n):
-            if i == j:
-                continue
+        for j in range(i + 1, n):
             sl = _overlap_slices(warped[i], warped[j])
             if sl is None:
                 continue
@@ -51,12 +49,24 @@ def compute_gains(warped: List[WarpedImage],
             mi = warped[i].image[sa][both].reshape(-1, 3).mean(axis=0)
             mj = warped[j].image[sb][both].reshape(-1, 3).mean(axis=0)
             for c in range(3):
-                A[c, i, i] += N * (mi[c] * mi[c] * inv_sn2 + inv_sg2)
-                A[c, i, j] -= N * mi[c] * mj[c] * inv_sn2
-                b[c, i] += N * inv_sg2
+                weight = N * inv_sn2
+                A[c, i, i] += weight * mi[c] * mi[c]
+                A[c, j, j] += weight * mj[c] * mj[c]
+                A[c, i, j] -= weight * mi[c] * mj[c]
+                A[c, j, i] -= weight * mj[c] * mi[c]
 
     if not found_overlap:
         return gains
+    # One weak prior per image pulls the gains toward unity and removes the
+    # global scale ambiguity.  It must not be multiplied by the overlap size:
+    # doing that made the prior 100x stronger than the data term and kept the
+    # gains within a few percent of 1.0, which is exactly the residual
+    # exposure step seen at seams (image 1 was 30% darker than its neighbours
+    # while the solve only asked for +10%).
+    for i in range(n):
+        for c in range(3):
+            A[c, i, i] += inv_sg2
+            b[c, i] += inv_sg2
     channels = range(3) if cfg.white_balance else (None,)
     for c in channels:
         if c is None:
