@@ -756,8 +756,15 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
     # ring.  A yaw-only pole model leaves 33 px of median residual on the
     # house-terrace set; a free 3-DOF fit against the same correspondences
     # reports 5.7 px, with the ring unchanged.
+    # The nadir pair is fitted freely; the zenith is left on its constrained
+    # pose.  Freeing the zenith bought ~5 px on its own pairs but tilted the
+    # cap enough to open a hole: the black area of the final panorama went
+    # from 2.7% to 4.2% and one top quadrant from 11% to 62%.  A pole frame
+    # owns coverage, not a seam, so its pose must stay where the capture put
+    # it.  The nadir frames have no such responsibility -- the patch and the
+    # ring cover around them.
     _fit_free_rotations(cameras_by_id, topo,
-                        [image for image in order if 6 <= image < 9])
+                        [image for image in order if 7 <= image < 9])
     # Patches are fitted afterwards so they can use the pole frames as well as
     # the ring; fitting them together with the poles would hide one free
     # camera behind another and lose the nadir-to-patch correspondences.
