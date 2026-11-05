@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import itertools
 import math
 import os
 from typing import Callable, Dict, List, Optional
@@ -20,7 +21,7 @@ from .diagnostics import (StageTimer, save_band_images, save_camera_layout,
 from .gain_compensate import apply_gain, compute_gains
 from .masks import build_masks, resize_mask
 from .match_graph import PanoramaTopology, build_topology
-from .matcher import PairMatch, match_all_pairs
+from .matcher import PairMatch, candidate_pairs, match_all_pairs
 from .multiband_blend import blend
 from .project import (WarpedImage, scaled_camera, unwrap_longitudes,
                       warp_image, warp_mask, warp_radius_map)
@@ -50,6 +51,9 @@ class StitchResult:
     # the JSON recovery checkpoint.
     render_cache: Dict[str, object] | None = dataclasses.field(
         default=None, repr=False)
+    # Pairs the matcher was asked to verify, so the UI can distinguish "no
+    # overlap, never attempted" from "attempted and failed".
+    attempted_pairs: List[Tuple[int, int]] = dataclasses.field(default_factory=list)
 
 
 def alignment_quality(report: BAReport, cameras: Dict[int, Camera]) -> tuple[bool, float]:
@@ -120,6 +124,23 @@ def _force_polar_caps(comp_warps: List[WarpedImage],
         seam_masks[index][polar_valid] = 255
 
 
+def _connected(num_images: int, pairs: List[PairMatch]) -> bool:
+    """True when every image belongs to one verified component."""
+    parent = list(range(num_images))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for pair in pairs:
+        a, b = find(pair.i), find(pair.j)
+        if a != b:
+            parent[a] = b
+    return len({find(i) for i in range(num_images)}) == 1
+
+
 class PanoStitcher:
     def __init__(self, cfg: Optional[StitchConfig] = None):
         self.cfg = (cfg or StitchConfig()).validate()
@@ -156,12 +177,22 @@ class PanoStitcher:
 
         with timer.stage("2 match"):
             notify(22, "Matching image pairs")
+            candidates = candidate_pairs(len(images), cfg.capture_layout)
+            attempted = (list(candidates) if candidates is not None
+                         else list(itertools.combinations(range(len(images)), 2)))
             pairs = match_all_pairs(
                 features, cfg, manual_points,
                 lambda done, total: notify(
                     22 + int(23 * done / max(total, 1)),
                     f"Matching image pairs ({done}/{total})"),
+                candidates=candidates,
             )
+            if candidates is not None and not _connected(len(images), pairs):
+                # A pruned graph that does not span every image is worse than
+                # a slow one: fall back to the full set before giving up.
+                notify(45, "Re-checking pairs outside the expected layout")
+                pairs = match_all_pairs(features, cfg, manual_points)
+                attempted = list(itertools.combinations(range(len(images)), 2))
 
         with timer.stage("3 topology"):
             notify(47, "Building the overlap graph")
@@ -227,7 +258,7 @@ class PanoStitcher:
                 features=features, pairs=pairs, topology=topo,
                 ba_report=report, surface_scale=float(
                     np.median([c.focal for c in cameras.values()])),
-                timer=timer,
+                timer=timer, attempted_pairs=attempted,
             )
 
         if diag:
@@ -493,6 +524,7 @@ class PanoStitcher:
             ba_report=report, surface_scale=scale_full, timer=timer,
             coverage_warnings=coverage_warnings,
             coverage_pixels=coverage_pixels,
+            attempted_pairs=attempted,
             render_cache={
                 "seam_warps": raw_seam_warps,
                 "comp_warps": raw_comp_warps,

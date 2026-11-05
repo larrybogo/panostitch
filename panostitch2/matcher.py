@@ -106,11 +106,32 @@ def _curate_inliers(
     return np.asarray(chosen, dtype=int)
 
 
+_FLANN_READY = True
+
+
+def _descriptor_matcher(cfg: StitchConfig):
+    """FLANN approximate search with a brute-force fallback.
+
+    Brute force is O(n^2) per pair and dominated the ten-image run (39 pairs x
+    3000 descriptors).  FLANN's KD-tree returns the same correspondences for
+    practical purposes at a fraction of the cost; if the OpenCV build has no
+    FLANN support we quietly fall back.
+    """
+    global _FLANN_READY
+    if _FLANN_READY and descriptor_norm(cfg) == cv2.NORM_L2:
+        try:
+            index = dict(algorithm=1, trees=4)          # FLANN_INDEX_KDTREE
+            return cv2.FlannBasedMatcher(index, dict(checks=32))
+        except Exception:
+            _FLANN_READY = False
+    return cv2.BFMatcher(descriptor_norm(cfg))
+
+
 def _filtered_matches(fi: ImageFeatures, fj: ImageFeatures,
                       cfg: StitchConfig) -> Tuple[np.ndarray, np.ndarray]:
     if len(fi.keypoints) < 4 or len(fj.keypoints) < 4:
         return np.zeros(0, int), np.zeros(0, int)
-    bf = cv2.BFMatcher(descriptor_norm(cfg))
+    bf = _descriptor_matcher(cfg)
 
     fwd = {}
     for m, n in bf.knnMatch(fi.descriptors, fj.descriptors, k=2):
@@ -276,15 +297,54 @@ def match_pair(fi: ImageFeatures, fj: ImageFeatures,
     )
 
 
+def candidate_pairs(num_images: int, layout: str):
+    """Pairs that can physically overlap for a known panohead capture.
+
+    A 131-degree lens on a 60-degree ring overlaps its immediate neighbours
+    and, marginally, the frame two steps away.  Everything else -- 1 with 4,
+    zenith with nadir -- is geometrically impossible, so verifying them can
+    only ever waste a descriptor match.  Returns None when the layout is not
+    known, which keeps the generic path on all pairs.
+    """
+    if layout != "ring6_zenith_nadir" or num_images not in (6, 8, 9, 10):
+        return None
+    zenith = 6
+    nadirs = list(range(7, 9)) if num_images >= 9 else ([7] if num_images == 8 else [])
+    patches = list(range(9, num_images))
+
+    def ring_distance(a: int, b: int) -> int:
+        delta = abs(a - b)
+        return min(delta, 6 - delta)
+
+    pairs = []
+    for i in range(num_images):
+        for j in range(i + 1, num_images):
+            i_ring, j_ring = i < 6, j < 6
+            if i_ring and j_ring:
+                if ring_distance(i, j) <= 2:
+                    pairs.append((i, j))
+                continue
+            if i == zenith and j in nadirs:
+                continue
+            if j == zenith and i in nadirs:
+                continue
+            if i in patches and j == zenith or j in patches and i == zenith:
+                continue
+            pairs.append((i, j))
+    return pairs
+
+
 def match_all_pairs(
         features: List[ImageFeatures], cfg: StitchConfig,
         manual_points: Optional[Dict[Tuple[int, int], List[Tuple[float, float, float, float]]]] = None,
         progress: Callable[[int, int], None] | None = None,
+        candidates: Optional[List[Tuple[int, int]]] = None,
         ) -> List[PairMatch]:
     out: List[PairMatch] = []
-    combinations = list(itertools.combinations(range(len(features)), 2))
+    combinations = (list(candidates) if candidates is not None
+                    else list(itertools.combinations(range(len(features)), 2)))
     known_layout = (cfg.capture_layout == "ring6_zenith_nadir"
-                    and len(features) in (6, 8))
+                    and len(features) in (6, 8, 9, 10))
 
     def layout_compatible(pm: PairMatch) -> bool:
         """Reject a geometrically plausible but layout-impossible edge.

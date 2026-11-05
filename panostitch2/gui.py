@@ -2624,12 +2624,26 @@ def _reports_from_layout(existing: List[Dict[str, Any]], result: Any,
     old_by_pair = {(int(report.get("i", -1)), int(report.get("j", -1))): report
                    for report in existing}
     pair_by_key = {(pair.i, pair.j): pair for pair in result.pairs}
+    # Only show pairs the matcher actually attempted.  Pairs with no possible
+    # overlap (1 with 4, zenith with nadir) are skipped by the geometry-aware
+    # candidate set, and listing them as empty "control point" rows implied
+    # the user should act on something that cannot exist.
+    attempted = set(getattr(result, "attempted_pairs", None) or [])
+    skipped = 0
     reports: List[Dict[str, Any]] = []
     for a, b in itertools.combinations(range(len(result.features)), 2):
         key = (a, b)
+        manual_here = manual_points.get(key)
+        pair_here = pair_by_key.get(key)
+        if pair_here is None and not manual_here:
+            # Nothing to inspect and nothing to place: an unmatched pair is
+            # either geometrically impossible or failed verification.  Both
+            # are noise in a control-point list, so count and drop them.
+            skipped += 1
+            continue
         old = dict(old_by_pair.get(key) or {})
-        manual = manual_points.get(key, [])
-        pair = pair_by_key.get(key)
+        manual = manual_here or []
+        pair = pair_here
         base = {
             "i": a, "j": b,
             "keypoints_i": len(result.features[a].keypoints),
