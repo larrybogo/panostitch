@@ -30,8 +30,17 @@ class StitchConfig:
     fisheye_crop_reference_height_px: float = 6000.0
     # Values remain in the calibration file's optical sign convention; fisheye.lens_center
     # converts them to image-pixel coordinates.
-    lens_shift_long_pct: float = 0.82
-    lens_shift_short_pct: float = 0.49
+    #
+    # These two are the principal-point calibration.  They were re-fitted by
+    # tools/lens_sweep.py against the six-image house-terrace ring: five of the
+    # six overlaps independently preferred the same centre, and the correction
+    # took the pairwise median residual from ~7 px to ~2 px at 6000x3376.
+    # The previous 0.82 / 0.49 values (taken straight from the lens report)
+    # left the rays cast from an origin roughly 45 px left and 10 px low.
+    # TODO: expose these as optimised parameters in the bundle adjustment
+    # instead of a per-lens constant.
+    lens_shift_long_pct: float = 1.07
+    lens_shift_short_pct: float = -0.84
     fisheye_ransac_threshold_deg: float = 2.5
 
     # Capture geometry.  The GUI sets this explicitly, while ``auto`` keeps
