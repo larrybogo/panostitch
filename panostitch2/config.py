@@ -13,9 +13,6 @@ class StitchConfig:
     # optimizer still uses its pinhole model; keeping these values in the
     # shared config makes the calibration choice explicit for that next step.
     lens_model: str = "rectilinear"
-    lens_focal_mm: float | None = None
-    crop_factor: float = 1.0
-    sensor_width_mm: float = 36.0
     # Measured calibration for the user's portrait circular-fisheye setup.
     # The circular crop is the shorter image side; using the whole portrait
     # rectangle here incorrectly filled most of the zenith and nadir.
@@ -126,17 +123,11 @@ class StitchConfig:
     post_exposure_ev: float = 0.0
     post_saturation: float = 1.0
     white_balance: bool = True
-    exposure_fusion: bool = False
-    exposure_fusion_brightness: float = 0.5
-    exposure_fusion_shadow_ev: float = 0.0
-    exposure_fusion_highlight_ev: float = 0.0
-    exposure_fusion_sigma: float = 0.2
     post_process: bool = True
     # A level panohead gives the six ring lenses a common polar boundary.
     # Keep corrected scene poses for alignment, but use the nominal level ring
     # footprint so small pitch/roll corrections do not curve the regular
     # zenith/nadir holes.
-    regularize_polar_hole: bool = True
     gain_sigma_n: float = 10.0
     gain_sigma_g: float = 0.1
 
@@ -151,9 +142,6 @@ class StitchConfig:
         assert self.lens_model in (
             "rectilinear", "full_frame_fisheye", "circular_fisheye"
         ), self.lens_model
-        assert self.lens_focal_mm is None or self.lens_focal_mm > 0.0
-        assert self.crop_factor > 0.0
-        assert self.sensor_width_mm > 0.0
         assert 30.0 < self.fisheye_horizontal_fov_deg < 220.0
         assert -1.0 <= self.fisheye_factor <= 1.0
         for value in (self.fisheye_a, self.fisheye_b, self.fisheye_c):
@@ -177,8 +165,6 @@ class StitchConfig:
         assert self.tone_shadow_boost >= 0.0
         assert self.tone_highlight_reduce >= 0.0
         assert self.tone_compression >= 0.0
-        assert 0.0 <= self.exposure_fusion_brightness <= 1.0
-        assert self.exposure_fusion_sigma > 0.0
         assert self.post_saturation >= 0.0
         assert self.manual_min_inliers >= 4
         assert self.manual_observation_weight >= 1.0

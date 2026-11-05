@@ -119,65 +119,6 @@ def _force_polar_caps(comp_warps: List[WarpedImage],
         seam_masks[index][polar_valid] = 255
 
 
-def _regularize_ring_polar_boundary(
-        comp_warps: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
-        cameras: Dict[int, Camera], cfg: StitchConfig,
-        scale: float, theta_c: Dict[int, float]) -> None:
-    """Keep the six-image polar hole on the level panohead geometry.
-
-    The image pixels continue to use the optimized camera rotations. Only the
-    outer validity boundary is compared with a second, nominal level-ring
-    footprint. This removes the small curved/uneven excursions caused by
-    per-image pitch and roll corrections, while leaving scene alignment
-    corrections intact. Eight-image runs are excluded because their polar
-    images own the caps explicitly.
-    """
-    if not cfg.regularize_polar_hole:
-        return
-    if cfg.lens_model != "circular_fisheye":
-        return
-    indices = {warped.index for warped in comp_warps}
-    if cfg.capture_layout != "ring6_zenith_nadir" or indices != set(range(6)):
-        return
-
-    cx0 = min(w.corner[0] for w in comp_warps)
-    cy0 = min(w.corner[1] for w in comp_warps)
-    cx1 = max(w.corner[0] + w.image.shape[1] for w in comp_warps)
-    cy1 = max(w.corner[1] + w.image.shape[0] for w in comp_warps)
-    nominal_union = np.zeros((cy1 - cy0, cx1 - cx0), dtype=bool)
-
-    for index in range(6):
-        current = cameras[index]
-        yaw = (np.radians(cfg.ring_step_deg * index)
-               + np.radians(cfg.ring_yaw_offsets_deg[index]))
-        nominal = dataclasses.replace(
-            current, R=layout_rotation(index, yaw, cfg))
-        warped = next(item for item in comp_warps if item.index == index)
-        factor = warped.image.shape[1] / max(current.size[0], 1)
-        nominal = scaled_camera(nominal, factor)
-        corner, mask = warp_mask(
-            nominal, scale, cfg.surface, theta_c[index])
-        x0 = max(corner[0], cx0)
-        y0 = max(corner[1], cy0)
-        x1 = min(corner[0] + mask.shape[1], cx1)
-        y1 = min(corner[1] + mask.shape[0], cy1)
-        if x0 >= x1 or y0 >= y1:
-            continue
-        nominal_union[y0 - cy0:y1 - cy0, x0 - cx0:x1 - cx0] |= (
-            mask[y0 - corner[1]:y1 - corner[1],
-                 x0 - corner[0]:x1 - corner[0]] > 0)
-
-    # The union of the six level circular-fisheye footprints is the regular
-    # six-sided boundary. Restrict each current seam mask to that
-    # union; the scene image itself remains the optimized warp.
-    for warped in comp_warps:
-        gx0 = warped.corner[0] - cx0
-        gy0 = warped.corner[1] - cy0
-        hh, ww = warped.mask.shape
-        local = nominal_union[gy0:gy0 + hh, gx0:gx0 + ww]
-        seam_masks[warped.index][~local] = 0
-
-
 class PanoStitcher:
     def __init__(self, cfg: Optional[StitchConfig] = None):
         self.cfg = (cfg or StitchConfig()).validate()
@@ -403,12 +344,6 @@ class PanoStitcher:
                     and set(cameras) == set(range(8))):
                 _force_polar_caps(comp_warps, seam_masks,
                                   scale_full * compose_factor)
-            elif (cfg.lens_model == "circular_fisheye"
-                  and cfg.capture_layout == "ring6_zenith_nadir"
-                  and set(cameras) == set(range(6))):
-                _regularize_ring_polar_boundary(
-                    comp_warps, seam_masks, cameras, cfg,
-                    scale_full * compose_factor, theta_c)
 
             cx0 = min(w.corner[0] for w in comp_warps)
             cy0 = min(w.corner[1] for w in comp_warps)
@@ -427,16 +362,6 @@ class PanoStitcher:
                 if orphan.any():
                     seam_masks[wi.index][orphan] = 255
                     region |= orphan
-            # The orphan fill is useful for ordinary overlaps, but it must
-            # not reintroduce pixels outside the calibrated six-sided polar
-            # boundary. Reapply the restriction after ownership repair so
-            # zenith and nadir use the same level-ring geometry.
-            if (cfg.lens_model == "circular_fisheye"
-                    and cfg.capture_layout == "ring6_zenith_nadir"
-                    and set(cameras) == set(range(6))):
-                _regularize_ring_polar_boundary(
-                    comp_warps, seam_masks, cameras, cfg,
-                    scale_full * compose_factor, theta_c)
             coverage_warnings: List[int] = []
             if require_all_images:
                 # A connected camera can still be completely erased by seam
@@ -675,12 +600,6 @@ class PanoStitcher:
                     and indices == set(range(8))):
                 _force_polar_caps(comp_warps, seam_masks,
                                   scale_full * compose_factor)
-            elif (cfg.lens_model == "circular_fisheye"
-                  and cfg.capture_layout == "ring6_zenith_nadir"
-                  and indices == set(range(6))):
-                _regularize_ring_polar_boundary(
-                    comp_warps, seam_masks, cameras, cfg,
-                    scale_full * compose_factor, theta_c)
 
             cx0 = min(warped.corner[0] for warped in comp_warps)
             cy0 = min(warped.corner[1] for warped in comp_warps)
@@ -702,12 +621,6 @@ class PanoStitcher:
                 if orphan.any():
                     seam_masks[warped.index][orphan] = 255
                     region |= orphan
-            if (cfg.lens_model == "circular_fisheye"
-                    and cfg.capture_layout == "ring6_zenith_nadir"
-                    and indices == set(range(6))):
-                _regularize_ring_polar_boundary(
-                    comp_warps, seam_masks, cameras, cfg,
-                    scale_full * compose_factor, theta_c)
 
             coverage_warnings: List[int] = []
             if require_all_images:

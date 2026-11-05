@@ -301,12 +301,10 @@ td:first-child { color:var(--muted); width:42%; }
     <div id="setupStep" class="step" hidden><div class="step-title"><span class="step-number">2</span>Set up panorama</div>
       <div class="setup-grid">
         <label>Lens projection<select id="lensModel"><option value="circular_fisheye">Circular fisheye</option><option value="full_frame_fisheye">Full-frame fisheye</option><option value="rectilinear">Rectilinear</option></select></label>
-        <label>Focal length (mm)<input id="focalLength" type="number" min="0.1" step="0.01" value="9.78"></label>
-        <label>Crop factor<input id="cropFactor" type="number" min="0.1" step="0.01" value="1.53"></label>
         <label>Output surface<select id="surface"><option value="spherical">Spherical</option><option value="cylindrical">Cylindrical</option></select></label>
         <label>Capture layout<select id="captureLayout"><option value="ring6_zenith_nadir">Images 1–6 around · 7 Zenith · 8 Nadir</option><option value="custom">Custom / future layout</option></select></label>
       </div>
-      <div id="sensorNote" class="setup-note"></div>
+      <div id="sensorNote" class="setup-note">Lens profile: circular fisheye, equisolid (k = −0.5), 131.36° field, 5164 px circle in a 6000 px frame. The stitcher solves the pose; it does not need the lens catalogue values.</div>
     </div>
     <div id="alignStep" class="step" hidden><div class="step-title"><span class="step-number">3</span>Align images</div>
       <button id="run">Align images</button>
@@ -328,7 +326,6 @@ td:first-child { color:var(--muted); width:42%; }
       <label class="check-label"><input id="exposureCompensation" type="checkbox" checked> Exposure compensation</label>
       <label class="check-label"><input id="findOptimumSeams" type="checkbox" checked> Find optimum seams</label>
       <label>Blend bands<input id="blendBands" type="number" min="1" max="10" step="1" value="4"></label>
-      <label class="check-label"><input id="regularizePolarHole" type="checkbox" checked> Regular polar holes</label>
     </details>
     <details class="settings-group" open><summary>Tone mapping</summary>
       <label class="check-label"><input id="toneMapping" type="checkbox" checked> Apply tone mapping</label>
@@ -337,13 +334,7 @@ td:first-child { color:var(--muted); width:42%; }
       <label>Reduce highlights<input id="toneHighlights" type="number" min="0" max="1" step="0.01" value="0.12"></label>
       <label>Compression<input id="toneCompression" type="number" min="0" max="1" step="0.01" value="0.15"></label>
     </details>
-    <details class="settings-group"><summary>Exposure fusion / white balance</summary>
-      <label class="check-label"><input id="exposureFusion" type="checkbox"> Exposure fusion</label>
-      <label>Fusion brightness<input id="fusionBrightness" type="number" min="0" max="1" step="0.01" value="0.50"></label>
-      <label>Boost shadows (EV)<input id="fusionShadows" type="number" min="-2" max="2" step="0.01" value="0"></label>
-      <label>Reduce highlights (EV)<input id="fusionHighlights" type="number" min="0" max="2" step="0.01" value="0"></label>
-      <label>Fusion sigma<input id="fusionSigma" type="number" min="0.03" max="1" step="0.01" value="0.20"></label>
-      <p class="settings-note">This works on one stitched panorama and adjusts its brightness range; it does not require bracketed HDR source images.</p>
+    <details class="settings-group"><summary>Colour and finish</summary>
       <label class="check-label"><input id="whiteBalance" type="checkbox" checked> Automatic white balance</label>
       <label class="check-label"><input id="postProcess" type="checkbox" checked> Apply post process</label>
       <label>Final exposure (EV)<input id="postExposure" type="number" min="-3" max="3" step="0.01" value="0"></label>
@@ -393,7 +384,6 @@ td:first-child { color:var(--muted); width:42%; }
       <div class="pano-editor-sidebar">
         <details open><summary>Display</summary><div class="pano-settings-body">
           <label class="check-label"><input id="panoShowMap" type="checkbox" disabled> Show red stitch map</label>
-          <label class="check-label"><input id="panoRegularizePolarHole" type="checkbox"> Regular polar holes</label>
           <p class="settings-note">The map is diagnostic only. It does not alter the clean saved panorama.</p>
         </div></details>
         <details open><summary>Blending</summary><div class="pano-settings-body">
@@ -407,14 +397,6 @@ td:first-child { color:var(--muted); width:42%; }
           <label>Boost shadows<div class="pano-range"><input id="panoToneShadows" type="range" min="0" max="1" step="0.01"><output data-value-for="panoToneShadows">0.18</output></div></label>
           <label>Reduce highlights<div class="pano-range"><input id="panoToneHighlights" type="range" min="0" max="1" step="0.01"><output data-value-for="panoToneHighlights">0.12</output></div></label>
           <label>Compression<div class="pano-range"><input id="panoToneCompression" type="range" min="0" max="1" step="0.01"><output data-value-for="panoToneCompression">0.15</output></div></label>
-        </div></details>
-        <details><summary>Exposure fusion</summary><div class="pano-settings-body">
-          <label class="check-label"><input id="panoExposureFusion" type="checkbox"> Exposure fusion</label>
-          <label>Brightness<div class="pano-range"><input id="panoFusionBrightness" type="range" min="0" max="1" step="0.01"><output data-value-for="panoFusionBrightness">0.50</output></div></label>
-          <label>Boost shadows (EV)<div class="pano-range"><input id="panoFusionShadows" type="range" min="-2" max="2" step="0.01"><output data-value-for="panoFusionShadows">0.00</output></div></label>
-          <label>Reduce highlights (EV)<div class="pano-range"><input id="panoFusionHighlights" type="range" min="0" max="2" step="0.01"><output data-value-for="panoFusionHighlights">0.00</output></div></label>
-          <label>Sigma<div class="pano-range"><input id="panoFusionSigma" type="range" min="0.03" max="1" step="0.01"><output data-value-for="panoFusionSigma">0.20</output></div></label>
-          <p class="settings-note">Works on a single stitched panorama. Move a slider to update the preview.</p>
         </div></details>
         <details><summary>White balance</summary><div class="pano-settings-body">
           <label class="check-label"><input id="panoWhiteBalance" type="checkbox"> Automatic white balance</label>
@@ -575,13 +557,6 @@ function showAbout() {
   const dialog = $("aboutDialog");
   if (dialog && typeof dialog.showModal === "function") dialog.showModal();
 }
-function updateSensorNote() {
-  const crop = parseFloat($("cropFactor").value) || 1;
-  const focal = parseFloat($("focalLength").value) || 0;
-  const width = 36 / crop;
-  const equivalent = focal * crop;
-  $("sensorNote").textContent = `${focal.toFixed(2)} mm × ${crop.toFixed(1)} crop = ${equivalent.toFixed(2)} mm full-frame-equivalent focal length; estimated sensor width ${width.toFixed(1)} mm`;
-}
 function clearAlignmentResults() {
   if (livePreviewTimer) { clearTimeout(livePreviewTimer); livePreviewTimer = null; }
   previewInFlight = false; livePreviewInFlight = false; livePreviewQueued = false;
@@ -615,8 +590,6 @@ function projectSnapshot() {
     image_order: selected.length ? selected : (saved.image_order || []),
     settings: {
       lens_model: $("lensModel").value,
-      focal_length_mm: projectNumber("focalLength", 9.78),
-      crop_factor: projectNumber("cropFactor", 1.53),
       surface: $("surface").value,
       capture_layout: $("captureLayout").value,
       ratio: projectNumber("ratio", 0.75),
@@ -625,17 +598,11 @@ function projectSnapshot() {
       exposure_compensation: $("exposureCompensation").checked,
       find_optimum_seams: $("findOptimumSeams").checked,
       blend_bands: Math.round(projectNumber("blendBands", 4)),
-      regularize_polar_hole: $("regularizePolarHole").checked,
       tone_mapping: $("toneMapping").checked,
       tone_brightness: projectNumber("toneBrightness", 0.20),
       tone_shadow_boost: projectNumber("toneShadows", 0.18),
       tone_highlight_reduce: projectNumber("toneHighlights", 0.12),
       tone_compression: projectNumber("toneCompression", 0.15),
-      exposure_fusion: $("exposureFusion").checked,
-      exposure_fusion_brightness: projectNumber("fusionBrightness", 0.50),
-      exposure_fusion_shadow_ev: projectNumber("fusionShadows", 0.0),
-      exposure_fusion_highlight_ev: projectNumber("fusionHighlights", 0.0),
-      exposure_fusion_sigma: projectNumber("fusionSigma", 0.20),
       white_balance: $("whiteBalance").checked,
       post_process: $("postProcess").checked,
       post_exposure_ev: projectNumber("postExposure", 0.0),
@@ -665,8 +632,6 @@ async function saveProject() {
 function setProjectSettings(settings) {
   const values = settings || {};
   $("lensModel").value = values.lens_model || "circular_fisheye";
-  $("focalLength").value = values.focal_length_mm ?? 9.78;
-  $("cropFactor").value = values.crop_factor ?? 1.53;
   $("surface").value = values.surface || "spherical";
   $("captureLayout").value = values.capture_layout || "ring6_zenith_nadir";
   $("ratio").value = values.ratio ?? 0.75;
@@ -675,17 +640,11 @@ function setProjectSettings(settings) {
   $("exposureCompensation").checked = values.exposure_compensation ?? true;
   $("findOptimumSeams").checked = values.find_optimum_seams ?? true;
   $("blendBands").value = values.blend_bands ?? 4;
-  $("regularizePolarHole").checked = values.regularize_polar_hole ?? true;
   $("toneMapping").checked = values.tone_mapping ?? true;
   $("toneBrightness").value = values.tone_brightness ?? 0.20;
   $("toneShadows").value = values.tone_shadow_boost ?? 0.18;
   $("toneHighlights").value = values.tone_highlight_reduce ?? 0.12;
   $("toneCompression").value = values.tone_compression ?? 0.15;
-  $("exposureFusion").checked = values.exposure_fusion ?? false;
-  $("fusionBrightness").value = values.exposure_fusion_brightness ?? 0.50;
-  $("fusionShadows").value = values.exposure_fusion_shadow_ev ?? 0.0;
-  $("fusionHighlights").value = values.exposure_fusion_highlight_ev ?? 0.0;
-  $("fusionSigma").value = values.exposure_fusion_sigma ?? 0.20;
   $("whiteBalance").checked = values.white_balance ?? true;
   $("postProcess").checked = values.post_process ?? true;
   $("postExposure").value = values.post_exposure_ev ?? 0.0;
@@ -697,17 +656,11 @@ const panoSettingPairs = [
   ["panoExposureCompensation", "exposureCompensation"],
   ["panoFindOptimumSeams", "findOptimumSeams"],
   ["panoBlendBands", "blendBands"],
-  ["panoRegularizePolarHole", "regularizePolarHole"],
   ["panoToneMapping", "toneMapping"],
   ["panoToneBrightness", "toneBrightness"],
   ["panoToneShadows", "toneShadows"],
   ["panoToneHighlights", "toneHighlights"],
   ["panoToneCompression", "toneCompression"],
-  ["panoExposureFusion", "exposureFusion"],
-  ["panoFusionBrightness", "fusionBrightness"],
-  ["panoFusionShadows", "fusionShadows"],
-  ["panoFusionHighlights", "fusionHighlights"],
-  ["panoFusionSigma", "fusionSigma"],
   ["panoWhiteBalance", "whiteBalance"],
   ["panoPostProcess", "postProcess"],
   ["panoPostExposure", "postExposure"],
@@ -1386,8 +1339,9 @@ function render(data) {
   $("images").textContent = data.images ?? "—";
   $("verified").textContent = `${data.verified ?? 0}/${reports.length}`;
   $("best").textContent = data.best_inliers ?? "—";
-  const equivalentFocal = data.lens ? (data.lens.equivalent_focal_length_mm ?? data.lens.focal_length_mm * data.lens.crop_factor) : null;
-  $("lensProfile").textContent = data.lens ? `${data.lens.focal_length_mm}mm → ${equivalentFocal.toFixed(2)}mm eq` : "—";
+  $("lensProfile").textContent = data.lens
+    ? `${data.lens.model === "circular_fisheye" ? "Circular fisheye" : data.lens.model} · ${Number(data.lens.field_of_view_deg).toFixed(2)}° · k ${Number(data.lens.projection_factor).toFixed(2)}`
+    : "—";
   $("optimizer").textContent = data.optimizer ? `${data.optimizer.rms_before.toFixed(2)} → ${data.optimizer.rms_after.toFixed(2)} px` : "—";
   const aligned = data.status === "aligned" || data.can_preview;
   $("result").textContent = data.panorama_stage === "stale" ? "REALIGNMENT READY" : data.panorama ? (data.panorama_stage === "initial" ? "INITIAL" : "OK") : aligned ? "ALIGNED" : "FAILED";
@@ -1479,8 +1433,6 @@ $("editorRightImg").onmouseleave = () => hideEditorSight("right");
 $("zoomOut").onclick = () => setEditorZoom(editorZoom * 0.8);
 $("zoomIn").onclick = () => setEditorZoom(editorZoom * 1.25);
 $("zoomFit").onclick = () => { editorFit = true; fitEditor(); };
-$("cropFactor").oninput = updateSensorNote;
-$("focalLength").oninput = updateSensorNote;
 $("path").oninput = () => { folderSelected = true; };
 async function requestFolder() {
   const response = await fetch("/api/choose-folder", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: $("path").value})});
@@ -1637,7 +1589,6 @@ async function buildPreview(live = false, liveMode = "render") {
   [
   "exposureCompensation", "findOptimumSeams", "blendBands", "toneMapping",
   "toneBrightness", "toneShadows", "toneHighlights", "toneCompression",
-  "exposureFusion", "fusionBrightness", "fusionShadows", "fusionHighlights", "fusionSigma",
   "whiteBalance", "postProcess", "postExposure", "postSaturation"
 ].forEach(id => {
   const control = $(id);
@@ -1646,8 +1597,7 @@ async function buildPreview(live = false, liveMode = "render") {
     scheduleRecoveryCheckpoint(false);
     const appearanceOnly = new Set([
       "toneMapping", "toneBrightness", "toneShadows", "toneHighlights",
-      "toneCompression", "exposureFusion", "fusionBrightness",
-      "fusionShadows", "fusionHighlights", "fusionSigma",
+      "toneCompression",
       "postProcess", "postExposure", "postSaturation"
     ]);
     scheduleLivePreview(350, appearanceOnly.has(id) ? "appearance" : "render");
@@ -1660,8 +1610,7 @@ panoSettingPairs.forEach(([panoId, mainId]) => {
     scheduleRecoveryCheckpoint(false);
     const appearanceOnly = new Set([
       "toneMapping", "toneBrightness", "toneShadows", "toneHighlights",
-      "toneCompression", "exposureFusion", "fusionBrightness",
-      "fusionShadows", "fusionHighlights", "fusionSigma",
+      "toneCompression",
       "postProcess", "postExposure", "postSaturation"
     ]);
     scheduleLivePreview(350, appearanceOnly.has(mainId) ? "appearance" : "render");
@@ -2233,8 +2182,6 @@ def _flag(settings: Dict[str, Any], name: str, default: bool) -> bool:
 
 
 def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
-    crop_factor = max(_number(settings, "crop_factor", 1.53), 0.1)
-    focal_length_mm = max(_number(settings, "focal_length_mm", 9.78), 0.1)
     return StitchConfig(
         # Keep feature detection bounded, but give the difficult sofa/planter
         # and roof overlaps enough reliable points for a dense
@@ -2264,18 +2211,9 @@ def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
         post_exposure_ev=_number(settings, "post_exposure_ev", 0.0),
         post_saturation=max(0.0, _number(settings, "post_saturation", 1.0)),
         white_balance=_flag(settings, "white_balance", True),
-        exposure_fusion=_flag(settings, "exposure_fusion", False),
-        exposure_fusion_brightness=min(max(_number(settings, "exposure_fusion_brightness", 0.50), 0.0), 1.0),
-        exposure_fusion_shadow_ev=min(max(_number(settings, "exposure_fusion_shadow_ev", 0.0), -2.0), 2.0),
-        exposure_fusion_highlight_ev=min(max(_number(settings, "exposure_fusion_highlight_ev", 0.0), 0.0), 2.0),
-        exposure_fusion_sigma=min(max(_number(settings, "exposure_fusion_sigma", 0.20), 0.03), 1.0),
         post_process=_flag(settings, "post_process", True),
-        regularize_polar_hole=_flag(settings, "regularize_polar_hole", True),
         save_diagnostics=False,
         lens_model=str(settings.get("lens_model", "circular_fisheye")),
-        lens_focal_mm=focal_length_mm,
-        crop_factor=crop_factor,
-        sensor_width_mm=36.0 / crop_factor,
         capture_layout=str(settings.get("capture_layout", "ring6_zenith_nadir")),
         surface=str(settings.get("surface", "spherical")),
         ratio=min(max(_number(settings, "ratio", 0.75), 0.5), 0.99),
@@ -3098,10 +3036,8 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                                       manual_points)),
                          capture_roles=_capture_roles(settings, len(images)),
                          lens={"model": cfg.lens_model,
-                               "focal_length_mm": cfg.lens_focal_mm,
-                               "equivalent_focal_length_mm": cfg.lens_focal_mm * cfg.crop_factor,
-                               "crop_factor": cfg.crop_factor,
-                               "sensor_width_mm": cfg.sensor_width_mm})
+                               "field_of_view_deg": cfg.fisheye_horizontal_fov_deg,
+                               "projection_factor": cfg.fisheye_factor})
         _write_recovery(state, lock)
     except _OperationCancelled:
         with lock:

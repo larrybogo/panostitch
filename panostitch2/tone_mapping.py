@@ -18,7 +18,7 @@ def apply_tone_mapping(image: np.ndarray, cfg: StitchConfig,
     post_exposure = float(cfg.post_exposure_ev) if cfg.post_process else 0.0
     post_saturation = float(cfg.post_saturation) if cfg.post_process else 1.0
     needs_transform = (
-        cfg.exposure_fusion or cfg.tone_mapping
+        cfg.tone_mapping
         or abs(post_exposure) > 1e-9
         or abs(post_saturation - 1.0) > 1e-9)
     if not needs_transform:
@@ -27,28 +27,6 @@ def apply_tone_mapping(image: np.ndarray, cfg: StitchConfig,
     rgb = image.astype(np.float32) / 255.0
     if abs(post_exposure) > 1e-9:
         rgb *= float(2.0 ** post_exposure)
-
-    if cfg.exposure_fusion:
-        # This is a live single-panorama dynamic-range pass.  It deliberately
-        # does not require a bracket stack: the sliders reshape the rendered
-        # luminance so interior shadows and bright outdoor areas can be
-        # balanced while the photographer inspects the stitch.
-        brightness = float(np.clip(cfg.exposure_fusion_brightness, 0.0, 1.0))
-        rgb *= 1.0 + (brightness - 0.5) * 0.8
-        luminance = cv2.cvtColor(np.clip(rgb, 0.0, 1.0), cv2.COLOR_BGR2GRAY)
-        sigma = max(float(cfg.exposure_fusion_sigma), 0.03)
-        shadow_mask = np.power(
-            np.clip((0.58 - luminance) / 0.58, 0.0, 1.0),
-            1.0 / sigma)
-        shadow_ev = float(np.clip(cfg.exposure_fusion_shadow_ev, -2.0, 2.0))
-        rgb += shadow_mask[..., None] * (2.0 ** shadow_ev - 1.0) * 0.35
-
-        highlight_mask = np.power(
-            np.clip((luminance - 0.52) / 0.48, 0.0, 1.0),
-            1.0 / sigma)
-        highlight_ev = float(np.clip(cfg.exposure_fusion_highlight_ev, 0.0, 2.0))
-        rgb *= 2.0 ** (-highlight_ev * highlight_mask[..., None] * 0.35)
-        rgb = np.clip(rgb, 0.0, 1.0)
 
     if cfg.tone_mapping:
         # The displayed brightness value is a gentle display lift, not an
