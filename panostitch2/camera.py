@@ -66,7 +66,10 @@ def known_ring_layout(indices, cfg: StitchConfig) -> bool:
     ids = set(int(index) for index in indices)
     if cfg.capture_layout != "ring6_zenith_nadir":
         return False
-    return ids == set(range(6)) or ids == set(range(8))
+    # 6 ring only, 8 with zenith+nadir, 9 with two nadir frames, 10 adding the
+    # handheld floor patch.  Anything else keeps the generic solver.
+    return ids in (set(range(6)), set(range(8)), set(range(9)),
+                   set(range(10)))
 
 
 def layout_rotation(index: int, yaw: float, cfg: StitchConfig,
@@ -83,6 +86,10 @@ def layout_rotation(index: int, yaw: float, cfg: StitchConfig,
         return _rot_y(yaw) @ _rot_x(-np.pi * 0.5)
     if index == 7:
         return _rot_y(yaw) @ _rot_x(np.pi * 0.5)
+    if index == 8:
+        # Second nadir frame: the panohead detent puts it exactly half a turn
+        # from the first, so its yaw is not an independent unknown.
+        return _rot_y(yaw + np.pi) @ _rot_x(np.pi * 0.5)
     raise ValueError(f"unsupported known-layout image index {index}")
 
 
@@ -157,11 +164,36 @@ def initialize_cameras(features: List[ImageFeatures],
             # is allowed to make small yaw corrections later.
             step = np.radians(cfg.ring_step_deg)
             for index in topo.kept:
-                yaw = (step * index
-                       + np.radians(cfg.ring_yaw_offsets_deg[index])) \
-                    if index < 6 else np.radians(
-                        cfg.polar_yaw_deg[index - 6]) if index < 8 else 0.0
+                if index >= 9:
+                    # The handheld floor patch has an arbitrary rotation: it is
+                    # not on the panohead, so neither its yaw nor its roll is
+                    # known.  Seed it from a verified edge instead of inventing
+                    # a pose, which also covers the 90-degree portrait/landscape
+                    # difference automatically.
+                    continue
+                if index < 6:
+                    yaw = step * index + np.radians(
+                        cfg.ring_yaw_offsets_deg[index])
+                elif index == 6:
+                    yaw = np.radians(cfg.polar_yaw_deg[0])
+                elif index == 7:
+                    yaw = np.radians(cfg.polar_yaw_deg[1])
+                else:
+                    yaw = np.radians(cfg.polar_yaw_deg[1]) + np.pi
                 cams[index].R = layout_rotation(index, yaw, cfg)
+            for index in [i for i in topo.kept if i >= 9]:
+                for (a, b), pair in sorted(topo.edges.items()):
+                    if index not in (a, b):
+                        continue
+                    other = b if a == index else a
+                    if other >= 9:
+                        continue
+                    try:
+                        relative = edge_rotation(topo, other, index)
+                    except (KeyError, ValueError):
+                        continue
+                    cams[index].R = cams[other].R @ relative
+                    break
             return cams
 
         for parent, child in topo.tree_edges:

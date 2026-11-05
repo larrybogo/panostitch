@@ -5,10 +5,10 @@ from typing import Dict, List, Tuple
 
 import numpy as np
 
-from .camera import Camera, known_ring_layout, layout_rotation
+from .camera import (Camera, _rot_y, known_ring_layout, layout_rotation)
 from .config import StitchConfig
 from .geometry import exp_so3
-from .fisheye import pixels_to_rays
+from .fisheye import kabsch_rotation, pixels_to_rays
 from .match_graph import PanoramaTopology
 
 
@@ -325,6 +325,53 @@ def _wrap_angle(angle: float) -> float:
     return float(np.arctan2(np.sin(angle), np.cos(angle)))
 
 
+def _fit_patch_rotations(cameras_by_id: Dict[int, Camera],
+                         topo: PanoramaTopology,
+                         patch_start: int = 9) -> None:
+    """Register handheld "correction" images against the solved panorama.
+
+    A patch frame is not part of the capture rig: it is off the panohead, so
+    its rotation about the vertical is arbitrary, and it may even be shot in
+    the other sensor orientation.  Giving it parameters inside the global
+    solve would let a single hand-held frame drag the ring.  Instead its
+    rotation is fitted directly to a camera that is already solved, using the
+    verified correspondences between them.
+    """
+    patches = [index for index in cameras_by_id if index >= patch_start]
+    for index in patches:
+        camera = cameras_by_id[index]
+        best = None
+        for (a, b), pair in sorted(topo.edges.items()):
+            if index not in (a, b):
+                continue
+            other = b if a == index else a
+            if other >= patch_start or other not in cameras_by_id:
+                continue
+            patch_points = pair.pts_i if a == index else pair.pts_j
+            other_points = pair.pts_j if a == index else pair.pts_i
+            patch_rays, valid_patch = pixels_to_rays(
+                patch_points, camera.size, camera.focal, camera.center,
+                camera.fisheye_factor, camera.fisheye_distortion,
+                camera.fisheye_crop_radius)
+            other_camera = cameras_by_id[other]
+            other_rays, valid_other = pixels_to_rays(
+                other_points, other_camera.size, other_camera.focal,
+                other_camera.center, other_camera.fisheye_factor,
+                other_camera.fisheye_distortion,
+                other_camera.fisheye_crop_radius)
+            keep = valid_patch & valid_other
+            if int(keep.sum()) < 8:
+                continue
+            if best is None or int(keep.sum()) > best[0]:
+                best = (int(keep.sum()), other, patch_rays[keep],
+                        other_rays[keep])
+        if best is None:
+            continue
+        _, other, patch_rays, other_rays = best
+        relative = kabsch_rotation(patch_rays, other_rays)
+        camera.R = cameras_by_id[other].R @ relative
+
+
 def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
                                 topo: PanoramaTopology,
                                 cfg: StitchConfig) -> BAReport:
@@ -350,7 +397,7 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
     # topology score can otherwise select a polar image as its reference and
     # let weak pole matches rotate the otherwise-good six-image baseline.
     reference = slot[0] if 0 in slot else slot[topo.reference]
-    if set(order) == set(range(8)):
+    if any(image >= 6 for image in order):
         # The ring is the primary panorama.  Pole observations must not enter
         # this solve: they are patch images, and their weak/ambiguous matches
         # should never bend the sofa, doors, or floor in the six-image result.
@@ -383,8 +430,9 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
         image: (step_angle * image
                 + np.radians(cfg.ring_yaw_offsets_deg[image]))
         if image < 6 else (
-            np.radians(cfg.polar_yaw_deg[image - 6])
-            if image < 8 else 0.0)
+            np.radians(cfg.polar_yaw_deg[0]) if image == 6 else
+            np.radians(cfg.polar_yaw_deg[1]) if image == 7 else
+            np.radians(cfg.polar_yaw_deg[1]) + np.pi if image == 8 else 0.0)
         for image in order
     }
     # The initializer already uses the known layout.  Keeping the state in
@@ -395,8 +443,17 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
     delta = max(0.5, cfg.ba_huber_delta_px) / max(initial_scale, 1.0)
     focal_parameter = bool(cfg.fisheye_optimize_focal)
 
+    # Images from index 9 on are photographed off the panohead (the handheld
+    # floor patch).  Their full orientation comes from their own matches, and
+    # only a rotation about the world vertical is refined here.
+    patch_images = [image for image in order if image >= 9]
+    patch_basis = {image: cameras_by_id[image].R.copy() for image in patch_images}
+
     def set_poses() -> None:
         for image, camera in zip(order, cameras):
+            if image in patch_basis:
+                camera.R = _rot_y(yaws.get(image, 0.0)) @ patch_basis[image]
+                continue
             pitch, roll = tilts.get(image, (0.0, 0.0))
             camera.R = layout_rotation(image, yaws[image], cfg, pitch, roll)
 
@@ -544,7 +601,7 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
     polar_iterations = 0
     polar_converged = True
     polar_history: List[float] = []
-    if set(order) == set(range(8)) and cfg.polar_optimize_yaw:
+    if (any(image >= 6 for image in order) and cfg.polar_optimize_yaw):
         polar_images = [image for image in order if image >= 6]
         polar_slots = [slot[image] for image in polar_images
                        if slot[image] != reference]
@@ -555,7 +612,9 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
         # that evidence away.
         polar_observations = [observation for observation in all_observations
                               if (observation.target >= 6
-                                  or observation.source >= 6)]
+                                  or observation.source >= 6)
+                              and observation.target < 9
+                              and observation.source < 9]
         if polar_slots and polar_observations:
             def polar_retract(update: np.ndarray) -> None:
                 for parameter, slot_index in enumerate(polar_slots):
@@ -632,6 +691,12 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
             iterations = max(iterations, polar_iterations)
             converged = converged and polar_converged
 
+    _fit_patch_rotations(cameras_by_id, topo)
+    # set_poses() rebuilds every pose from its basis, so the fitted patch
+    # rotations have to become the new basis before it runs; otherwise the
+    # registration is silently thrown away and the patch keeps the seed pose.
+    for image in patch_images:
+        patch_basis[image] = cameras_by_id[image].R.copy()
     set_poses()
     base_after = _fisheye_residuals(
         cameras, all_observations, slot, weighted=False)
