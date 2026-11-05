@@ -22,9 +22,10 @@ from .match_graph import PanoramaTopology, build_topology
 from .matcher import PairMatch, match_all_pairs
 from .multiband_blend import blend
 from .project import (WarpedImage, scaled_camera, unwrap_longitudes,
-                      warp_image, warp_mask)
+                      warp_image, warp_mask, warp_radius_map)
 from .seam_find import find_seams
 from .tone_mapping import apply_tone_mapping
+from .vignetting import apply_vignetting, estimate_vignetting
 from .wave_correct import wave_correct
 
 
@@ -303,9 +304,9 @@ class PanoStitcher:
         theta_c = unwrap_longitudes(
             cameras, topo.tree_edges, topo.reference, cfg.capture_layout)
 
-        with timer.stage("7 warp (seam res)"):
-            notify(70, "Warping images for seam analysis")
-            seam_warps: List[WarpedImage] = []
+        def build_seam_warps():
+            warps: List[WarpedImage] = []
+            radius_maps: Dict[int, object] = {}
             for idx in sorted(cameras):
                 img = images[idx]
                 h, w = img.shape[:2]
@@ -313,8 +314,34 @@ class PanoStitcher:
                 small = cv2.resize(img, None, fx=sf, fy=sf,
                                    interpolation=cv2.INTER_AREA) if sf < 1 else img
                 cam_s = scaled_camera(cameras[idx], small.shape[1] / w)
-                seam_warps.append(warp_image(small, cam_s, scale_full * sf,
-                                             cfg.surface, theta_c[idx]))
+                warps.append(warp_image(small, cam_s, scale_full * sf,
+                                        cfg.surface, theta_c[idx]))
+                if cfg.vignetting_correction and cfg.lens_model == "circular_fisheye":
+                    _, radius = warp_radius_map(cam_s, scale_full * sf,
+                                                cfg.surface, theta_c[idx])
+                    radius_maps[idx] = radius
+            return warps, radius_maps
+
+        with timer.stage("7 warp (seam res)"):
+            notify(70, "Warping images for seam analysis")
+            images = list(images)
+            seam_warps, seam_radii = build_seam_warps()
+
+        if seam_radii:
+            with timer.stage("7b vignetting"):
+                notify(73, "Correcting lens falloff")
+                coefficients = estimate_vignetting(seam_warps, seam_radii, cfg)
+                if np.any(coefficients):
+                    for idx in sorted(cameras):
+                        camera = cameras[idx]
+                        images[idx] = apply_vignetting(
+                            images[idx], coefficients, camera.size,
+                            camera.center, camera.fisheye_crop_radius)
+                    # The seam-resolution warps were sampled from the
+                    # uncorrected pixels; rebuild them from the corrected
+                    # sources so the gain solve and the seam finder both see
+                    # the same photometry as the final composite.
+                    seam_warps, _ = build_seam_warps()
 
         with timer.stage("8 gain compensation"):
             notify(78, "Balancing exposure")

@@ -129,6 +129,18 @@ def warp_image(img: np.ndarray, cam: Camera, scale: float,
     return WarpedImage(index=cam.index, corner=corner, image=warped, mask=mask)
 
 
+def warp_radius_map(cam: Camera, scale: float, surface: str,
+                    theta_center: float | None = None):
+    """Return the source lens radius (normalised) at every canvas pixel."""
+    corner, map_x, map_y, valid = _warp_maps(cam, scale, surface, theta_center)
+    if cam.center is None or not cam.fisheye_crop_radius:
+        return corner, np.ones(map_x.shape, dtype=np.float32)
+    radius = float(cam.fisheye_crop_radius)
+    normalised = np.hypot(map_x - cam.center[0], map_y - cam.center[1]) / radius
+    normalised = np.where(valid, normalised, 1.0).astype(np.float32)
+    return corner, normalised
+
+
 def warp_mask(cam: Camera, scale: float, surface: str,
               theta_center: float | None = None) -> Tuple[Tuple[int, int], np.ndarray]:
     """Return only a camera footprint in panorama coordinates.

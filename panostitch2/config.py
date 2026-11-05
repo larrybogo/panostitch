@@ -110,6 +110,9 @@ class StitchConfig:
     # single-render dynamic-range adjustment: it can be used on an ordinary
     # stitched panorama and does not require bracketed source files.
     exposure_compensation: bool = True
+    # Radial lens-falloff correction, estimated from the overlaps and applied
+    # to the source images before warping (PTGUI's "Optimize vignetting").
+    vignetting_correction: bool = True
     find_optimum_seams: bool = True
     # Keep the seam transition narrow enough to preserve roof beams, tile
     # joints, and furniture edges. Higher values remain available as a live
