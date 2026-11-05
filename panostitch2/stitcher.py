@@ -141,6 +141,42 @@ def _connected(num_images: int, pairs: List[PairMatch]) -> bool:
     return len({find(i) for i in range(num_images)}) == 1
 
 
+def _assign_patches(warps: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
+                    patch_start: int = 9) -> None:
+    """Let patch images fill only the holes nothing else owns.
+
+    A patch frame is hand-held: it is not the right geometry to own a large
+    area of floor, but it is exactly right for the region the masks removed
+    (the tripod footprint).  Ownership is decided by the rig images first and
+    the patch is only allowed into what remains uncovered.
+    """
+    patches = [warped for warped in warps if warped.index >= patch_start]
+    if not patches:
+        return
+    mains = [warped for warped in warps if warped.index < patch_start]
+    if not mains:
+        return
+    x0 = min(warped.corner[0] for warped in warps)
+    y0 = min(warped.corner[1] for warped in warps)
+    x1 = max(warped.corner[0] + warped.mask.shape[1] for warped in warps)
+    y1 = max(warped.corner[1] + warped.mask.shape[0] for warped in warps)
+    owned = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+    for warped in mains:
+        mask = seam_masks.get(warped.index)
+        if mask is None:
+            continue
+        gx, gy = warped.corner[0] - x0, warped.corner[1] - y0
+        hh, ww = mask.shape
+        owned[gy:gy + hh, gx:gx + ww] |= mask > 0
+    for warped in patches:
+        gx, gy = warped.corner[0] - x0, warped.corner[1] - y0
+        hh, ww = warped.mask.shape
+        region = owned[gy:gy + hh, gx:gx + ww]
+        filled = (warped.mask > 0) & ~region
+        seam_masks[warped.index] = (filled.astype(np.uint8) * 255)
+        region |= filled
+
+
 class PanoStitcher:
     def __init__(self, cfg: Optional[StitchConfig] = None):
         self.cfg = (cfg or StitchConfig()).validate()
@@ -340,12 +376,18 @@ class PanoStitcher:
 
         with timer.stage("9 seam finding"):
             notify(82, "Finding blend seams")
-            if cfg.find_optimum_seams:
-                seam_masks_small = find_seams(seam_warps)
+            # Patch frames (index 9 and up) never take part in the cut: they
+            # are hand-held and would steal floor from the nadir frames.
+            patch_start = 9
+            mains = [w for w in seam_warps if w.index < patch_start]
+            if cfg.find_optimum_seams and mains:
+                seam_masks_small = find_seams(mains)
             else:
                 seam_masks_small = {
-                    warped.index: warped.mask.copy() for warped in seam_warps
+                    warped.index: warped.mask.copy()
+                    for warped in (mains or seam_warps)
                 }
+            _assign_patches(seam_warps, seam_masks_small, patch_start)
 
         with timer.stage("10 warp (compose)"):
             notify(86, "Warping images for preview")
@@ -630,12 +672,18 @@ class PanoStitcher:
 
         with timer.stage("9 seam finding"):
             notify(28, "Finding blend seams")
-            if cfg.find_optimum_seams:
-                seam_masks_small = find_seams(seam_warps)
+            # Patch frames (index 9 and up) never take part in the cut: they
+            # are hand-held and would steal floor from the nadir frames.
+            patch_start = 9
+            mains = [w for w in seam_warps if w.index < patch_start]
+            if cfg.find_optimum_seams and mains:
+                seam_masks_small = find_seams(mains)
             else:
                 seam_masks_small = {
-                    warped.index: warped.mask.copy() for warped in seam_warps
+                    warped.index: warped.mask.copy()
+                    for warped in (mains or seam_warps)
                 }
+            _assign_patches(seam_warps, seam_masks_small, patch_start)
 
         with timer.stage("10 compose"):
             notify(45, "Preparing the live stitch map")

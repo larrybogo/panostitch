@@ -1540,7 +1540,7 @@ const maskLayer = document.createElement("canvas");
 const maskBase = document.createElement("canvas");
 const maskTint = document.createElement("canvas");
 const maskState = { index: -1, mode: "red", painting: false, last: null,
-                    scale: 1, ready: false };
+                    scale: 1, ready: false, dirty: false };
 
 function maskContexts() {
   return {
@@ -1567,11 +1567,12 @@ function renderMask() {
   ctx.drawImage(maskTint, 0, 0);
 }
 async function selectMaskImage(index) {
-  if (maskState.index >= 0 && maskState.index !== index) {
+  if (maskState.index >= 0 && maskState.index !== index && maskState.dirty) {
     await saveMask(false);
   }
   maskState.index = index;
   maskState.ready = false;
+  maskState.dirty = false;
   const source = sourceEntries[index];
   if (!source) return;
   [...$("maskStrip").children].forEach((b, i) => b.classList.toggle("active", i === index));
@@ -1639,10 +1640,16 @@ function paintMask(event) {
   }
   ctx.restore();
   maskState.last = { x, y };
+  maskState.dirty = true;
+  updateMaskReadout();
   renderMask();
 }
 async function saveMask(notify = true) {
-  if (maskState.index < 0) return;
+  // Never write while the frame is still loading: the arriving image clears
+  // the layer, so a save in that window would persist an empty mask over a
+  // real one (this is what made masks appear to jump between images).
+  if (maskState.index < 0 || !maskState.ready) return;
+  maskState.dirty = false;
   const flat = document.createElement("canvas");
   flat.width = maskLayer.width; flat.height = maskLayer.height;
   const fctx = flat.getContext("2d");
@@ -1666,6 +1673,14 @@ async function saveMask(notify = true) {
   } catch (error) {
     setStatus("Could not save the mask: " + error.message);
   }
+}
+function updateMaskReadout() {
+  const out = $("maskReadout");
+  if (!out) return;
+  const pixels = maskLayer.getContext("2d").getImageData(0, 0, maskLayer.width, maskLayer.height).data;
+  let count = 0;
+  for (let i = 0; i < pixels.length; i += 4) if (pixels[i + 3] > 0) count += 1;
+  out.textContent = `Hidden: ${(100 * count / (maskLayer.width * maskLayer.height)).toFixed(1)}%`;
 }
 function buildMaskStrip() {
   const strip = $("maskStrip");
@@ -1703,7 +1718,7 @@ function openMaskEditor() {
   refreshMaskBadges();
 }
 $("maskButton").onclick = openMaskEditor;
-$("maskClose").onclick = async () => { await saveMask(false); $("maskEditor").hidden = true; };
+$("maskClose").onclick = async () => { if (maskState.dirty) await saveMask(false); $("maskEditor").hidden = true; };
 $("maskRed").onclick = () => { maskState.mode = "red"; ["maskRed", "maskErase", "maskFill"].forEach(id => $(id).classList.remove("active")); $("maskRed").classList.add("active"); };
 $("maskErase").onclick = () => { maskState.mode = "erase"; ["maskRed", "maskErase", "maskFill"].forEach(id => $(id).classList.remove("active")); $("maskErase").classList.add("active"); };
 $("maskShow").onchange = renderMask;
@@ -1795,6 +1810,8 @@ function bucketFill(event) {
     if (py < H - 1 && !visited[p + W]) { visited[p + W] = 1; stack[top++] = p + W; }
   }
   ctx.putImageData(image, 0, 0);
+  maskState.dirty = true;
+  updateMaskReadout();
   renderMask();
   saveMask();
 }
