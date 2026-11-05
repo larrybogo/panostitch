@@ -44,6 +44,34 @@ def build_masks(polygons: Optional[Dict[int, Sequence[np.ndarray]]],
     return masks
 
 
+def load_mask_files(directory, sizes) -> Dict[int, np.ndarray]:
+    """Load painted ``mask_<index>.png`` files for one project.
+
+    White marks pixels to exclude.  The files are a convenience for the brush
+    editor; the pipeline only ever sees boolean arrays.
+    """
+    from pathlib import Path
+
+    masks: Dict[int, np.ndarray] = {}
+    root = Path(directory)
+    if not root.is_dir():
+        return masks
+    for path in sorted(root.glob("mask_*.png")):
+        try:
+            index = int(path.stem.split("_")[1])
+        except (IndexError, ValueError):
+            continue
+        if index < 0 or index >= len(sizes):
+            continue
+        painted = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if painted is None:
+            continue
+        array = resize_mask(painted > 127, sizes[index])
+        if array.any():
+            masks[index] = array
+    return masks
+
+
 def resize_mask(mask: np.ndarray, size: Tuple[int, int]) -> np.ndarray:
     """Nearest-neighbour resize so a mask follows its image through scaling."""
     height, width = int(size[1]), int(size[0])

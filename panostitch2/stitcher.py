@@ -19,7 +19,7 @@ from .diagnostics import (StageTimer, save_band_images, save_camera_layout,
                           save_match_graph, save_mean_overlay,
                           save_seam_labels)
 from .gain_compensate import apply_gain, compute_gains
-from .masks import build_masks, resize_mask
+from .masks import build_masks, load_mask_files, resize_mask
 from .match_graph import PanoramaTopology, build_topology
 from .matcher import PairMatch, candidate_pairs, match_all_pairs
 from .multiband_blend import blend
@@ -151,7 +151,8 @@ class PanoStitcher:
                progress: Callable[[int, str], None] | None = None,
                require_all_images: bool = False,
                strict_alignment: bool = False,
-               mask_polygons=None) -> StitchResult:
+               mask_polygons=None,
+               mask_images=None) -> StitchResult:
         cfg = self.cfg
         timer = StageTimer()
         diag = cfg.save_diagnostics and optimize
@@ -161,8 +162,13 @@ class PanoStitcher:
         if diag:
             os.makedirs(cfg.diag_dir, exist_ok=True)
 
-        mask_arrays = build_masks(
-            mask_polygons, [image.shape[1::-1] for image in images])
+        sizes = [image.shape[1::-1] for image in images]
+        mask_arrays = build_masks(mask_polygons, sizes)
+        for index, painted in (mask_images or {}).items():
+            painted = np.asarray(painted, dtype=bool)
+            if painted.ndim == 3:
+                painted = painted.any(axis=2)
+            mask_arrays[int(index)] = resize_mask(painted, sizes[int(index)])
 
         with timer.stage("1 detect"):
             notify(2, "Detecting features")
