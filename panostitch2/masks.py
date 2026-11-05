@@ -44,7 +44,7 @@ def build_masks(polygons: Optional[Dict[int, Sequence[np.ndarray]]],
     return masks
 
 
-def load_mask_files(directory, sizes) -> Dict[int, np.ndarray]:
+def load_mask_files(directory, sizes=None) -> Dict[int, np.ndarray]:
     """Load painted ``mask_<index>.png`` files for one project.
 
     White marks pixels to exclude.  The files are a convenience for the brush
@@ -61,12 +61,14 @@ def load_mask_files(directory, sizes) -> Dict[int, np.ndarray]:
             index = int(path.stem.split("_")[1])
         except (IndexError, ValueError):
             continue
-        if index < 0 or index >= len(sizes):
+        if sizes is not None and (index < 0 or index >= len(sizes)):
             continue
         painted = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         if painted is None:
             continue
-        array = resize_mask(painted > 127, sizes[index])
+        array = painted > 127
+        if sizes is not None:
+            array = resize_mask(array, sizes[index])
         if array.any():
             masks[index] = array
     return masks

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import itertools
 import dataclasses
 import json
@@ -29,6 +30,7 @@ from .detector import descriptor_norm, detect_features
 from .bundle_adjust import bundle_adjust
 from .match_graph import build_topology
 from .matcher import PairMatch
+from .masks import load_mask_files
 from .matcher import match_pair
 from .stitcher import PanoStitcher, alignment_quality
 
@@ -263,6 +265,36 @@ td:first-child { color:var(--muted); width:42%; }
 @media(max-width:900px) {
   .inline-project-controls .setup-grid { grid-template-columns:1fr 1fr; }
 }
+
+#maskEditor { position:fixed; inset:0; z-index:60; background:#0b0e13f2; display:flex; flex-direction:column; padding:14px 18px; gap:10px; }
+#maskEditor[hidden] { display:none; }
+.mask-head { display:flex; align-items:center; gap:14px; }
+.mask-head strong { font-size:16px; }
+.mask-head span { color:var(--muted); font-size:13px; flex:1; }
+.mask-body { flex:1; display:flex; gap:12px; min-height:0; }
+.mask-strip { width:120px; overflow:auto; display:flex; flex-direction:column; gap:6px; }
+.mask-strip button { padding:0; border:2px solid transparent; background:#111; }
+.mask-strip button.active { border-color:var(--good); }
+.mask-strip img { display:block; width:100%; }
+.mask-canvas-wrap { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; overflow:auto; }
+#maskCanvas { max-width:100%; max-height:100%; cursor:crosshair; background:#000; }
+.mask-tools { width:170px; display:flex; flex-direction:column; gap:8px; }
+.mask-tools button.active { background:var(--bad); color:#fff; }
+
+#maskEditor { position:fixed; inset:0; z-index:60; background:#0b0e13f2; display:flex; flex-direction:column; padding:14px 18px; gap:10px; }
+#maskEditor[hidden] { display:none; }
+.mask-head { display:flex; align-items:center; gap:14px; }
+.mask-head strong { font-size:16px; }
+.mask-head span { color:var(--muted); font-size:13px; flex:1; }
+.mask-body { flex:1; display:flex; gap:12px; min-height:0; }
+.mask-strip { width:120px; overflow:auto; display:flex; flex-direction:column; gap:6px; }
+.mask-strip button { padding:0; border:2px solid transparent; background:#111; }
+.mask-strip button.active { border-color:var(--good); }
+.mask-strip img { display:block; width:100%; }
+.mask-canvas-wrap { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; overflow:auto; }
+#maskCanvas { max-width:100%; max-height:100%; cursor:crosshair; background:#000; }
+.mask-tools { width:170px; display:flex; flex-direction:column; gap:8px; }
+.mask-tools button.active { background:var(--bad); color:#fff; }
 </style>
 </head>
 <body>
@@ -310,6 +342,7 @@ td:first-child { color:var(--muted); width:42%; }
       <button id="run">Align images</button>
       <div id="postAlignActions" hidden>
         <button id="controlEditorButton" style="background:#536783;color:var(--text);" disabled>Control points editor</button>
+        <button id="maskButton" style="background:#536783;color:var(--text);" disabled>Mask…</button>
         <button id="mergeImages" style="background:#536783;color:var(--text);" disabled>Merge images</button>
         <button id="preview" style="background:#536783;color:var(--text);" disabled>Preview</button>
         <button id="openViewer" style="background:#536783;color:var(--text);" disabled>Open in SphereView</button>
@@ -410,6 +443,25 @@ td:first-child { color:var(--muted); width:42%; }
       </div>
     </div>
   </div>
+<div id="maskEditor" hidden>
+  <div class="mask-head">
+    <strong>Mask</strong>
+    <span>Paint over anything that is not scene: tripod, pano head, hands. Masked pixels are dropped before matching, so they never become control points.</span>
+    <button id="maskClose">Done</button>
+  </div>
+  <div class="mask-body">
+    <div id="maskStrip" class="mask-strip"></div>
+    <div class="mask-canvas-wrap"><canvas id="maskCanvas" width="10" height="10"></canvas></div>
+    <div class="mask-tools">
+      <button id="maskRed" class="active">Red (hide)</button>
+      <button id="maskErase">Eraser</button>
+      <label>Brush size<input id="maskSize" type="range" min="6" max="160" value="48"></label>
+      <label class="check-label"><input id="maskShow" type="checkbox" checked> Show mask</label>
+      <button id="maskClear">Clear mask</button>
+      <p class="settings-note">Saved automatically when you release the brush.</p>
+    </div>
+  </div>
+</div>
 </section>
 </main>
 <script>
@@ -809,6 +861,7 @@ function renderSources(data) {
     pendingProject = null;
   }
   $("images").textContent = data.images ?? sourceEntries.length ?? "—";
+  $("maskButton").disabled = !sourceEntries.length;
   renderSourceCards();
 }
 function selectedSourceNames() {
@@ -1490,6 +1543,139 @@ if ($("assistantTab") && $("advancedTab")) {
   $("assistantTab").onclick = () => { $("assistantTab").classList.add("active"); $("advancedTab").classList.remove("active"); $("assistantPanel").classList.remove("hidden"); $("advancedPanel").classList.remove("visible"); };
   $("advancedTab").onclick = () => { $("advancedTab").classList.add("active"); $("assistantTab").classList.remove("active"); $("assistantPanel").classList.add("hidden"); $("advancedPanel").classList.add("visible"); };
 }
+
+// ---- mask editor -------------------------------------------------------
+const maskLayer = document.createElement("canvas");
+const maskBase = document.createElement("canvas");
+const maskTint = document.createElement("canvas");
+const maskState = { index: -1, mode: "red", painting: false, last: null, scale: 1 };
+
+function maskContexts() {
+  return {
+    view: $("maskCanvas").getContext("2d"),
+    layer: maskLayer.getContext("2d"),
+    base: maskBase.getContext("2d"),
+    tint: maskTint.getContext("2d"),
+  };
+}
+function renderMask() {
+  const canvas = $("maskCanvas");
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(maskBase, 0, 0);
+  if (!$("maskShow").checked) return;
+  maskTint.width = canvas.width; maskTint.height = canvas.height;
+  const tctx = maskTint.getContext("2d");
+  tctx.clearRect(0, 0, maskTint.width, maskTint.height);
+  tctx.drawImage(maskLayer, 0, 0);
+  tctx.globalCompositeOperation = "source-in";
+  tctx.fillStyle = "rgba(255,64,64,0.55)";
+  tctx.fillRect(0, 0, maskTint.width, maskTint.height);
+  tctx.globalCompositeOperation = "source-over";
+  ctx.drawImage(maskTint, 0, 0);
+}
+async function selectMaskImage(index) {
+  maskState.index = index;
+  const source = sourceEntries[index];
+  if (!source) return;
+  [...$("maskStrip").children].forEach((b, i) => b.classList.toggle("active", i === index));
+  const image = new Image();
+  image.onload = () => {
+    const canvas = $("maskCanvas");
+    const scale = Math.min(1, 1400 / image.naturalWidth);
+    canvas.width = Math.round(image.naturalWidth * scale);
+    canvas.height = Math.round(image.naturalHeight * scale);
+    maskBase.width = canvas.width; maskBase.height = canvas.height;
+    maskLayer.width = canvas.width; maskLayer.height = canvas.height;
+    maskBase.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    const lctx = maskLayer.getContext("2d");
+    lctx.clearRect(0, 0, canvas.width, canvas.height);
+    const existing = new Image();
+    existing.onload = () => {
+      lctx.drawImage(existing, 0, 0, canvas.width, canvas.height);
+      renderMask();
+    };
+    existing.onerror = () => renderMask();
+    existing.src = "/api/mask/mask_" + index + ".png?t=" + Date.now();
+  };
+  image.src = "/artifact/" + encodeURIComponent(source.editor || source.thumbnail);
+  await saveMask(false);
+}
+function paintMask(event) {
+  const canvas = $("maskCanvas");
+  const rect = canvas.getBoundingClientRect();
+  const x = (event.clientX - rect.left) * (canvas.width / rect.width);
+  const y = (event.clientY - rect.top) * (canvas.height / rect.height);
+  const ctx = maskLayer.getContext("2d");
+  const radius = Number($("maskSize").value) * (canvas.width / rect.width) * 0.5;
+  ctx.save();
+  ctx.globalCompositeOperation = maskState.mode === "erase" ? "destination-out" : "source-over";
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  if (maskState.last) {
+    ctx.lineWidth = radius * 2;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#fff";
+    ctx.moveTo(maskState.last.x, maskState.last.y);
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  } else {
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  maskState.last = { x, y };
+  renderMask();
+}
+async function saveMask(notify = true) {
+  if (maskState.index < 0) return;
+  const flat = document.createElement("canvas");
+  flat.width = maskLayer.width; flat.height = maskLayer.height;
+  const fctx = flat.getContext("2d");
+  fctx.fillStyle = "#000";
+  fctx.fillRect(0, 0, flat.width, flat.height);
+  fctx.drawImage(maskLayer, 0, 0);
+  const data = flat.toDataURL("image/png");
+  try {
+    await fetch("/api/mask", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({index: maskState.index, png: data}),
+    });
+    if (notify) setStatus("Mask saved for image " + (maskState.index + 1) + ".");
+  } catch (error) {
+    setStatus("Could not save the mask: " + error.message);
+  }
+}
+function buildMaskStrip() {
+  const strip = $("maskStrip");
+  strip.innerHTML = "";
+  sourceEntries.forEach((source, i) => {
+    const button = document.createElement("button");
+    const img = document.createElement("img");
+    img.src = "/artifact/" + encodeURIComponent(source.thumbnail);
+    button.appendChild(img);
+    button.onclick = () => selectMaskImage(i);
+    strip.appendChild(button);
+  });
+}
+function openMaskEditor() {
+  if (!sourceEntries.length) { setStatus("Load images before masking."); return; }
+  $("maskEditor").hidden = false;
+  buildMaskStrip();
+  selectMaskImage(0);
+}
+$("maskButton").onclick = openMaskEditor;
+$("maskClose").onclick = async () => { await saveMask(false); $("maskEditor").hidden = true; };
+$("maskRed").onclick = () => { maskState.mode = "red"; $("maskRed").classList.add("active"); $("maskErase").classList.remove("active"); };
+$("maskErase").onclick = () => { maskState.mode = "erase"; $("maskErase").classList.add("active"); $("maskRed").classList.remove("active"); };
+$("maskShow").onchange = renderMask;
+$("maskClear").onclick = () => { maskLayer.getContext("2d").clearRect(0, 0, maskLayer.width, maskLayer.height); renderMask(); saveMask(); };
+const maskCanvasEl = $("maskCanvas");
+maskCanvasEl.addEventListener("pointerdown", (event) => { maskState.painting = true; maskState.last = null; maskCanvasEl.setPointerCapture(event.pointerId); paintMask(event); });
+maskCanvasEl.addEventListener("pointermove", (event) => { if (maskState.painting) paintMask(event); });
+maskCanvasEl.addEventListener("pointerup", () => { if (!maskState.painting) return; maskState.painting = false; maskState.last = null; saveMask(); });
+maskCanvasEl.addEventListener("pointerleave", () => { if (!maskState.painting) return; maskState.painting = false; maskState.last = null; saveMask(); });
+
 window.addEventListener("error", (event) => {
   // A silent exception used to freeze the page on the last progress
   // message; surface it instead of leaving a stuck 100%.
@@ -1677,6 +1863,22 @@ def _new_session_dir(prefix: str) -> Path:
     target = root / f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{time.time_ns()}"
     target.mkdir(parents=True, exist_ok=True)
     return target
+
+
+def _mask_dir() -> Path:
+    """Where painted masks live for the current project."""
+    root = _session_root().parent / "masks"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _clear_masks() -> None:
+    root = _mask_dir()
+    for path in root.glob("mask_*.png"):
+        try:
+            path.unlink()
+        except OSError:
+            pass
 
 
 def _recovery_path() -> Path:
@@ -1899,6 +2101,7 @@ def _load_job(image_dir: str, state: Dict[str, Any],
               project: Dict[str, Any] | None = None) -> None:
     try:
         image_dir = os.path.abspath(os.path.expanduser(image_dir))
+        _clear_masks()
         out_dir = _new_session_dir("load")
         project = dict(project or {})
         project.setdefault("format", "panostitch-project")
@@ -2994,7 +3197,8 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
             initial_result = PanoStitcher(initial_cfg).stitch(
                 images, normalized_manual, optimize=True,
                 require_all_images=True,
-                progress=initial_progress)
+                progress=initial_progress,
+                mask_images=load_mask_files(_mask_dir()))
             _raise_if_cancelled(cancel)
             _save_alignment_cache(initial_result, out_dir / "alignment_cache.pkl")
             initial_layout = "global_layout.json"
@@ -3151,7 +3355,8 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
         else:
             result = stitcher.stitch(
                 images, normalized_manual, require_all_images=True,
-                progress=preview_progress)
+                progress=preview_progress,
+                mask_images=load_mask_files(_mask_dir()))
         _raise_if_cancelled(cancel)
         panorama = "panorama.jpg"
         _set_progress(state, lock, 98, "Writing the preview image…",
@@ -3544,6 +3749,14 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     "source": str(Path(__file__).resolve().parent.parent),
                 }).encode(), "application/json")
                 return
+            if parsed.path.startswith("/api/mask/"):
+                name = urllib.parse.unquote(parsed.path[len("/api/mask/"):])
+                target = _mask_dir() / name
+                if Path(name).name != name or not target.is_file():
+                    self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
+                    return
+                self._send(target.read_bytes(), "image/png")
+                return
             if parsed.path.startswith("/artifact/"):
                 name = urllib.parse.unquote(parsed.path[len("/artifact/"):])
                 with lock:
@@ -3564,7 +3777,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             if endpoint not in ("/api/load", "/api/run", "/api/preview", "/api/merge", "/api/optimize", "/api/checkpoint",
                                 "/api/open-viewer", "/api/save",
                                 "/api/choose-folder", "/api/choose-save-path",
-                                "/api/choose-project-path", "/api/open-project",
+                                "/api/choose-project-path", "/api/open-project", "/api/mask",
                                 "/api/save-project", "/api/new-project",
                                 "/api/cancel", "/api/cancel-save"):
                 self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
@@ -3654,6 +3867,29 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     return
                 self._send(json.dumps({"ok": True, "path": str(target)}).encode(),
                            "application/json")
+                return
+            if endpoint == "/api/mask":
+                try:
+                    index = int(payload.get("index", -1))
+                    if index < 0:
+                        raise ValueError("A mask needs an image index.")
+                    target = _mask_dir() / f"mask_{index}.png"
+                    data = payload.get("png")
+                    if not data:
+                        target.unlink(missing_ok=True)
+                    else:
+                        encoded = data.split(",", 1)[-1]
+                        raw = base64.b64decode(encoded)
+                        image = cv2.imdecode(np.frombuffer(raw, np.uint8),
+                                             cv2.IMREAD_GRAYSCALE)
+                        if image is None:
+                            raise ValueError("Mask image could not be decoded.")
+                        cv2.imwrite(str(target), image)
+                except (OSError, ValueError, TypeError) as exc:
+                    self._send(json.dumps({"error": str(exc)}).encode(),
+                               "application/json", 400)
+                    return
+                self._send(b'{"ok":true}', "application/json")
                 return
             if endpoint == "/api/new-project":
                 with lock:
