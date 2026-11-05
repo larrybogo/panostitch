@@ -117,7 +117,8 @@ def _roi(cam: Camera, scale: float, surface: str,
 
 
 def warp_image(img: np.ndarray, cam: Camera, scale: float,
-               surface: str, theta_center: float | None = None) -> WarpedImage:
+               surface: str, theta_center: float | None = None,
+               source_mask: np.ndarray | None = None) -> WarpedImage:
     corner, map_x, map_y, valid = _warp_maps(
         cam, scale, surface, theta_center)
     warped = cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR,
@@ -126,6 +127,14 @@ def warp_image(img: np.ndarray, cam: Camera, scale: float,
     mask = cv2.remap(ones, map_x, map_y, cv2.INTER_NEAREST,
                      borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     mask[~valid] = 0
+    if source_mask is not None:
+        # Carry the photographer's exclusion polygons through the same map so
+        # masked pixels are invalid everywhere downstream: seam finding,
+        # exposure solve and blending all consume this mask.
+        excluded = cv2.remap(source_mask.astype(np.uint8), map_x, map_y,
+                             cv2.INTER_NEAREST,
+                             borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        mask[excluded > 0] = 0
     return WarpedImage(index=cam.index, corner=corner, image=warped, mask=mask)
 
 

@@ -18,6 +18,7 @@ from .diagnostics import (StageTimer, save_band_images, save_camera_layout,
                           save_match_graph, save_mean_overlay,
                           save_seam_labels)
 from .gain_compensate import apply_gain, compute_gains
+from .masks import build_masks, resize_mask
 from .match_graph import PanoramaTopology, build_topology
 from .matcher import PairMatch, match_all_pairs
 from .multiband_blend import blend
@@ -128,7 +129,8 @@ class PanoStitcher:
                render: bool = True,
                progress: Callable[[int, str], None] | None = None,
                require_all_images: bool = False,
-               strict_alignment: bool = False) -> StitchResult:
+               strict_alignment: bool = False,
+               mask_polygons=None) -> StitchResult:
         cfg = self.cfg
         timer = StageTimer()
         diag = cfg.save_diagnostics and optimize
@@ -138,6 +140,9 @@ class PanoStitcher:
         if diag:
             os.makedirs(cfg.diag_dir, exist_ok=True)
 
+        mask_arrays = build_masks(
+            mask_polygons, [image.shape[1::-1] for image in images])
+
         with timer.stage("1 detect"):
             notify(2, "Detecting features")
             features = detect_features(
@@ -146,6 +151,7 @@ class PanoStitcher:
                     2 + int(18 * done / max(total, 1)),
                     f"Detecting features ({done}/{total})"),
                 manual_points=manual_points,
+                masks=mask_arrays,
             )
 
         with timer.stage("2 match"):
@@ -255,8 +261,10 @@ class PanoStitcher:
                 small = cv2.resize(img, None, fx=sf, fy=sf,
                                    interpolation=cv2.INTER_AREA) if sf < 1 else img
                 cam_s = scaled_camera(cameras[idx], small.shape[1] / w)
-                warps.append(warp_image(small, cam_s, scale_full * sf,
-                                        cfg.surface, theta_c[idx]))
+                warps.append(warp_image(
+                    small, cam_s, scale_full * sf, cfg.surface, theta_c[idx],
+                    source_mask=(resize_mask(mask_arrays[idx], small.shape[::-1])
+                                 if idx in mask_arrays else None)))
                 if cfg.vignetting_correction and cfg.lens_model == "circular_fisheye":
                     _, radius = warp_radius_map(cam_s, scale_full * sf,
                                                 cfg.surface, theta_c[idx])
@@ -319,8 +327,10 @@ class PanoStitcher:
                 if not comp_warps:
                     compose_factor = cf
                 cam_c = scaled_camera(cameras[idx], big.shape[1] / w)
-                wi = warp_image(big, cam_c, scale_full * cf, cfg.surface,
-                                theta_c[idx])
+                wi = warp_image(
+                    big, cam_c, scale_full * cf, cfg.surface, theta_c[idx],
+                    source_mask=(resize_mask(mask_arrays[idx], big.shape[::-1])
+                                 if idx in mask_arrays else None))
                 raw_comp_warps.append(dataclasses.replace(
                     wi, image=wi.image.copy(), mask=wi.mask.copy()))
                 wi.image = apply_gain(wi.image, gains[wi.index])

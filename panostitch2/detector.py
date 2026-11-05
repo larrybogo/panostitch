@@ -42,6 +42,7 @@ def detect_features(
         images: List[np.ndarray], cfg: StitchConfig,
         progress: Callable[[int, int], None] | None = None,
         manual_points: Dict[Tuple[int, int], List[Tuple[float, float, float, float]]] | None = None,
+        masks: Dict[int, "np.ndarray"] | None = None,
         ) -> List[ImageFeatures]:
     det = _build_detector(cfg)
     out: List[ImageFeatures] = []
@@ -205,8 +206,12 @@ def detect_features(
             point_reliability = point_reliability[keep]
         else:
             quality = quality.astype(np.float32)
-        out.append(ImageFeatures(idx, (w, h), pts, desc, quality,
-                                 point_reliability))
+        features = ImageFeatures(idx, (w, h), pts, desc, quality,
+                                 point_reliability)
+        if masks and idx in masks:
+            from .masks import drop_masked_keypoints
+            features = drop_masked_keypoints(features, masks[idx])
+        out.append(features)
         if progress:
             progress(idx + 1, len(images))
     return out

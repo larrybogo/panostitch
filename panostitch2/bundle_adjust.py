@@ -548,9 +548,14 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
         polar_images = [image for image in order if image >= 6]
         polar_slots = [slot[image] for image in polar_images
                        if slot[image] != reference]
+        # Any observation touching a polar camera belongs to this phase,
+        # including polar-to-polar pairs.  The two nadir frames see the same
+        # floor from opposite sides, and the photographer's coin control
+        # points live exactly there; filtering to ring-polar only would throw
+        # that evidence away.
         polar_observations = [observation for observation in all_observations
-                              if ((observation.target >= 6)
-                                  != (observation.source >= 6))]
+                              if (observation.target >= 6
+                                  or observation.source >= 6)]
         if polar_slots and polar_observations:
             def polar_retract(update: np.ndarray) -> None:
                 for parameter, slot_index in enumerate(polar_slots):
