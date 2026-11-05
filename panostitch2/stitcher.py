@@ -422,12 +422,26 @@ class PanoStitcher:
                 blend_warps, seam_masks, cfg.blend_bands, collect_bands=diag,
                 y_bounds=spherical_y_bounds)
             if blend_warps is not comp_warps:
+                # The periodic copies that close the 360-degree seam can start
+                # left of crop_x0, so the blended canvas is wider than one
+                # revolution.  Pad rather than skip the crop: skipping it
+                # silently returns a canvas one image wide, which is not a
+                # 2:1 equirectangular image at all.
                 left = crop_x0 - corner[0]
                 right = left + period
-                if 0 <= left < right <= pano.shape[1]:
-                    pano = pano[:, left:right]
-                    label = label[:, left:right]
-                    corner = (crop_x0, corner[1])
+                if left < 0:
+                    pano = np.pad(pano, ((0, 0), (-left, 0), (0, 0)))
+                    label = np.pad(label, ((0, 0), (-left, 0)),
+                                   constant_values=-1)
+                    left, right = 0, period
+                if right > pano.shape[1]:
+                    pad = right - pano.shape[1]
+                    pano = np.pad(pano, ((0, 0), (0, pad), (0, 0)))
+                    label = np.pad(label, ((0, 0), (0, pad)),
+                                   constant_values=-1)
+                pano = pano[:, left:right]
+                label = label[:, left:right]
+                corner = (crop_x0, corner[1])
             if spherical_target_height is not None:
                 # Multiband padding rounds the canvas up to a power-of-two
                 # band size.  Keep the saved artifact an exact 2:1
@@ -667,12 +681,26 @@ class PanoStitcher:
                 blend_warps, seam_masks, cfg.blend_bands,
                 y_bounds=spherical_y_bounds)
             if blend_warps is not comp_warps:
+                # The periodic copies that close the 360-degree seam can start
+                # left of crop_x0, so the blended canvas is wider than one
+                # revolution.  Pad rather than skip the crop: skipping it
+                # silently returns a canvas one image wide, which is not a
+                # 2:1 equirectangular image at all.
                 left = crop_x0 - corner[0]
                 right = left + period
-                if 0 <= left < right <= pano.shape[1]:
-                    pano = pano[:, left:right]
-                    label = label[:, left:right]
-                    corner = (crop_x0, corner[1])
+                if left < 0:
+                    pano = np.pad(pano, ((0, 0), (-left, 0), (0, 0)))
+                    label = np.pad(label, ((0, 0), (-left, 0)),
+                                   constant_values=-1)
+                    left, right = 0, period
+                if right > pano.shape[1]:
+                    pad = right - pano.shape[1]
+                    pano = np.pad(pano, ((0, 0), (0, pad), (0, 0)))
+                    label = np.pad(label, ((0, 0), (0, pad)),
+                                   constant_values=-1)
+                pano = pano[:, left:right]
+                label = label[:, left:right]
+                corner = (crop_x0, corner[1])
             if spherical_target_height is not None:
                 pano = pano[:spherical_target_height]
                 label = label[:spherical_target_height]

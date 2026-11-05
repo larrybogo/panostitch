@@ -49,11 +49,20 @@ def test_cameras_agree_with_ground_truth(horizontal_scene, horizontal_result):
     assert scores["mean_focal_err_pct"] < 1.0
 
 
-def test_panorama_is_wider_than_a_single_view(horizontal_result):
+def test_panorama_is_a_full_two_to_one_equirect(horizontal_result):
+    """The canvas is the whole sphere; uncovered polar caps stay black.
+
+    A five-frame ring cannot fill a sphere, so asserting a fill fraction made
+    the test fail for the correct behaviour.  What must hold is the output
+    geometry (exactly 2:1) and that the captured band is wider than one frame.
+    """
     pano = horizontal_result.panorama
     assert pano.ndim == 3 and pano.shape[2] == 3
-    assert pano.shape[1] > 1600
-    assert (pano.any(axis=2) > 0).mean() > 0.5
+    assert abs(pano.shape[1] / pano.shape[0] - 2.0) < 0.01
+    covered = pano.any(axis=2)
+    columns = np.flatnonzero(covered.any(axis=0))
+    assert columns.size > 1600
+    assert covered.any()
 
 
 def test_every_covered_pixel_has_exactly_one_owner(horizontal_result):
