@@ -484,6 +484,14 @@ class PanoStitcher:
                 pano = pano[:spherical_target_height]
                 label = label[:spherical_target_height]
 
+            # Keep the solved, blended pixels before the photographer changes
+            # display colour.  The live Panorama Stitch Map can then update
+            # tone/exposure controls without repeating seam finding and
+            # multiband blending on every slider movement.
+            base_panorama = pano.copy()
+            base_label = label.copy()
+            base_corner = tuple(corner)
+
             with timer.stage("12 tone mapping"):
                 notify(98, "Applying panorama tone mapping")
                 pano = apply_tone_mapping(pano, cfg, label >= 0)
@@ -521,13 +529,18 @@ class PanoStitcher:
                 "surface_scale": scale_full,
                 "theta_c": dict(theta_c),
                 "compose_factor": compose_factor,
+                "base_panorama": base_panorama,
+                "base_label": base_label,
+                "base_corner": base_corner,
+                "coverage_warnings": list(coverage_warnings),
             },
         )
 
     def render_from_cache(self, cache: Dict[str, object],
                           progress: Callable[[int, str], None] | None = None,
                           require_all_images: bool = False,
-                          strict_alignment: bool = False) -> StitchResult:
+                          strict_alignment: bool = False,
+                          appearance_only: bool = False) -> StitchResult:
         """Redraw a solved panorama without repeating feature matching or BA.
 
         The Panorama Stitch Map is an editing surface, so changing exposure,
@@ -542,6 +555,41 @@ class PanoStitcher:
         def notify(percent: int, message: str) -> None:
             if progress:
                 progress(max(0, min(100, int(percent))), message)
+
+        # Tone mapping, exposure fusion, and post-processing operate on the
+        # already blended panorama.  They are intentionally kept separate
+        # from structural rendering so dragging a colour slider is immediate
+        # instead of rerunning seam finding and multiband blending.
+        if (appearance_only and "base_panorama" in cache
+                and "base_label" in cache and "base_corner" in cache):
+            notify(20, "Applying live colour settings")
+            base_panorama = np.asarray(cache["base_panorama"])
+            base_label = np.asarray(cache["base_label"])
+            pano = apply_tone_mapping(
+                base_panorama.copy(), cfg, base_label >= 0)
+            cameras = copy.deepcopy(cache["cameras"])  # type: ignore[arg-type]
+            cameras_init = copy.deepcopy(cache["cameras_init"])  # type: ignore[arg-type]
+            features = cache["features"]  # type: ignore[assignment]
+            pairs = cache["pairs"]  # type: ignore[assignment]
+            topo = cache["topology"]  # type: ignore[assignment]
+            report = cache["ba_report"]  # type: ignore[assignment]
+            coverage_warnings = list(cache.get("coverage_warnings", []))
+            coverage_pixels = {
+                int(index): int(np.count_nonzero(base_label == index))
+                for index in sorted(cameras)
+            }
+            notify(100, "Panorama Stitch Map updated")
+            return StitchResult(
+                panorama=pano, corner=tuple(cache["base_corner"]),
+                label_map=base_label.copy(), cameras=cameras,
+                cameras_init=cameras_init, features=features, pairs=pairs,
+                topology=topo, ba_report=report,
+                surface_scale=float(cache["surface_scale"]), timer=timer,
+                coverage_warnings=coverage_warnings,
+                coverage_pixels=coverage_pixels, render_cache=cache,
+            )
+
+        updated_cache = dict(cache)
 
         def clone(items: List[WarpedImage]) -> List[WarpedImage]:
             return [dataclasses.replace(
@@ -689,6 +737,12 @@ class PanoStitcher:
                 pano = pano[:spherical_target_height]
                 label = label[:spherical_target_height]
 
+            updated_cache.update(
+                base_panorama=pano.copy(), base_label=label.copy(),
+                base_corner=tuple(corner),
+                coverage_warnings=list(coverage_warnings),
+            )
+
         with timer.stage("12 tone mapping"):
             notify(88, "Applying live colour settings")
             pano = apply_tone_mapping(pano, cfg, label >= 0)
@@ -705,5 +759,5 @@ class PanoStitcher:
             ba_report=report, surface_scale=scale_full, timer=timer,
             coverage_warnings=sorted(set(coverage_warnings)),
             coverage_pixels=coverage_pixels,
-            render_cache=cache,
+            render_cache=updated_cache,
         )

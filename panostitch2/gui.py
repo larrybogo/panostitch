@@ -38,7 +38,7 @@ HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Panostitch visual test bench</title>
+<title>Panostitch2 visual test bench</title>
 <style>
 :root { color-scheme: dark; --bg:#101318; --panel:#191e26; --line:#303846;
         --muted:#9aa6b5; --text:#edf2f7; --good:#45d483; --bad:#ff7272;
@@ -224,12 +224,12 @@ button:disabled { cursor:default; opacity:.5; }
 .editor-point.pending { color:#70a7ff; cursor:grab; font-size:11px; }
 .editor-point:active { cursor:grabbing; }
 .editor-sight { position:absolute; display:none; transform:translate(-50%,-50%);
-                color:#fff; font-size:24px; font-weight:900; text-shadow:0 0 3px #000;
+                color:#fff; font-size:18px; font-weight:900; text-shadow:0 0 3px #000;
                 pointer-events:none; }
-.editor-magnifier { position:absolute; display:none; width:148px; height:148px;
+.editor-magnifier { position:absolute; display:none; width:96px; height:96px;
                     border:2px solid #fff; border-radius:50%; overflow:hidden;
                     box-shadow:0 2px 12px #000b; background:#111; pointer-events:none; z-index:3; }
-.editor-magnifier canvas { display:block; width:100%; height:100%; }
+.editor-magnifier canvas { display:block; width:96px; height:96px; }
 .control-tools { display:flex; align-items:center; justify-content:center; gap:8px; margin-top:8px; }
 .control-tools button { padding:6px 10px; background:#293241; color:var(--text); }
 .control-tools span { min-width:58px; text-align:center; color:var(--muted); }
@@ -289,7 +289,7 @@ td:first-child { color:var(--muted); width:42%; }
     <div class="menu"><button>View</button><div class="dropdown"><button onclick="viewMode='points';showSelected()">Control points</button><button onclick="viewMode='matches';showSelected()">Match lines</button><button onclick="viewMode='warp';showSelected()">Warped blend</button></div></div>
     <div class="menu"><button>Help</button><div class="dropdown"><button onclick="setStatus('Enter the lens projection, focal length and crop factor before alignment.')">Lens setup help</button><button onclick="showAbout()">About</button></div></div>
   </nav>
-  <h1>Panostitch visual test bench</h1><p>Load images, set the lens profile, then align and inspect the result.</p>
+  <h1>Panostitch2 visual test bench</h1><p>Load images, set the lens profile, then align and inspect the result.</p>
 </header>
 <main>
 <aside>
@@ -315,7 +315,7 @@ td:first-child { color:var(--muted); width:42%; }
         <button id="mergeImages" style="background:#536783;color:var(--text);" disabled>Merge images</button>
         <button id="preview" style="background:#536783;color:var(--text);" disabled>Preview</button>
         <button id="openViewer" style="background:#536783;color:var(--text);" disabled>Open in SphereView</button>
-        <label>Save path<input id="savePath" spellcheck="false" value="/home/des/Pictures/panostitch-panorama.jpg"></label>
+        <label>Save path<input id="savePath" spellcheck="false" value="/home/des/Pictures/panostitch2-panorama.jpg"></label>
         <button id="save" style="background:#536783;color:var(--text);" disabled>Save equirectangular image</button>
       </div>
     </div>
@@ -379,8 +379,8 @@ td:first-child { color:var(--muted); width:42%; }
       <div><strong>Right image</strong><div id="editorRightChoices" class="image-choice-strip"></div></div>
     </div>
     <div class="control-workbench">
-      <div class="control-pane"><div id="editorLeftLabel" class="control-pane-title">Left image</div><div id="editorLeftViewport" class="control-viewport"><div id="editorLeftStage" class="control-stage"><img id="editorLeftImg"><div id="editorLeftOverlay" class="editor-overlay"><span id="editorLeftSight" class="editor-sight">×</span></div><div id="editorLeftMagnifier" class="editor-magnifier"><canvas width="148" height="148"></canvas></div></div></div></div>
-      <div class="control-pane"><div id="editorRightLabel" class="control-pane-title">Right image</div><div id="editorRightViewport" class="control-viewport"><div id="editorRightStage" class="control-stage"><img id="editorRightImg"><div id="editorRightOverlay" class="editor-overlay"><span id="editorRightSight" class="editor-sight">×</span></div><div id="editorRightMagnifier" class="editor-magnifier"><canvas width="148" height="148"></canvas></div></div></div></div>
+      <div class="control-pane"><div id="editorLeftLabel" class="control-pane-title">Left image</div><div id="editorLeftViewport" class="control-viewport"><div id="editorLeftStage" class="control-stage"><img id="editorLeftImg"><div id="editorLeftOverlay" class="editor-overlay"><span id="editorLeftSight" class="editor-sight">×</span></div><div id="editorLeftMagnifier" class="editor-magnifier"><canvas width="96" height="96"></canvas></div></div></div></div>
+      <div class="control-pane"><div id="editorRightLabel" class="control-pane-title">Right image</div><div id="editorRightViewport" class="control-viewport"><div id="editorRightStage" class="control-stage"><img id="editorRightImg"><div id="editorRightOverlay" class="editor-overlay"><span id="editorRightSight" class="editor-sight">×</span></div><div id="editorRightMagnifier" class="editor-magnifier"><canvas width="96" height="96"></canvas></div></div></div></div>
     </div>
     <div class="control-tools"><button id="zoomOut">−</button><span id="zoomLabel">Fit</span><button id="zoomIn">+</button><button id="zoomFit">Fit</button></div>
     <div class="editor-actions"><button id="editorMerge" type="button" disabled>Merge images</button></div>
@@ -465,6 +465,7 @@ let livePreviewTimer = null;
 let previewInFlight = false;
 let livePreviewInFlight = false;
 let livePreviewQueued = false;
+let livePreviewMode = "appearance";
 if (editorPage) { document.body.classList.add("editor-page"); $("controlEditor").hidden = false; }
 $("path").value = __INITIAL_PATH__ || "/home/des/Downloads/Sample Pano /6 panos";
 function buildProjectLayout() {
@@ -759,7 +760,7 @@ async function openProject() {
   pendingProject = project;
   manualPoints = project.manual_points || {};
   $("path").value = project.image_folder || "";
-  $("savePath").value = project.save_path || "/home/des/Pictures/panostitch-panorama.jpg";
+  $("savePath").value = project.save_path || "/home/des/Pictures/panostitch2-panorama.jpg";
   setProjectSettings(project.settings);
   folderSelected = Boolean($("path").value.trim());
   if (!folderSelected) { setStatus("Project opened, but it has no image folder."); return; }
@@ -773,7 +774,7 @@ async function newProject() {
   if (!response.ok) { setStatus(data.error || "Finish or cancel the current operation first."); return; }
   resetView();
   $("path").value = ""; folderSelected = false;
-  setProjectSettings({}); $("savePath").value = "/home/des/Pictures/panostitch-panorama.jpg";
+  setProjectSettings({}); $("savePath").value = "/home/des/Pictures/panostitch2-panorama.jpg";
   setStatus("New project ready. Choose an image folder to begin.");
 }
 function setStatus(text) {
@@ -1571,28 +1572,40 @@ async function mergeImages() {
   }
   poll();
 }
-function scheduleLivePreview(delay = 350) {
+function scheduleLivePreview(delay = 350, mode = "appearance") {
   if (!panoramaBase || needsOptimization) {
     livePreviewQueued = false;
     return;
+  }
+  // If a structural setting and a colour setting are changed while a
+  // preview is running, retain the more expensive render request.  A later
+  // colour-only update must not accidentally reuse an outdated blend.
+  if (mode === "render" || livePreviewMode !== "render") {
+    livePreviewMode = mode;
   }
   livePreviewQueued = true;
   if (livePreviewTimer) clearTimeout(livePreviewTimer);
   livePreviewTimer = setTimeout(() => {
     livePreviewTimer = null;
-    buildPreview(true);
+    const requestedMode = livePreviewMode;
+    livePreviewMode = "appearance";
+    buildPreview(true, requestedMode);
   }, delay);
 }
 function finishPreviewCycle() {
   const rerun = livePreviewQueued;
+  const requestedMode = livePreviewMode;
   previewInFlight = false;
   livePreviewInFlight = false;
   if (rerun) {
     livePreviewQueued = false;
-    scheduleLivePreview(250);
+    livePreviewMode = "appearance";
+    scheduleLivePreview(250, requestedMode);
+  } else {
+    livePreviewMode = "appearance";
   }
 }
-async function buildPreview(live = false) {
+async function buildPreview(live = false, liveMode = "render") {
   if (needsOptimization) {
     setStatus("Merge the manual points before changing the live stitch map.");
     return;
@@ -1610,7 +1623,7 @@ async function buildPreview(live = false) {
   $("preview").disabled = true;
   if (live) setStatus("Updating the Panorama Stitch Map…");
   else showProgress("Building panorama preview", "Rebuilding the panorama with the current alignment…", 0);
-  const response = await fetch("/api/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({manual_points: manualPoints, settings: projectSnapshot().settings, live})});
+  const response = await fetch("/api/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({manual_points: manualPoints, settings: projectSnapshot().settings, live, live_mode: liveMode})});
   if (!response.ok) {
     const error = await response.json();
     finishPreviewCycle();
@@ -1631,15 +1644,27 @@ async function buildPreview(live = false) {
   if (control) control.addEventListener("input", () => {
     syncPanoControlsFromMain();
     scheduleRecoveryCheckpoint(false);
-    scheduleLivePreview();
+    const appearanceOnly = new Set([
+      "toneMapping", "toneBrightness", "toneShadows", "toneHighlights",
+      "toneCompression", "exposureFusion", "fusionBrightness",
+      "fusionShadows", "fusionHighlights", "fusionSigma",
+      "postProcess", "postExposure", "postSaturation"
+    ]);
+    scheduleLivePreview(350, appearanceOnly.has(id) ? "appearance" : "render");
   });
 });
-panoSettingPairs.forEach(([panoId]) => {
+panoSettingPairs.forEach(([panoId, mainId]) => {
   const control = $(panoId);
   if (control) control.addEventListener("input", () => {
     syncMainSettingsFromPano();
     scheduleRecoveryCheckpoint(false);
-    scheduleLivePreview();
+    const appearanceOnly = new Set([
+      "toneMapping", "toneBrightness", "toneShadows", "toneHighlights",
+      "toneCompression", "exposureFusion", "fusionBrightness",
+      "fusionShadows", "fusionHighlights", "fusionSigma",
+      "postProcess", "postExposure", "postSaturation"
+    ]);
+    scheduleLivePreview(350, appearanceOnly.has(mainId) ? "appearance" : "render");
   });
 });
 $("mergeImages").onclick = mergeImages;
@@ -1678,7 +1703,7 @@ $("save").onclick = async () => {
 
 
 def _session_root() -> Path:
-    return Path.home() / ".local" / "state" / "panostitch" / "sessions"
+    return Path.home() / ".local" / "state" / "panostitch2" / "sessions"
 
 
 def _new_session_dir(prefix: str) -> Path:
@@ -3014,7 +3039,7 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
             initial_panorama = "initial_panorama.jpg"
             # Keep the image suffix on the temporary file so OpenCV can
             # select the JPEG writer before the file is atomically renamed.
-            initial_tmp = out_dir / ".initial_panorama.panostitch-tmp.jpg"
+            initial_tmp = out_dir / ".initial_panorama.panostitch2-tmp.jpg"
             if not cv2.imwrite(str(initial_tmp), initial_result.panorama,
                                [cv2.IMWRITE_JPEG_QUALITY, 100]):
                 initial_panorama = None
@@ -3095,7 +3120,8 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
 def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                  updated_manual_points: Dict[str, Any] | None = None,
                  cancel: threading.Event | None = None,
-                 live: bool = False) -> None:
+                 live: bool = False,
+                 live_mode: str = "render") -> None:
     try:
         with lock:
             spec = dict(state.get("run_spec") or {})
@@ -3114,9 +3140,12 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
         with lock:
             render_cache = state.get("render_cache") if live else None
             state.update(run_spec=spec, manual_points=manual_points)
+        appearance_only = live and live_mode == "appearance" and bool(render_cache)
         if live and render_cache:
             _set_progress(state, lock, 8,
-                          "Reusing the solved camera layout for the live map…",
+                          ("Applying live colour settings…"
+                           if appearance_only else
+                           "Reusing the solved camera layout for the live map…"),
                           "Updating Panorama Stitch Map")
             images = None
         else:
@@ -3133,7 +3162,9 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
         cfg.compose_megapix = 1.5
         normalized_manual = _normalize_manual_points(manual_points)
         _set_progress(state, lock, 12,
-                      ("Redrawing seams, blending, and colour settings…"
+                      ("Applying live colour settings…"
+                       if appearance_only else
+                       "Redrawing seams, blending, and colour settings…"
                        if live else
                        "Running optimizer and building panorama preview…"),
                       "Updating Panorama Stitch Map" if live
@@ -3149,7 +3180,8 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
         if live and render_cache:
             result = stitcher.render_from_cache(
                 render_cache, require_all_images=True,
-                progress=preview_progress)
+                progress=preview_progress,
+                appearance_only=appearance_only)
         else:
             result = stitcher.stitch(
                 images, normalized_manual, require_all_images=True,
@@ -3161,7 +3193,7 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
         # OpenCV chooses the encoder from the filename extension.  A trailing
         # `.tmp` makes cv2.imwrite fail with "could not find a writer", even
         # though the final artifact is a JPEG.
-        panorama_tmp = out_dir / ".panorama.panostitch-tmp.jpg"
+        panorama_tmp = out_dir / ".panorama.panostitch2-tmp.jpg"
         if not cv2.imwrite(str(panorama_tmp), result.panorama,
                            [cv2.IMWRITE_JPEG_QUALITY, 100]):
             raise ValueError("Could not write panorama preview")
@@ -3541,7 +3573,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 return
             if parsed.path == "/api/version":
                 self._send(json.dumps({
-                    "name": "panostitch",
+                    "name": "panostitch2",
                     "version": __version__,
                     "source": str(Path(__file__).resolve().parent.parent),
                 }).encode(), "application/json")
@@ -3746,6 +3778,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 updated_manual_points = payload.get("manual_points")
                 updated_settings = payload.get("settings")
                 live = bool(payload.get("live"))
+                live_mode = str(payload.get("live_mode") or "render")
+                if live_mode not in ("appearance", "render"):
+                    live_mode = "render"
                 with lock:
                     if (isinstance(updated_settings, dict)
                             and isinstance(state.get("run_spec"), dict)):
@@ -3753,7 +3788,8 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                         state["project"] = _project_from_spec(
                             state["run_spec"], state.get("manual_points") or {})
                 threading.Thread(target=_preview_job,
-                                 args=(state, lock, updated_manual_points, cancel_event, live),
+                                 args=(state, lock, updated_manual_points,
+                                       cancel_event, live, live_mode),
                                  daemon=True).start()
                 self._send(b'{"ok":true}', "application/json")
                 return

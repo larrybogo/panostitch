@@ -14,3 +14,4 @@ venv/
 /*_diag/
 /*.jpg
 /*.png
+.cache/

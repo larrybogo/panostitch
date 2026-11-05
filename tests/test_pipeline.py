@@ -5,13 +5,13 @@ import cv2
 import numpy as np
 import pytest
 
-from panostitch.benchmark import score_against_gt
-from panostitch.config import StitchConfig
-from panostitch.gain_compensate import apply_gain, compute_gains
-from panostitch.metrics import ssim
-from panostitch.project import warp_image
-from panostitch.stitcher import PanoStitcher
-from panostitch.synthetic import generate
+from panostitch2.benchmark import score_against_gt
+from panostitch2.config import StitchConfig
+from panostitch2.gain_compensate import apply_gain, compute_gains
+from panostitch2.metrics import ssim
+from panostitch2.project import warp_image
+from panostitch2.stitcher import PanoStitcher
+from panostitch2.synthetic import generate
 
 
 @pytest.fixture(scope="module")

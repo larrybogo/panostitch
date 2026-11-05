@@ -1,12 +1,12 @@
 import numpy as np
 import pytest
 
-from panostitch.bundle_adjust import _EdgeObs, _Problem, bundle_adjust
-from panostitch.camera import Camera
-from panostitch.config import StitchConfig
-from panostitch.geometry import angular_distance_deg, exp_so3
-from panostitch.match_graph import PanoramaTopology
-from panostitch.matcher import PairMatch
+from panostitch2.bundle_adjust import _EdgeObs, _Problem, bundle_adjust
+from panostitch2.camera import Camera
+from panostitch2.config import StitchConfig
+from panostitch2.geometry import angular_distance_deg, exp_so3
+from panostitch2.match_graph import PanoramaTopology
+from panostitch2.matcher import PairMatch
 
 SIZE = (800, 600)
 FOCAL = 750.0

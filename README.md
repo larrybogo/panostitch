@@ -1,5 +1,13 @@
 # Panostitch
 
+> **Fork note — `panostitch2`.** This working copy is a separate build from the
+> original Panostitch 1.0.20 install at `/home/des/Panostitch`. The Python
+> package, console script and desktop launcher are named `panostitch2`, it
+> listens on port `8766`, and it keeps session/recovery state under
+> `~/.local/state/panostitch2`. Project files keep the `.panostitch` extension
+> and format so either build can open them. The original GitHub repository is
+> wired as the `upstream` git remote, not `origin`.
+
 A panorama stitcher written in Python, built over my semester break in
 December 2025 as a learning project. Give it any number of unordered,
 overlapping photos and it produces a single globally consistent panorama.
@@ -87,16 +95,16 @@ Python 3.9 or newer, and nothing outside numpy, OpenCV and matplotlib.
 pip install -r requirements.txt
 
 # stitch any folder of overlapping photos
-python -m panostitch stitch examples/boat --out pano.jpg
+python -m panostitch2 stitch examples/boat --out pano.jpg
 
 # cylindrical projection instead of spherical
-python -m panostitch stitch examples/boat --out pano.jpg --surface cylindrical
+python -m panostitch2 stitch examples/boat --out pano.jpg --surface cylindrical
 
 # compare against cv2.Stitcher and naive homography chaining
-python -m panostitch benchmark examples/boat --out bench_out
+python -m panostitch2 benchmark examples/boat --out bench_out
 
 # generate synthetic test scenes with known ground truth cameras
-python -m panostitch generate --scenario handheld --out data/handheld
+python -m panostitch2 generate --scenario handheld --out data/handheld
 ```
 
 ## Visual test bench
@@ -108,7 +116,7 @@ then create a panorama preview. Removing an image only excludes it from the
 current run; it does not delete the source file.
 
 ```bash
-python -m panostitch gui --path "/path/to/images"
+python -m panostitch2 gui --path "/path/to/images"
 ```
 
 It listens on `http://127.0.0.1:8765/` and does not upload images. The lens
@@ -526,7 +534,7 @@ Laplacian computed next to black borders bleeds darkness into the result.
 
 ## Synthetic test scenarios
 
-`python -m panostitch generate --scenario NAME --out DIR` with one of:
+`python -m panostitch2 generate --scenario NAME --out DIR` with one of:
 
 | scenario | what it contains | what it should show |
 |---|---|---|
@@ -567,7 +575,7 @@ the code happened to produce last time.
 
 ## Benchmark
 
-`python -m panostitch benchmark DIR --out OUTDIR` writes REPORT.md plus the
+`python -m panostitch2 benchmark DIR --out OUTDIR` writes REPORT.md plus the
 three panoramas. Example on the real boat set:
 
 | metric | ours | chain | cv2.Stitcher |

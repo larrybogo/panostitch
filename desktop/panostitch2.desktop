@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Panostitch2
+Comment=Align and stitch fisheye panorama images (separate build from Panostitch 1.0.20)
+Exec="/home/des/Downloads/deeepseek Projects/panostitch2/desktop/start-panostitch2.sh"
+Icon=/home/des/Downloads/deeepseek Projects/panostitch2/assets/panostitch.png
+Path=/home/des/Downloads/deeepseek Projects/panostitch2
+Terminal=false
+StartupNotify=true
+Categories=Graphics;Photography;

@@ -3,7 +3,7 @@ import pytest
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import maximum_flow
 
-from panostitch.maxflow import Dinic
+from panostitch2.maxflow import Dinic
 
 
 def _scipy_max_flow(n, edges, source, sink):

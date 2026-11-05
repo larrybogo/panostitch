@@ -3,8 +3,8 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "panostitch"
-version = "1.0.20"
+name = "panostitch2"
+version = "2.0.0.dev0"
 description = "A rotation-model panorama stitcher with bundle adjustment, graph cut seams and multi-band blending, written from scratch in Python"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -25,10 +25,10 @@ dependencies = [
 dev = ["pytest>=7.4", "scipy>=1.10"]
 
 [project.scripts]
-panostitch = "panostitch.cli:main"
+panostitch2 = "panostitch2.cli:main"
 
 [tool.setuptools]
-packages = ["panostitch"]
+packages = ["panostitch2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
