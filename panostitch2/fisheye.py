@@ -16,9 +16,14 @@ def crop_radius(size: Tuple[int, int], crop_diameter_px: float | None = None,
     """
     if crop_diameter_px is None:
         return 0.5 * float(min(size))
+    # The calibration states the circle diameter against the long side of the
+    # sensor.  Scaling by height alone breaks the moment a frame is shot in
+    # the other orientation (the handheld floor patch is landscape while the
+    # panohead frames are portrait), which shrinks the assumed circle by 1.8x
+    # and throws every ray off.
     scale = 1.0
     if reference_height_px and reference_height_px > 0.0:
-        scale = float(size[1]) / float(reference_height_px)
+        scale = float(max(size)) / float(reference_height_px)
     return 0.5 * float(crop_diameter_px) * scale
 
 
