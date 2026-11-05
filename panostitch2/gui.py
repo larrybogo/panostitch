@@ -649,7 +649,6 @@ function setProjectSettings(settings) {
   $("postProcess").checked = values.post_process ?? true;
   $("postExposure").value = values.post_exposure_ev ?? 0.0;
   $("postSaturation").value = values.post_saturation ?? 1.0;
-  updateSensorNote();
   syncPanoControlsFromMain();
 }
 const panoSettingPairs = [
@@ -1479,7 +1478,12 @@ if ($("assistantTab") && $("advancedTab")) {
   $("assistantTab").onclick = () => { $("assistantTab").classList.add("active"); $("advancedTab").classList.remove("active"); $("assistantPanel").classList.remove("hidden"); $("advancedPanel").classList.remove("visible"); };
   $("advancedTab").onclick = () => { $("advancedTab").classList.add("active"); $("assistantTab").classList.remove("active"); $("assistantPanel").classList.add("hidden"); $("advancedPanel").classList.add("visible"); };
 }
-updateSensorNote();
+window.addEventListener("error", (event) => {
+  // A silent exception used to freeze the page on the last progress
+  // message; surface it instead of leaving a stuck 100%.
+  const box = document.getElementById("status");
+  if (box) { box.hidden = false; box.textContent = "UI error: " + event.message; }
+});
 poll();
 async function poll() {
   const r = await fetch("/api/state"); const data = await r.json();
