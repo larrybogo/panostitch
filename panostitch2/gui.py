@@ -281,6 +281,8 @@ td:first-child { color:var(--muted); width:42%; }
 #maskCursor { position:fixed; border:1.5px solid #fff; border-radius:50%; pointer-events:none; z-index:70; display:none; box-shadow:0 0 0 1px #0008 inset; }
 .mask-tools { width:170px; display:flex; flex-direction:column; gap:8px; }
 .mask-tools button.active { background:var(--bad); color:#fff; }
+.mask-strip button.masked { border-color:var(--bad); }
+.source-card.has-mask { outline:2px solid var(--bad); }
 </style>
 </head>
 <body>
@@ -1537,7 +1539,8 @@ if ($("assistantTab") && $("advancedTab")) {
 const maskLayer = document.createElement("canvas");
 const maskBase = document.createElement("canvas");
 const maskTint = document.createElement("canvas");
-const maskState = { index: -1, mode: "red", painting: false, last: null, scale: 1 };
+const maskState = { index: -1, mode: "red", painting: false, last: null,
+                    scale: 1, ready: false };
 
 function maskContexts() {
   return {
@@ -1564,7 +1567,11 @@ function renderMask() {
   ctx.drawImage(maskTint, 0, 0);
 }
 async function selectMaskImage(index) {
+  if (maskState.index >= 0 && maskState.index !== index) {
+    await saveMask(false);
+  }
   maskState.index = index;
+  maskState.ready = false;
   const source = sourceEntries[index];
   if (!source) return;
   [...$("maskStrip").children].forEach((b, i) => b.classList.toggle("active", i === index));
@@ -1597,9 +1604,10 @@ async function selectMaskImage(index) {
       }
       tctx.putImageData(pixels, 0, 0);
       lctx.drawImage(tmp, 0, 0);
+      maskState.ready = true;
       renderMask();
     };
-    existing.onerror = () => renderMask();
+    existing.onerror = () => { maskState.ready = true; renderMask(); };
     existing.src = "/api/mask/mask_" + index + ".png?t=" + Date.now();
   };
   image.src = "/artifact/" + encodeURIComponent(source.editor || source.thumbnail);
@@ -1607,6 +1615,7 @@ async function selectMaskImage(index) {
   // selected index; strokes are persisted on release instead.
 }
 function paintMask(event) {
+  if (!maskState.ready) return;
   const canvas = $("maskCanvas");
   const rect = canvas.getBoundingClientRect();
   const x = (event.clientX - rect.left) * (canvas.width / rect.width);
@@ -1646,7 +1655,14 @@ async function saveMask(notify = true) {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({index: maskState.index, png: data}),
     });
-    if (notify) setStatus("Mask saved for image " + (maskState.index + 1) + ".");
+    const hidden = (() => {
+      const pixels = flat.getContext("2d").getImageData(0, 0, flat.width, flat.height).data;
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) if (pixels[i] > 127) count += 1;
+      return (100 * count) / (flat.width * flat.height);
+    })();
+    if (notify) setStatus(`Mask saved for image ${maskState.index + 1} (${hidden.toFixed(1)}% hidden).`);
+    refreshMaskBadges();
   } catch (error) {
     setStatus("Could not save the mask: " + error.message);
   }
@@ -1663,11 +1679,28 @@ function buildMaskStrip() {
     strip.appendChild(button);
   });
 }
+async function refreshMaskBadges() {
+  let masked = [];
+  try {
+    const response = await fetch("/api/masks");
+    masked = (await response.json()).masked || [];
+  } catch (error) {
+    return;
+  }
+  const set = new Set(masked);
+  [...$("maskStrip").children].forEach((button, i) => {
+    button.classList.toggle("masked", set.has(i));
+  });
+  document.querySelectorAll("#sourceImages .source-card").forEach((card, i) => {
+    card.classList.toggle("has-mask", set.has(i));
+  });
+}
 function openMaskEditor() {
   if (!sourceEntries.length) { setStatus("Load images before masking."); return; }
   $("maskEditor").hidden = false;
   buildMaskStrip();
   selectMaskImage(0);
+  refreshMaskBadges();
 }
 $("maskButton").onclick = openMaskEditor;
 $("maskClose").onclick = async () => { await saveMask(false); $("maskEditor").hidden = true; };
@@ -1677,6 +1710,7 @@ $("maskShow").onchange = renderMask;
 $("maskClear").onclick = () => { maskLayer.getContext("2d").clearRect(0, 0, maskLayer.width, maskLayer.height); renderMask(); saveMask(); };
 const maskCanvasEl = $("maskCanvas");
 maskCanvasEl.addEventListener("pointerdown", (event) => {
+  if (!maskState.ready) return;
   if (maskState.mode === "fill") { bucketFill(event); return; }
   maskState.painting = true; maskState.last = null;
   maskCanvasEl.setPointerCapture(event.pointerId); paintMask(event);
@@ -3851,6 +3885,19 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     "source": str(Path(__file__).resolve().parent.parent),
                 }).encode(), "application/json")
                 return
+            if parsed.path == "/api/masks":
+                masked = []
+                for path in sorted(_mask_dir().glob("mask_*.png")):
+                    try:
+                        index = int(path.stem.split("_")[1])
+                    except (IndexError, ValueError):
+                        continue
+                    data = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+                    if data is not None and bool((data > 127).any()):
+                        masked.append(index)
+                self._send(json.dumps({"masked": masked}).encode(),
+                           "application/json")
+                return
             if parsed.path.startswith("/api/mask/"):
                 name = urllib.parse.unquote(parsed.path[len("/api/mask/"):])
                 target = _mask_dir() / name
@@ -3987,6 +4034,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                         if image is None:
                             raise ValueError("Mask image could not be decoded.")
                         cv2.imwrite(str(target), image)
+                        hidden = float((image > 127).mean() * 100.0)
+                        print(f"mask saved: image {index + 1} ({hidden:.2f}% hidden)",
+                              flush=True)
                 except (OSError, ValueError, TypeError) as exc:
                     self._send(json.dumps({"error": str(exc)}).encode(),
                                "application/json", 400)
