@@ -1346,8 +1346,20 @@ function render(data) {
   $("result").textContent = data.panorama_stage === "stale" ? "REALIGNMENT READY" : data.panorama ? (data.panorama_stage === "initial" ? "INITIAL" : "OK") : aligned ? "ALIGNED" : "FAILED";
   $("result").className = data.panorama || aligned ? "ok" : "fail";
   const list = $("pairList"); list.innerHTML = "";
-  reports.forEach((r, i) => { const b = document.createElement("button"); b.id = "pair-" + i; b.className = "pair " + (r.verified ? "good" : "bad"); b.textContent = `${r.i + 1}–${r.j + 1}: ${r.inliers}`; b.onclick = () => selectPair(i); list.appendChild(b); });
-  $("alignmentResults").hidden = !reports.length;
+  // Older checkpoints and earlier runs carry rows for pairs that never
+  // matched.  Filter at render time so the UI is honest regardless of where
+  // the reports came from.
+  const visibleReports = reports.filter(r => r.verified || (r.manual_points || 0) > 0);
+  reports.forEach((r, i) => {
+    if (!r.verified && !((r.manual_points || 0) > 0)) return;
+    const b = document.createElement("button");
+    b.id = "pair-" + i;
+    b.className = "pair " + (r.verified ? "good" : "bad");
+    b.textContent = `${r.i + 1}–${r.j + 1}: ${r.inliers}`;
+    b.onclick = () => selectPair(i);
+    list.appendChild(b);
+  });
+  $("alignmentResults").hidden = !visibleReports.length;
   $("postAlignActions").hidden = !(data.can_preview || data.panorama);
   $("panoPanel").hidden = !data.panorama;
   panoramaBase = data.panorama || "";
