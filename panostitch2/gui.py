@@ -277,22 +277,8 @@ td:first-child { color:var(--muted); width:42%; }
 .mask-strip button.active { border-color:var(--good); }
 .mask-strip img { display:block; width:100%; }
 .mask-canvas-wrap { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; overflow:auto; }
-#maskCanvas { max-width:100%; max-height:100%; cursor:crosshair; background:#000; }
-.mask-tools { width:170px; display:flex; flex-direction:column; gap:8px; }
-.mask-tools button.active { background:var(--bad); color:#fff; }
-
-#maskEditor { position:fixed; inset:0; z-index:60; background:#0b0e13f2; display:flex; flex-direction:column; padding:14px 18px; gap:10px; }
-#maskEditor[hidden] { display:none; }
-.mask-head { display:flex; align-items:center; gap:14px; }
-.mask-head strong { font-size:16px; }
-.mask-head span { color:var(--muted); font-size:13px; flex:1; }
-.mask-body { flex:1; display:flex; gap:12px; min-height:0; }
-.mask-strip { width:120px; overflow:auto; display:flex; flex-direction:column; gap:6px; }
-.mask-strip button { padding:0; border:2px solid transparent; background:#111; }
-.mask-strip button.active { border-color:var(--good); }
-.mask-strip img { display:block; width:100%; }
-.mask-canvas-wrap { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; overflow:auto; }
-#maskCanvas { max-width:100%; max-height:100%; cursor:crosshair; background:#000; }
+#maskCanvas { cursor:none; background:#000; }
+#maskCursor { position:fixed; border:1.5px solid #fff; border-radius:50%; pointer-events:none; z-index:70; display:none; box-shadow:0 0 0 1px #0008 inset; }
 .mask-tools { width:170px; display:flex; flex-direction:column; gap:8px; }
 .mask-tools button.active { background:var(--bad); color:#fff; }
 </style>
@@ -451,13 +437,16 @@ td:first-child { color:var(--muted); width:42%; }
   </div>
   <div class="mask-body">
     <div id="maskStrip" class="mask-strip"></div>
-    <div class="mask-canvas-wrap"><canvas id="maskCanvas" width="10" height="10"></canvas></div>
+    <div class="mask-canvas-wrap" id="maskWrap"><canvas id="maskCanvas" width="10" height="10"></canvas><div id="maskCursor"></div></div>
     <div class="mask-tools">
       <button id="maskRed" class="active">Red (hide)</button>
       <button id="maskErase">Eraser</button>
+      <button id="maskFill">Bucket fill</button>
       <label>Brush size<input id="maskSize" type="range" min="6" max="160" value="48"></label>
+      <label>Zoom<input id="maskZoom" type="range" min="50" max="400" value="100"></label>
       <label class="check-label"><input id="maskShow" type="checkbox" checked> Show mask</label>
       <button id="maskClear">Clear mask</button>
+      <button id="maskOptimize" style="background:#536783;color:var(--text);">Save &amp; re-optimise</button>
       <p class="settings-note">Saved automatically when you release the brush.</p>
     </div>
   </div>
@@ -1592,14 +1581,30 @@ async function selectMaskImage(index) {
     lctx.clearRect(0, 0, canvas.width, canvas.height);
     const existing = new Image();
     existing.onload = () => {
-      lctx.drawImage(existing, 0, 0, canvas.width, canvas.height);
+      // The stored mask is an opaque black/white PNG.  Drawing it straight
+      // onto the layer would make the layer opaque everywhere and tint the
+      // whole frame red; convert it to white-on-transparent first.
+      const tmp = document.createElement("canvas");
+      tmp.width = canvas.width; tmp.height = canvas.height;
+      const tctx = tmp.getContext("2d");
+      tctx.drawImage(existing, 0, 0, canvas.width, canvas.height);
+      const pixels = tctx.getImageData(0, 0, canvas.width, canvas.height);
+      const data = pixels.data;
+      for (let i = 0; i < data.length; i += 4) {
+        const grey = (data[i] + data[i + 1] + data[i + 2]) / 3;
+        data[i] = 255; data[i + 1] = 255; data[i + 2] = 255;
+        data[i + 3] = grey > 127 ? 255 : 0;
+      }
+      tctx.putImageData(pixels, 0, 0);
+      lctx.drawImage(tmp, 0, 0);
       renderMask();
     };
     existing.onerror = () => renderMask();
     existing.src = "/api/mask/mask_" + index + ".png?t=" + Date.now();
   };
   image.src = "/artifact/" + encodeURIComponent(source.editor || source.thumbnail);
-  await saveMask(false);
+  // Saving here used to write the *previous* image's layer under the newly
+  // selected index; strokes are persisted on release instead.
 }
 function paintMask(event) {
   const canvas = $("maskCanvas");
@@ -1666,15 +1671,112 @@ function openMaskEditor() {
 }
 $("maskButton").onclick = openMaskEditor;
 $("maskClose").onclick = async () => { await saveMask(false); $("maskEditor").hidden = true; };
-$("maskRed").onclick = () => { maskState.mode = "red"; $("maskRed").classList.add("active"); $("maskErase").classList.remove("active"); };
-$("maskErase").onclick = () => { maskState.mode = "erase"; $("maskErase").classList.add("active"); $("maskRed").classList.remove("active"); };
+$("maskRed").onclick = () => { maskState.mode = "red"; ["maskRed", "maskErase", "maskFill"].forEach(id => $(id).classList.remove("active")); $("maskRed").classList.add("active"); };
+$("maskErase").onclick = () => { maskState.mode = "erase"; ["maskRed", "maskErase", "maskFill"].forEach(id => $(id).classList.remove("active")); $("maskErase").classList.add("active"); };
 $("maskShow").onchange = renderMask;
 $("maskClear").onclick = () => { maskLayer.getContext("2d").clearRect(0, 0, maskLayer.width, maskLayer.height); renderMask(); saveMask(); };
 const maskCanvasEl = $("maskCanvas");
-maskCanvasEl.addEventListener("pointerdown", (event) => { maskState.painting = true; maskState.last = null; maskCanvasEl.setPointerCapture(event.pointerId); paintMask(event); });
+maskCanvasEl.addEventListener("pointerdown", (event) => {
+  if (maskState.mode === "fill") { bucketFill(event); return; }
+  maskState.painting = true; maskState.last = null;
+  maskCanvasEl.setPointerCapture(event.pointerId); paintMask(event);
+});
 maskCanvasEl.addEventListener("pointermove", (event) => { if (maskState.painting) paintMask(event); });
 maskCanvasEl.addEventListener("pointerup", () => { if (!maskState.painting) return; maskState.painting = false; maskState.last = null; saveMask(); });
 maskCanvasEl.addEventListener("pointerleave", () => { if (!maskState.painting) return; maskState.painting = false; maskState.last = null; saveMask(); });
+
+// round brush cursor
+const maskWrapEl = $("maskWrap");
+const maskCursorEl = $("maskCursor");
+function moveMaskCursor(event) {
+  const size = Number($("maskSize").value);
+  maskCursorEl.style.width = size + "px";
+  maskCursorEl.style.height = size + "px";
+  maskCursorEl.style.left = (event.clientX - size / 2) + "px";
+  maskCursorEl.style.top = (event.clientY - size / 2) + "px";
+}
+maskCanvasEl.addEventListener("pointerenter", () => { maskCursorEl.style.display = "block"; });
+maskCanvasEl.addEventListener("pointerleave", () => { maskCursorEl.style.display = "none"; });
+maskCanvasEl.addEventListener("pointermove", moveMaskCursor);
+$("maskSize").addEventListener("input", (event) => { if (event.isTrusted) moveMaskCursor(event); });
+
+// zoom
+function applyMaskZoom() {
+  const zoom = Number($("maskZoom").value) / 100;
+  const canvas = $("maskCanvas");
+  canvas.style.width = Math.round(canvas.width * zoom) + "px";
+  canvas.style.height = Math.round(canvas.height * zoom) + "px";
+}
+$("maskZoom").oninput = applyMaskZoom;
+maskWrapEl.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  const slider = $("maskZoom");
+  const next = Number(slider.value) * (event.deltaY < 0 ? 1.12 : 0.89);
+  slider.value = Math.max(Number(slider.min), Math.min(Number(slider.max), next));
+  applyMaskZoom();
+}, { passive: false });
+
+// pan with the middle button (or shift + drag)
+let maskPan = null;
+maskWrapEl.addEventListener("pointerdown", (event) => {
+  if (event.button !== 1 && !(event.button === 0 && event.shiftKey)) return;
+  maskPan = { x: event.clientX, y: event.clientY,
+              left: maskWrapEl.scrollLeft, top: maskWrapEl.scrollTop };
+  event.preventDefault();
+});
+window.addEventListener("pointermove", (event) => {
+  if (!maskPan) return;
+  maskWrapEl.scrollLeft = maskPan.left - (event.clientX - maskPan.x);
+  maskWrapEl.scrollTop = maskPan.top - (event.clientY - maskPan.y);
+});
+window.addEventListener("pointerup", () => { maskPan = null; });
+
+// bucket fill: trace the outline, then click inside to fill it
+function bucketFill(event) {
+  const canvas = $("maskCanvas");
+  const rect = canvas.getBoundingClientRect();
+  const x = Math.floor((event.clientX - rect.left) * canvas.width / rect.width);
+  const y = Math.floor((event.clientY - rect.top) * canvas.height / rect.height);
+  const W = canvas.width, H = canvas.height;
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
+  const ctx = maskLayer.getContext("2d");
+  const image = ctx.getImageData(0, 0, W, H);
+  const data = image.data;
+  const start = y * W + x;
+  if (data[start * 4 + 3] > 0) return;
+  const visited = new Uint8Array(W * H);
+  const stack = new Int32Array(W * H);
+  let top = 0;
+  stack[top++] = start;
+  visited[start] = 1;
+  while (top > 0) {
+    const p = stack[--top];
+    const o = p * 4;
+    if (data[o + 3] > 0) continue;
+    data[o] = 255; data[o + 1] = 255; data[o + 2] = 255; data[o + 3] = 255;
+    const px = p % W, py = (p / W) | 0;
+    if (px > 0 && !visited[p - 1]) { visited[p - 1] = 1; stack[top++] = p - 1; }
+    if (px < W - 1 && !visited[p + 1]) { visited[p + 1] = 1; stack[top++] = p + 1; }
+    if (py > 0 && !visited[p - W]) { visited[p - W] = 1; stack[top++] = p - W; }
+    if (py < H - 1 && !visited[p + W]) { visited[p + W] = 1; stack[top++] = p + W; }
+  }
+  ctx.putImageData(image, 0, 0);
+  renderMask();
+  saveMask();
+}
+
+$("maskFill").onclick = () => {
+  maskState.mode = "fill";
+  ["maskRed", "maskErase", "maskFill"].forEach(id => $(id).classList.remove("active"));
+  $("maskFill").classList.add("active");
+};
+$("maskOptimize").onclick = async () => {
+  await saveMask(false);
+  $("maskEditor").hidden = true;
+  setStatus("Masks saved. Re-optimising the panorama…");
+  $("run").click();
+};
+
 
 window.addEventListener("error", (event) => {
   // A silent exception used to freeze the page on the last progress
