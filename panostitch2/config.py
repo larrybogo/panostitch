@@ -55,7 +55,12 @@ class StitchConfig:
     # Automatic polar matches are deliberately disabled by default.  In this
     # capture they can agree on a wrong repeated-wood/foliage phase; the
     # optimized polar poses are safer patch geometry.
-    polar_optimize_yaw: bool = False
+    # The zenith/nadir frames are captured at an arbitrary yaw about the
+    # vertical axis.  Pinning them to a nominal angle leaves the caps rotated
+    # by tens of degrees: on the eight-image sample the polar solve reported a
+    # 1989 px residual and the ceiling was silently misregistered.  Letting the
+    # yaw solve brings it to 31 px on the same data.
+    polar_optimize_yaw: bool = True
     # In the constrained ring solver this is a dimensionless ray residual
     # weight.  It is strong enough to keep a known level panohead from
     # drifting several degrees when a seam contains weak foliage matches.
