@@ -250,6 +250,32 @@ def match_pair(fi: ImageFeatures, fj: ImageFeatures,
             rotation_mask[manual_positions] = True
         mask = np.zeros(len(src), dtype=bool)
         mask[valid_indices] = rotation_mask
+        # Trimmed re-fit.  The rotation RANSAC gate is deliberately wide
+        # (2.5 deg) so it does not discard thin overlaps, but on the ring the
+        # correspondences are ~2 px and on the poles the same gate admits
+        # points that are tens of pixels apart.  Refitting on the current
+        # inliers and keeping only those that agree within a tight tolerance
+        # concentrates the observation set where the geometry is actually
+        # consistent.  Manual points are never trimmed.
+        if R is not None and int(mask.sum()) >= 12:
+            selected_idx = np.flatnonzero(mask)
+            manual_prefix = np.arange(len(manual), dtype=np.int64)
+            tolerance = np.radians(0.6 if (fi.index >= 6 or fj.index >= 6)
+                                   else 1.2)
+            trimmed = selected_idx
+            for _ in range(3):
+                R_fit = kabsch_rotation(src_rays[trimmed], dst_rays[trimmed])
+                angle = np.arccos(np.clip(
+                    np.sum((src_rays[trimmed] @ R_fit.T) * dst_rays[trimmed],
+                           axis=1), -1.0, 1.0))
+                keep = (angle <= tolerance) | np.isin(trimmed, manual_prefix)
+                if int(keep.sum()) < 8 or bool(keep.all()):
+                    break
+                trimmed = trimmed[keep]
+            if len(trimmed) >= 8 and len(trimmed) < int(mask.sum()):
+                mask = np.zeros(len(src), dtype=bool)
+                mask[trimmed] = True
+                R = kabsch_rotation(src_rays[trimmed], dst_rays[trimmed])
         # Keep a homography only as a visualization aid.  It is not used to
         # initialize or warp circular-fisheye cameras.
         if int(mask.sum()) >= 4:

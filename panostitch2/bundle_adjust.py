@@ -325,6 +325,60 @@ def _wrap_angle(angle: float) -> float:
     return float(np.arctan2(np.sin(angle), np.cos(angle)))
 
 
+def _fit_free_rotations(cameras_by_id: Dict[int, Camera],
+                        topo: PanoramaTopology,
+                        indices: List[int]) -> None:
+    """Fit full 3-DOF rotations for cameras against already-solved neighbours.
+
+    The ring is solved under the panohead constraint (yaw plus a bounded
+    tilt), which is right for six level frames.  The zenith, nadir and patch
+    frames are not on that schedule: their tilt relative to the ring is a real
+    unknown, and a yaw-only model cannot absorb it.  Fitting each of them
+    freely against the fixed ring, using every correspondence it has, is both
+    closed form and immune to the conditioning problems a numeric optimiser
+    has when it is handed three loosely constrained parameters.
+    """
+    free = set(indices)
+    for index in indices:
+        camera = cameras_by_id.get(index)
+        if camera is None:
+            continue
+        sources, targets = [], []
+        for (a, b), pair in sorted(topo.edges.items()):
+            if index not in (a, b):
+                continue
+            other = b if a == index else a
+            if other in free or other not in cameras_by_id:
+                continue
+            self_points = pair.pts_i if a == index else pair.pts_j
+            other_points = pair.pts_j if a == index else pair.pts_i
+            self_rays, ok_self = pixels_to_rays(
+                self_points, camera.size, camera.focal, camera.center,
+                camera.fisheye_factor, camera.fisheye_distortion,
+                camera.fisheye_crop_radius)
+            other_camera = cameras_by_id[other]
+            other_rays, ok_other = pixels_to_rays(
+                other_points, other_camera.size, other_camera.focal,
+                other_camera.center, other_camera.fisheye_factor,
+                other_camera.fisheye_distortion,
+                other_camera.fisheye_crop_radius)
+            keep = ok_self & ok_other
+            if int(keep.sum()) < 4:
+                continue
+            sources.append(self_rays[keep])
+            # Bring the neighbour's rays into the world frame with its own
+            # solved rotation, so correspondences from several ring frames
+            # can be stacked into one fit.
+            targets.append(other_rays[keep] @ other_camera.R.T)
+        if not sources:
+            continue
+        source = np.vstack(sources)
+        target = np.vstack(targets)
+        if len(source) < 6:
+            continue
+        camera.R = kabsch_rotation(source, target)
+
+
 def _fit_patch_rotations(cameras_by_id: Dict[int, Camera],
                          topo: PanoramaTopology,
                          patch_start: int = 9) -> None:
@@ -698,6 +752,17 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
     for image in patch_images:
         patch_basis[image] = cameras_by_id[image].R.copy()
     set_poses()
+    # The pole frames and the patch are then fitted freely against the solved
+    # ring.  A yaw-only pole model leaves 33 px of median residual on the
+    # house-terrace set; a free 3-DOF fit against the same correspondences
+    # reports 5.7 px, with the ring unchanged.
+    _fit_free_rotations(cameras_by_id, topo,
+                        [image for image in order if 6 <= image < 9])
+    # Patches are fitted afterwards so they can use the pole frames as well as
+    # the ring; fitting them together with the poles would hide one free
+    # camera behind another and lose the nadir-to-patch correspondences.
+    _fit_free_rotations(cameras_by_id, topo,
+                        [image for image in order if image >= 9])
     base_after = _fisheye_residuals(
         cameras, all_observations, slot, weighted=False)
     before_px = (np.linalg.norm(base_before.reshape(-1, 3), axis=1)
