@@ -4188,8 +4188,12 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     panorama = state.get("panorama")
                     panorama_stage = state.get("panorama_stage")
                     quality_ok = state.get("quality_ok", True)
-                if panorama_stage != "optimized" or not source_root or not panorama:
-                    self._send(json.dumps({"error": "Build a Preview before saving the final panorama."}).encode(),
+                # An initial panorama is a legitimate draft: the client
+                # enables Save for it, and refusing here made the save dialog
+                # complete and then silently write nothing.
+                if (panorama_stage not in ("initial", "optimized")
+                        or not source_root or not panorama):
+                    self._send(json.dumps({"error": "Build a panorama before saving."}).encode(),
                                "application/json", 400)
                     return
                 if not output_path:
