@@ -188,7 +188,9 @@ class PanoStitcher:
                require_all_images: bool = False,
                strict_alignment: bool = False,
                mask_polygons=None,
-               mask_images=None) -> StitchResult:
+               mask_images=None,
+               features=None,
+               pairs=None) -> StitchResult:
         cfg = self.cfg
         timer = StageTimer()
         diag = cfg.save_diagnostics and optimize
@@ -207,29 +209,31 @@ class PanoStitcher:
             mask_arrays[int(index)] = resize_mask(painted, sizes[int(index)])
 
         with timer.stage("1 detect"):
-            notify(2, "Detecting features")
-            features = detect_features(
-                images, cfg,
-                lambda done, total: notify(
-                    2 + int(18 * done / max(total, 1)),
-                    f"Detecting features ({done}/{total})"),
-                manual_points=manual_points,
-                masks=mask_arrays,
-            )
+            if features is None:
+                notify(2, "Detecting features")
+                features = detect_features(
+                    images, cfg,
+                    lambda done, total: notify(
+                        2 + int(18 * done / max(total, 1)),
+                        f"Detecting features ({done}/{total})"),
+                    manual_points=manual_points,
+                    masks=mask_arrays,
+                )
 
         with timer.stage("2 match"):
             notify(22, "Matching image pairs")
             candidates = candidate_pairs(len(images), cfg.capture_layout)
             attempted = (list(candidates) if candidates is not None
                          else list(itertools.combinations(range(len(images)), 2)))
-            pairs = match_all_pairs(
-                features, cfg, manual_points,
-                lambda done, total: notify(
-                    22 + int(23 * done / max(total, 1)),
-                    f"Matching image pairs ({done}/{total})"),
-                candidates=candidates,
-            )
-            if candidates is not None and not _connected(len(images), pairs):
+            if pairs is None:
+                pairs = match_all_pairs(
+                    features, cfg, manual_points,
+                    lambda done, total: notify(
+                        22 + int(23 * done / max(total, 1)),
+                        f"Matching image pairs ({done}/{total})"),
+                    candidates=candidates,
+                )
+            if pairs is None and candidates is not None and not _connected(len(images), pairs):
                 # A pruned graph that does not span every image is worse than
                 # a slow one: fall back to the full set before giving up.
                 notify(45, "Re-checking pairs outside the expected layout")

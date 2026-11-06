@@ -31,7 +31,7 @@ from .bundle_adjust import bundle_adjust
 from .match_graph import build_topology
 from .matcher import PairMatch
 from .masks import load_mask_files
-from .matcher import match_pair
+from .matcher import candidate_pairs, match_pair
 from .stitcher import PanoStitcher, alignment_quality
 
 
@@ -1595,6 +1595,7 @@ async function selectMaskImage(index) {
     maskBase.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
     const lctx = maskLayer.getContext("2d");
     lctx.clearRect(0, 0, canvas.width, canvas.height);
+    const existing = new Image();
     existing.onload = () => {
       if (maskState.index !== index) return;
       // The stored mask is an opaque black/white PNG.  Drawing it straight
@@ -3326,9 +3327,12 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                 state, lock, 14 + int(16 * done / max(total, 1)),
                 f"Detecting features ({done}/{total})", "Aligning images")
 
-        features = detect_features(images, cfg, detect_progress)
+        mask_arrays = load_mask_files(_mask_dir())
+        features = detect_features(images, cfg, detect_progress,
+                                   masks=mask_arrays)
         reports: List[Dict[str, Any]] = []
-        combinations = list(itertools.combinations(range(len(features)), 2))
+        combinations = (candidate_pairs(len(features), cfg.capture_layout)
+                        or list(itertools.combinations(range(len(features)), 2)))
         for pair_number, (a, b) in enumerate(combinations, 1):
             _raise_if_cancelled(cancel)
             _set_progress(
@@ -3343,10 +3347,13 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
             report["warp"] = f"warp_{a + 1}_{b + 1}.jpg"
             report["control_points"] = _editor_control_payload(
                 points, len(normalized_manual.get((a, b), [])))
-            _save_overlay(images, report, points, out_dir / report["overlay"])
-            _save_control_points(images, report, points, out_dir / report["control"])
-            _save_control_point_views(images, report, points, out_dir)
-            _save_warp_preview(images, report, homography, out_dir / report["warp"])
+            # Unverified pairs are no longer shown in the UI, so rendering
+            # four artefacts for each of them only slows the pass down.
+            if report["verified"]:
+                _save_overlay(images, report, points, out_dir / report["overlay"])
+                _save_control_points(images, report, points, out_dir / report["control"])
+                _save_control_point_views(images, report, points, out_dir)
+                _save_warp_preview(images, report, homography, out_dir / report["warp"])
             reports.append(report)
         _raise_if_cancelled(cancel)
         verified = sum(1 for r in reports if r["verified"])
@@ -3383,7 +3390,8 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                 images, normalized_manual, optimize=True,
                 require_all_images=True,
                 progress=initial_progress,
-                mask_images=load_mask_files(_mask_dir()))
+                mask_images=mask_arrays,
+                features=features)
             _raise_if_cancelled(cancel)
             _save_alignment_cache(initial_result, out_dir / "alignment_cache.pkl")
             initial_layout = "global_layout.json"
