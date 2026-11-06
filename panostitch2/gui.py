@@ -2603,10 +2603,16 @@ def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
 def _capture_roles(settings: Dict[str, Any], count: int) -> List[str]:
     """Describe the intentional capture geometry in source-image order."""
     layout = str(settings.get("capture_layout", "ring6_zenith_nadir"))
-    if layout == "ring6_zenith_nadir" and count == 6:
+    if layout != "ring6_zenith_nadir":
+        return ["unspecified"] * count
+    if count == 6:
         return ["ring"] * 6
-    if layout == "ring6_zenith_nadir" and count == 8:
+    if count == 8:
         return ["ring"] * 6 + ["zenith", "nadir"]
+    if count == 9:
+        return ["ring"] * 6 + ["zenith", "nadir", "nadir"]
+    if count == 10:
+        return ["ring"] * 6 + ["zenith", "nadir", "nadir", "patch"]
     return ["unspecified"] * count
 
 
@@ -2615,6 +2621,12 @@ def _capture_role_message(roles: List[str]) -> str:
         return " Capture roles: images 1–6 form the level 360° ring."
     if roles == ["ring"] * 6 + ["zenith", "nadir"]:
         return " Capture roles: images 1–6 ring, image 7 Zenith, image 8 Nadir."
+    if roles == ["ring"] * 6 + ["zenith", "nadir", "nadir"]:
+        return (" Capture roles: images 1–6 ring, image 7 Zenith, "
+                "images 8–9 the nadir pair.")
+    if roles == ["ring"] * 6 + ["zenith", "nadir", "nadir", "patch"]:
+        return (" Capture roles: images 1–6 ring, image 7 Zenith, images 8–9 "
+                "the nadir pair, image 10 the floor patch.")
     return " Capture roles are unspecified for this image count/layout."
 
 
