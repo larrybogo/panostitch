@@ -365,11 +365,24 @@ def _fit_free_rotations(cameras_by_id: Dict[int, Camera],
             keep = ok_self & ok_other
             if int(keep.sum()) < 4:
                 continue
-            sources.append(self_rays[keep])
+            self_kept = self_rays[keep]
+            other_kept = other_rays[keep]
+            # Manual points are the photographer's evidence: on a nadir patch
+            # they are usually the coin markers that say exactly where the
+            # tripod stood.  Repeating them gives them a decisive say in the
+            # fit without needing a weighted Kabsch implementation.
+            manual = min(int(getattr(pair, "manual_count", 0)), len(self_kept))
+            if manual:
+                repeats = 12
+                self_kept = np.vstack([self_kept]
+                                      + [self_kept[:manual]] * repeats)
+                other_kept = np.vstack([other_kept]
+                                       + [other_kept[:manual]] * repeats)
+            sources.append(self_kept)
             # Bring the neighbour's rays into the world frame with its own
             # solved rotation, so correspondences from several ring frames
             # can be stacked into one fit.
-            targets.append(other_rays[keep] @ other_camera.R.T)
+            targets.append(other_kept @ other_camera.R.T)
         if not sources:
             continue
         source = np.vstack(sources)
