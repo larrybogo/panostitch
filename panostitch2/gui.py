@@ -1583,6 +1583,9 @@ async function selectMaskImage(index) {
   [...$("maskStrip").children].forEach((b, i) => b.classList.toggle("active", i === index));
   const image = new Image();
   image.onload = () => {
+    // A second selection can complete before this one; drawing the old frame
+    // into the new canvas size is what produced stretched images.
+    if (maskState.index !== index) return;
     const canvas = $("maskCanvas");
     const scale = Math.min(1, 1400 / image.naturalWidth);
     canvas.width = Math.round(image.naturalWidth * scale);
@@ -1592,8 +1595,8 @@ async function selectMaskImage(index) {
     maskBase.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
     const lctx = maskLayer.getContext("2d");
     lctx.clearRect(0, 0, canvas.width, canvas.height);
-    const existing = new Image();
     existing.onload = () => {
+      if (maskState.index !== index) return;
       // The stored mask is an opaque black/white PNG.  Drawing it straight
       // onto the layer would make the layer opaque everywhere and tint the
       // whole frame red; convert it to white-on-transparent first.
@@ -1615,7 +1618,10 @@ async function selectMaskImage(index) {
       applyMaskZoom();
       renderMask();
     };
-    existing.onerror = () => { maskState.ready = true; $("maskZoom").value = 100; applyMaskZoom(); renderMask(); };
+    existing.onerror = () => {
+      if (maskState.index !== index) return;
+      maskState.ready = true; $("maskZoom").value = 100; applyMaskZoom(); renderMask();
+    };
     existing.src = "/api/mask/mask_" + index + ".png?t=" + Date.now();
   };
   image.src = "/artifact/" + encodeURIComponent(source.editor || source.thumbnail);
@@ -1766,8 +1772,9 @@ function applyMaskZoom() {
   const available = Math.max(160, maskWrapEl.clientWidth - 28);
   const fit = Math.min(1, available / Math.max(canvas.width, 1));
   const scale = fit * zoom;
-  canvas.style.width = Math.round(canvas.width * scale) + "px";
-  canvas.style.height = Math.round(canvas.height * scale) + "px";
+  const width = Math.max(1, Math.round(canvas.width * scale));
+  canvas.style.width = width + "px";
+  canvas.style.height = Math.max(1, Math.round(width * canvas.height / canvas.width)) + "px";
 }
 $("maskZoom").oninput = applyMaskZoom;
 maskWrapEl.addEventListener("wheel", (event) => {
