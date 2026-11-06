@@ -1371,7 +1371,12 @@ function render(data) {
   // residual warning.  Keep Save available so the user can export a draft
   // for comparison; the warning remains visible in the status text and the
   // saved file is not presented as a validated final alignment.
-  const panoramaReady = viewerReady && data.panorama_stage === "optimized";
+  //
+  // This used to require panorama_stage === "optimized", which greyed out
+  // Save after Align produced an initial panorama and after opening it in
+  // SphereView -- exactly when a draft is most useful.  Any panorama the
+  // viewer can open can be saved.
+  const panoramaReady = viewerReady;
   $("controlEditorButton").disabled = !reports.length;
   $("mergeImages").disabled = !needsOptimization;
   $("editorMerge").disabled = !needsOptimization;
