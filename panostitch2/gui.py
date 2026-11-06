@@ -2031,6 +2031,45 @@ def _session_root() -> Path:
     return Path.home() / ".local" / "state" / "panostitch2" / "sessions"
 
 
+def _prune_sessions(keep: int = 2) -> None:
+    """Delete old per-run artifact folders.
+
+    Every Align writes source previews, pair overlays and a panorama into a
+    new session folder; a ten-frame run is ~300-800 MB and nothing used to
+    remove them.  Left alone that fills the disk, and a full disk shows up as
+    unrelated failures (a control-point view that 'could not be written').
+    The two most recent folders are kept, plus whichever one the recovery
+    checkpoint still points at.
+    """
+    root = _session_root()
+    if not root.is_dir():
+        return
+    try:
+        folders = sorted((path for path in root.iterdir() if path.is_dir()),
+                         key=lambda path: path.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    keep_paths = {str(path) for path in folders[:keep]}
+    try:
+        recovered = _read_recovery() or {}
+        if recovered.get("artifact_dir"):
+            keep_paths.add(str(recovered["artifact_dir"]))
+    except (OSError, ValueError):
+        pass
+    for folder in folders[keep:]:
+        if str(folder) in keep_paths:
+            continue
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _free_gigabytes(path: Path) -> float:
+    try:
+        usage = shutil.disk_usage(path)
+    except OSError:
+        return 0.0
+    return usage.free / (1024 ** 3)
+
+
 def _new_session_dir(prefix: str) -> Path:
     root = _session_root()
     root.mkdir(parents=True, exist_ok=True)
@@ -2302,6 +2341,7 @@ def _load_job(image_dir: str, state: Dict[str, Any],
                 project=project,
             )
         _write_recovery(state, lock)
+        _prune_sessions()
     except _OperationCancelled:
         with lock:
             state.update(status="cancelled", progress=100,
@@ -2529,7 +2569,9 @@ def _save_control_point_views(
         name = f"control_{side}_{report['i'] + 1}_{report['j'] + 1}.jpg"
         if not cv2.imwrite(str(out_dir / name), view,
                            [cv2.IMWRITE_JPEG_QUALITY, 92]):
-            raise ValueError(f"Could not write {side} control-point view")
+            raise ValueError(
+                f"Could not write the {side} control-point view to {out_dir}. "
+                "The most common cause is a full disk.")
         report[f"control_{side}"] = name
 
 
@@ -3466,6 +3508,7 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                                "field_of_view_deg": cfg.fisheye_horizontal_fov_deg,
                                "projection_factor": cfg.fisheye_factor})
         _write_recovery(state, lock)
+        _prune_sessions()
     except _OperationCancelled:
         with lock:
             state.clear()
@@ -3603,6 +3646,7 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                                     "iterations": report.iterations,
                                     "converged": report.converged})
         _write_recovery(state, lock)
+        _prune_sessions()
     except _OperationCancelled:
         with lock:
             state.update(status="cancelled", progress=100,
@@ -3696,6 +3740,7 @@ def _optimize_job(state: Dict[str, Any], lock: threading.Lock,
                                     "iterations": report.iterations,
                                     "converged": report.converged})
         _write_recovery(state, lock)
+        _prune_sessions()
     except _OperationCancelled:
         with lock:
             state.update(status="cancelled", progress=100,
@@ -3819,6 +3864,7 @@ def _merge_job(state: Dict[str, Any], lock: threading.Lock,
                                     "iterations": report.iterations,
                                     "converged": report.converged})
         _write_recovery(state, lock)
+        _prune_sessions()
     except _OperationCancelled:
         with lock:
             state.update(status="cancelled", progress=100,
@@ -3905,6 +3951,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
            initial_path: str = "", open_browser: bool = True) -> None:
     # Keep interactive alignment from monopolizing the desktop CPU.
     cv2.setNumThreads(2)
+    _prune_sessions()
     state: Dict[str, Any] = _read_recovery() or {"status": "idle", "message": "Ready."}
     lock = threading.Lock()
     cancel_event = threading.Event()
