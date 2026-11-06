@@ -1611,9 +1611,11 @@ async function selectMaskImage(index) {
       tctx.putImageData(pixels, 0, 0);
       lctx.drawImage(tmp, 0, 0);
       maskState.ready = true;
+      $("maskZoom").value = 100;
+      applyMaskZoom();
       renderMask();
     };
-    existing.onerror = () => { maskState.ready = true; renderMask(); };
+    existing.onerror = () => { maskState.ready = true; $("maskZoom").value = 100; applyMaskZoom(); renderMask(); };
     existing.src = "/api/mask/mask_" + index + ".png?t=" + Date.now();
   };
   image.src = "/artifact/" + encodeURIComponent(source.editor || source.thumbnail);
@@ -1756,10 +1758,16 @@ $("maskSize").addEventListener("input", (event) => { if (event.isTrusted) moveMa
 
 // zoom
 function applyMaskZoom() {
-  const zoom = Number($("maskZoom").value) / 100;
+  // 100% means "fit the frame in the window", not "pixel for pixel".  The
+  // previous absolute scale could open an image already zoomed in from the
+  // last one, hiding the edges where masks are most often needed.
   const canvas = $("maskCanvas");
-  canvas.style.width = Math.round(canvas.width * zoom) + "px";
-  canvas.style.height = Math.round(canvas.height * zoom) + "px";
+  const zoom = Number($("maskZoom").value) / 100;
+  const available = Math.max(160, maskWrapEl.clientWidth - 28);
+  const fit = Math.min(1, available / Math.max(canvas.width, 1));
+  const scale = fit * zoom;
+  canvas.style.width = Math.round(canvas.width * scale) + "px";
+  canvas.style.height = Math.round(canvas.height * scale) + "px";
 }
 $("maskZoom").oninput = applyMaskZoom;
 maskWrapEl.addEventListener("wheel", (event) => {
