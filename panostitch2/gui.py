@@ -322,7 +322,8 @@ td:first-child { color:var(--muted); width:42%; }
       <div class="setup-grid">
         <label>Lens projection<select id="lensModel"><option value="circular_fisheye">Circular fisheye</option><option value="full_frame_fisheye">Full-frame fisheye</option><option value="rectilinear">Rectilinear</option></select></label>
         <label>Output surface<select id="surface"><option value="spherical">Spherical</option><option value="cylindrical">Cylindrical</option></select></label>
-        <label>Capture layout<select id="captureLayout"><option value="ring6_zenith_nadir">Images 1–6 around · 7 Zenith · 8 Nadir</option><option value="custom">Custom / future layout</option></select></label>
+        <label>Capture layout<select id="captureLayout"><option value="auto">Automatic — infer from the image count</option><option value="ring6_zenith_nadir">Panohead ring — 6 around, then zenith, nadir pair, floor patch</option><option value="custom">Unconstrained — no ring assumptions (other rigs)</option></select></label>
+        <p id="layoutHint" class="settings-note" hidden>Unconstrained mode switches off the ring, zenith/nadir and patch logic: every frame is treated as an unrelated camera. It is the right choice for a rig that is not a level ring, and usually a much worse one for a panohead capture.</p>
       </div>
       <div id="sensorNote" class="setup-note">Lens profile: circular fisheye, equisolid (k = −0.5), 131.36° field, 5164 px circle in a 6000 px frame. The stitcher solves the pose; it does not need the lens catalogue values.</div>
     </div>
@@ -620,6 +621,12 @@ function projectNumber(id, fallback) {
   const value = Number.parseFloat($(id).value);
   return Number.isFinite(value) ? value : fallback;
 }
+function resolvedCaptureLayout() {
+  const chosen = $("captureLayout").value;
+  if (chosen !== "auto") return chosen;
+  const count = sourceEntries.length;
+  return [6, 8, 9, 10].includes(count) ? "ring6_zenith_nadir" : "custom";
+}
 function projectSnapshot() {
   const saved = pendingProject || {};
   const selected = selectedSourceNames();
@@ -636,7 +643,7 @@ function projectSnapshot() {
     settings: {
       lens_model: $("lensModel").value,
       surface: $("surface").value,
-      capture_layout: $("captureLayout").value,
+      capture_layout: resolvedCaptureLayout(),
       ratio: projectNumber("ratio", 0.75),
       ransac_thresh_px: projectNumber("ransac", 3.0),
       min_inliers: Math.round(projectNumber("minInliers", 30)),
@@ -678,7 +685,8 @@ function setProjectSettings(settings) {
   const values = settings || {};
   $("lensModel").value = values.lens_model || "circular_fisheye";
   $("surface").value = values.surface || "spherical";
-  $("captureLayout").value = values.capture_layout || "ring6_zenith_nadir";
+  $("captureLayout").value = values.capture_layout || "auto";
+  $("layoutHint").hidden = $("captureLayout").value !== "custom";
   $("ratio").value = values.ratio ?? 0.75;
   $("ransac").value = values.ransac_thresh_px ?? 3.0;
   $("minInliers").value = values.min_inliers ?? 30;
@@ -1698,6 +1706,9 @@ function updateMaskReadout() {
   for (let i = 0; i < pixels.length; i += 4) if (pixels[i + 3] > 0) count += 1;
   out.textContent = `Hidden: ${(100 * count / (maskLayer.width * maskLayer.height)).toFixed(1)}%`;
 }
+$("captureLayout").addEventListener("change", () => {
+  $("layoutHint").hidden = $("captureLayout").value !== "custom";
+});
 function buildMaskStrip() {
   const strip = $("maskStrip");
   strip.innerHTML = "";
