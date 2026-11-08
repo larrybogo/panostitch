@@ -1674,6 +1674,17 @@ async function saveMask(notify = true) {
   // real one (this is what made masks appear to jump between images).
   if (maskState.index < 0 || !maskState.ready) return;
   maskState.dirty = false;
+  if (!maskHasContent()) {
+    // An empty mask is the absence of a mask: delete the file so a stale mask
+    // cannot keep hiding pixels after the user cleared it.
+    await fetch("/api/mask", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({index: maskState.index}),
+    });
+    if (notify) setStatus("Mask cleared for image " + (maskState.index + 1) + ".");
+    refreshMaskBadges();
+    return;
+  }
   const flat = document.createElement("canvas");
   flat.width = maskLayer.width; flat.height = maskLayer.height;
   const fctx = flat.getContext("2d");
@@ -1697,6 +1708,12 @@ async function saveMask(notify = true) {
   } catch (error) {
     setStatus("Could not save the mask: " + error.message);
   }
+}
+function maskHasContent() {
+  const pixels = maskLayer.getContext("2d")
+    .getImageData(0, 0, maskLayer.width, maskLayer.height).data;
+  for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 0) return true;
+  return false;
 }
 function updateMaskReadout() {
   const out = $("maskReadout");
@@ -1749,7 +1766,13 @@ $("maskClose").onclick = async () => { if (maskState.dirty) await saveMask(false
 $("maskRed").onclick = () => { maskState.mode = "red"; ["maskRed", "maskErase", "maskFill"].forEach(id => $(id).classList.remove("active")); $("maskRed").classList.add("active"); };
 $("maskErase").onclick = () => { maskState.mode = "erase"; ["maskRed", "maskErase", "maskFill"].forEach(id => $(id).classList.remove("active")); $("maskErase").classList.add("active"); };
 $("maskShow").onchange = renderMask;
-$("maskClear").onclick = () => { maskLayer.getContext("2d").clearRect(0, 0, maskLayer.width, maskLayer.height); renderMask(); saveMask(); };
+$("maskClear").onclick = async () => {
+  maskLayer.getContext("2d").clearRect(0, 0, maskLayer.width, maskLayer.height);
+  maskState.dirty = false;
+  updateMaskReadout();
+  renderMask();
+  await saveMask();
+};
 const maskCanvasEl = $("maskCanvas");
 maskCanvasEl.addEventListener("pointerdown", (event) => {
   if (!maskState.ready) return;
