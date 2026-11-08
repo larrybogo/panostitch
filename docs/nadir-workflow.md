@@ -61,3 +61,28 @@ From `Translations/en_us.nhloc` and symbol names in the Linux build:
 - [ ] Viewpoint (translation) parameters for the patch image.
 - [ ] Pole coverage: a ten-frame project currently leaves ~3.5% of the top and
       bottom uncovered because the cap fill is gated on exactly eight images.
+
+## The pole band: measured cause
+
+Every polar frame stops short of the panorama's top and bottom rows. Measuring
+one of them directly: the usable angular radius of a ring/pole image is
+**64.08 deg**, not the 65.68 deg implied by the calibrated field of view.
+
+The gap is created twice over:
+
+- the ring reaches 65.5 deg elevation, i.e. 24.5 deg from the pole;
+- the pole frame reaches 64.08 deg from its axis, i.e. 25.9 deg from the pole;
+- between 24.5 and 25.9 deg nothing has valid pixels.
+
+The 1.6 deg difference comes from the a/b/c distortion polynomial, which pulls
+the effective edge inside the ideal circle, while the focal length is derived
+from the *ideal* radius (focal_pixels uses the undistorted projection). So the
+stated field of view is 1.6 deg wider than the lens actually delivers.
+
+Raising the assumed field of view to 134 deg was tested: total black fell from
+3.28% to 2.73% and the nadir band from 67.5% to 47.5%, but the zenith band did
+not move at all, so it is not a fix — just a different distortion of the model.
+
+The correct fix is to make the calibration self-consistent: choose the focal so
+that the *distorted* edge lands on the intended field of view. That changes the
+focal for every image, so it needs the lens sweep re-run afterwards.
