@@ -6,8 +6,8 @@ from dataclasses import dataclass
 @dataclass
 class StitchConfig:
     detector: str = "sift"
-    max_features: int = 3000
-    work_megapix: float = 1.0
+    max_features: int = 6000
+    work_megapix: float = 2.0
 
     # Lens metadata supplied by the project setup UI.  The current camera
     # optimizer still uses its pinhole model; keeping these values in the

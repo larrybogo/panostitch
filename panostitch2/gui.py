@@ -2658,8 +2658,8 @@ def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
         # and roof overlaps enough reliable points for a dense
         # control-point solve. Composition remains at the selected preview or
         # full output resolution below.
-        max_features=3000,
-        work_megapix=0.50,
+        max_features=6000,
+        work_megapix=2.0,
         # The known six-around layout now solves per-image yaw plus small
         # bounded pitch/roll corrections.  Give that constrained solve enough
         # iterations to settle before rendering the baseline preview.
