@@ -343,19 +343,20 @@ td:first-child { color:var(--muted); width:42%; }
     <label>Lowe ratio<input id="ratio" type="number" min="0.5" max="0.99" step="0.01" value="0.75"></label>
     <label style="margin-top:10px;">RANSAC threshold (px)<input id="ransac" type="number" min="0.5" step="0.5" value="3.0"></label>
     <label style="margin-top:10px;">Minimum inliers<input id="minInliers" type="number" min="4" step="1" value="30"></label>
-    <details class="settings-group" open><summary>Blending</summary>
+    <p class="settings-note">Blending, tone and colour controls live in the <strong>Panorama</strong> panel on the right, next to the stitch map they affect. They are kept here in the page but not shown twice.</p>
+    <details class="settings-group" open hidden><summary>Blending</summary>
       <label class="check-label"><input id="exposureCompensation" type="checkbox" checked> Exposure compensation</label>
       <label class="check-label"><input id="findOptimumSeams" type="checkbox" checked> Find optimum seams</label>
       <label>Blend bands<input id="blendBands" type="number" min="1" max="10" step="1" value="4"></label>
     </details>
-    <details class="settings-group" open><summary>Tone mapping</summary>
+    <details class="settings-group" open hidden><summary>Tone mapping</summary>
       <label class="check-label"><input id="toneMapping" type="checkbox" checked> Apply tone mapping</label>
       <label>Brightness<input id="toneBrightness" type="number" min="-1" max="1" step="0.01" value="0.20"></label>
       <label>Boost shadows<input id="toneShadows" type="number" min="0" max="1" step="0.01" value="0.18"></label>
       <label>Reduce highlights<input id="toneHighlights" type="number" min="0" max="1" step="0.01" value="0.12"></label>
       <label>Compression<input id="toneCompression" type="number" min="0" max="1" step="0.01" value="0.15"></label>
     </details>
-    <details class="settings-group"><summary>Colour and finish</summary>
+    <details class="settings-group" hidden><summary>Colour and finish</summary>
       <label class="check-label"><input id="whiteBalance" type="checkbox" checked> Automatic white balance</label>
       <label class="check-label"><input id="postProcess" type="checkbox" checked> Apply post process</label>
       <label>Final exposure (EV)<input id="postExposure" type="number" min="-3" max="3" step="0.01" value="0"></label>
@@ -449,6 +450,7 @@ td:first-child { color:var(--muted); width:42%; }
       <label class="check-label"><input id="maskShow" type="checkbox" checked> Show mask</label>
       <button id="maskClear">Clear mask</button>
       <button id="maskOptimize" style="background:#536783;color:var(--text);">Save &amp; re-optimise</button>
+      <p class="settings-note" id="maskReadout">Hidden: 0.0%</p>
       <p class="settings-note">Saved automatically when you release the brush.</p>
     </div>
   </div>
