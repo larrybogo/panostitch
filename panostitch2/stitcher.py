@@ -124,6 +124,39 @@ def _force_polar_caps(comp_warps: List[WarpedImage],
         seam_masks[index][polar_valid] = 255
 
 
+def _close_pole_rows(pano: np.ndarray, label: np.ndarray,
+                     max_rows: int = 10) -> None:
+    """Fill a thin black cap at the very top or bottom of an equirectangular.
+
+    The poles are a single point stretched across one row, and the projection
+    lands a row or two outside the canvas after rounding, so the first rows can
+    come out black even though every direction they represent is covered.  The
+    fix is a replication of the nearest real row, which is geometrically exact
+    at the pole: all those pixels describe the same direction.
+    """
+    height = pano.shape[0]
+    if height < 4:
+        return
+    black = pano.sum(axis=2) == 0
+
+    def first_content_row(order):
+        for index in order:
+            if black[index].mean() < 0.5:
+                return index
+        return None
+
+    top = first_content_row(range(min(max_rows, height)))
+    if top:
+        for row in range(top - 1, -1, -1):
+            pano[row] = pano[top]
+            label[row] = label[top]
+    bottom = first_content_row(range(height - 1, height - 1 - max_rows, -1))
+    if bottom is not None and bottom < height - 1:
+        for row in range(bottom + 1, height):
+            pano[row] = pano[bottom]
+            label[row] = label[bottom]
+
+
 def _connected(num_images: int, pairs: List[PairMatch]) -> bool:
     """True when every image belongs to one verified component."""
     parent = list(range(num_images))
@@ -549,6 +582,8 @@ class PanoStitcher:
             # display colour.  The live Panorama Stitch Map can then update
             # tone/exposure controls without repeating seam finding and
             # multiband blending on every slider movement.
+            if spherical_target_height is not None:
+                _close_pole_rows(pano, label)
             base_panorama = pano.copy()
             base_label = label.copy()
             base_corner = tuple(corner)
