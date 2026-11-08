@@ -340,8 +340,9 @@ class PanoStitcher:
                 cam_s = scaled_camera(cameras[idx], small.shape[1] / w)
                 warps.append(warp_image(
                     small, cam_s, scale_full * sf, cfg.surface, theta_c[idx],
-                    source_mask=(resize_mask(mask_arrays[idx], small.shape[::-1])
-                                 if idx in mask_arrays else None)))
+                    source_mask=(resize_mask(
+                        mask_arrays[idx], (small.shape[1], small.shape[0]))
+                        if idx in mask_arrays else None)))
                 if cfg.vignetting_correction and cfg.lens_model == "circular_fisheye":
                     _, radius = warp_radius_map(cam_s, scale_full * sf,
                                                 cfg.surface, theta_c[idx])
@@ -412,8 +413,9 @@ class PanoStitcher:
                 cam_c = scaled_camera(cameras[idx], big.shape[1] / w)
                 wi = warp_image(
                     big, cam_c, scale_full * cf, cfg.surface, theta_c[idx],
-                    source_mask=(resize_mask(mask_arrays[idx], big.shape[::-1])
-                                 if idx in mask_arrays else None))
+                    source_mask=(resize_mask(
+                        mask_arrays[idx], (big.shape[1], big.shape[0]))
+                        if idx in mask_arrays else None))
                 raw_comp_warps.append(dataclasses.replace(
                     wi, image=wi.image.copy(), mask=wi.mask.copy()))
                 wi.image = apply_gain(wi.image, gains[wi.index])
