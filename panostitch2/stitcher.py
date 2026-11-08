@@ -465,7 +465,11 @@ class PanoStitcher:
                 sm = cv2.resize(sm, (wi.image.shape[1], wi.image.shape[0]),
                                 interpolation=cv2.INTER_NEAREST)
 
-                seam_masks[wi.index] = cv2.bitwise_and(sm, wi.mask)
+                # One-pixel dilation closes seams that would otherwise fall
+                # between two upscaled ownership masks and show as a thin
+                # black line; it moves no content.
+                seam_masks[wi.index] = cv2.dilate(
+                    cv2.bitwise_and(sm, wi.mask), np.ones((3, 3), np.uint8))
 
             if (cfg.lens_model == "circular_fisheye"
                     and cfg.capture_layout == "ring6_zenith_nadir"
@@ -742,8 +746,9 @@ class PanoStitcher:
                 resized = cv2.resize(
                     small, (warped.image.shape[1], warped.image.shape[0]),
                     interpolation=cv2.INTER_NEAREST)
-                seam_masks[warped.index] = cv2.bitwise_and(
-                    resized, warped.mask)
+                seam_masks[warped.index] = cv2.dilate(
+                    cv2.bitwise_and(resized, warped.mask),
+                    np.ones((3, 3), np.uint8))
 
             indices = set(cameras)
             if (cfg.lens_model == "circular_fisheye"
