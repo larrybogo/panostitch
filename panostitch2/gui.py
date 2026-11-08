@@ -3970,6 +3970,11 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            if content_type.startswith(("text/html", "application/json")):
+                # The page is rebuilt from Python on every restart; letting the
+                # browser cache it means a normal reload can silently run the
+                # previous interface.
+                self.send_header("Cache-Control", "no-store, must-revalidate")
             self.end_headers()
             self.wfile.write(body)
 
