@@ -125,7 +125,7 @@ def _force_polar_caps(comp_warps: List[WarpedImage],
 
 
 def _close_pole_rows(pano: np.ndarray, label: np.ndarray,
-                     max_rows: int = 10) -> None:
+                     max_rows: int = 28) -> None:
     """Fill a thin black cap at the very top or bottom of an equirectangular.
 
     The poles are a single point stretched across one row, and the projection
