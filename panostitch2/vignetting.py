@@ -141,5 +141,10 @@ def apply_vignetting(image: np.ndarray, coefficients: np.ndarray, size,
     gain = vignetting_gain(coefficients, size, center, radius_px)
     if gain.size == 1:
         return image
+    if gain.shape != image.shape[:2]:
+        # vignetting_gain works in (width, height); callers that hand it a
+        # frame's own shape would otherwise multiply by a transposed map --
+        # which raises on a non-square image instead of quietly doing harm.
+        gain = gain.T
     out = image.astype(np.float32) * gain[:, :, None]
     return np.clip(out, 0, 255).astype(np.uint8)
