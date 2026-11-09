@@ -64,10 +64,15 @@ def blend(warped: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
         smask = np.zeros((ay1 - ay0, ax1 - ax0), np.float32)
         vmask = np.zeros((ay1 - ay0, ax1 - ax0), bool)
         ty, tx = gy0 - ay0, gx0 - ax0
-        tile[ty:ty + ih, tx:tx + iw] = wimg.image.astype(np.float32)
-        sm = seam_masks[wimg.index]
-        smask[ty:ty + ih, tx:tx + iw] = (sm > 0).astype(np.float32)
-        vmask[ty:ty + ih, tx:tx + iw] = wimg.mask > 0
+        dx0, dy0 = max(0, tx), max(0, ty)
+        dx1, dy1 = min(tile.shape[1], tx + iw), min(tile.shape[0], ty + ih)
+        sx0, sy0 = dx0 - tx, dy0 - ty
+        sx1, sy1 = sx0 + (dx1 - dx0), sy0 + (dy1 - dy0)
+        if dx1 > dx0 and dy1 > dy0:
+            tile[dy0:dy1, dx0:dx1] = wimg.image[sy0:sy1, sx0:sx1].astype(np.float32)
+            sm = seam_masks[wimg.index]
+            smask[dy0:dy1, dx0:dx1] = (sm[sy0:sy1, sx0:sx1] > 0).astype(np.float32)
+            vmask[dy0:dy1, dx0:dx1] = wimg.mask[sy0:sy1, sx0:sx1] > 0
 
         label_region = label[ay0:ay1, ax0:ax1]
         label_region[smask > 0] = wimg.index

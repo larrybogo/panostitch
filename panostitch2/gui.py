@@ -450,6 +450,7 @@ td:first-child { color:var(--muted); width:42%; }
       <label>Brush size<input id="maskSize" type="range" min="6" max="160" value="48"></label>
       <label>Zoom<input id="maskZoom" type="range" min="50" max="400" value="100"></label>
       <label class="check-label"><input id="maskShow" type="checkbox" checked> Show mask</label>
+      <button id="maskInvert">Invert mask</button>
       <button id="maskClear">Clear mask</button>
       <button id="maskOptimize" style="background:#536783;color:var(--text);">Save &amp; re-optimise</button>
       <p class="settings-note" id="maskReadout">Hidden: 0.0%</p>
@@ -1825,6 +1826,23 @@ $("maskClose").onclick = async () => { if (maskState.dirty) await saveMask(false
 $("maskRed").onclick = () => { maskState.mode = "red"; ["maskRed", "maskErase", "maskFill"].forEach(id => $(id).classList.remove("active")); $("maskRed").classList.add("active"); };
 $("maskErase").onclick = () => { maskState.mode = "erase"; ["maskRed", "maskErase", "maskFill"].forEach(id => $(id).classList.remove("active")); $("maskErase").classList.add("active"); };
 $("maskShow").onchange = renderMask;
+$("maskInvert").onclick = async () => {
+  // PTGUI's most useful masking trick is to hide everything *except* the
+  // small area that matters.  Painting that area and inverting is a click,
+  // instead of painting 90% of the frame by hand.
+  const ctx = maskLayer.getContext("2d");
+  const data = ctx.getImageData(0, 0, maskLayer.width, maskLayer.height);
+  const pixels = data.data;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const hidden = pixels[i + 3] > 0;
+    pixels[i] = 255; pixels[i + 1] = 0; pixels[i + 2] = 0;
+    pixels[i + 3] = hidden ? 0 : 255;
+  }
+  ctx.putImageData(data, 0, 0);
+  updateMaskReadout();
+  renderMask();
+  await saveMask();
+};
 $("maskClear").onclick = async () => {
   maskLayer.getContext("2d").clearRect(0, 0, maskLayer.width, maskLayer.height);
   maskState.dirty = false;

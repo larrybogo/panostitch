@@ -107,8 +107,12 @@ def _roi(cam: Camera, scale: float, surface: str,
         axis = cam.R @ np.array([0.0, 0.0, 1.0])
         if abs(float(axis[1])) > math.cos(math.radians(30.0)) and surface == "spherical":
             half = math.pi * scale
-            return (int(np.floor(-half)) - 1, int(np.floor(v.min())),
-                    int(np.ceil(half)) + 2, int(np.ceil(v.max())) + 1)
+            facing_nadir = abs(float(v.max())) > abs(float(v.min()))
+            pole_v = half if facing_nadir else -half
+            return (int(np.floor(-half)) - 1,
+                    int(np.floor(min(float(v.min()), pole_v))),
+                    int(np.ceil(half)) + 2,
+                    int(np.ceil(max(float(v.max()), pole_v))))
         return (int(np.floor(u.min())), int(np.floor(v.min())),
                 int(np.ceil(u.max())) + 1, int(np.ceil(v.max())) + 1)
     w, h = cam.size
