@@ -3508,7 +3508,8 @@ def _merge_cached_alignment(cache: Dict[str, Any],
 
 
 def _record_timing(started_at: float, settings: Dict[str, Any],
-                   image_count: int, verified: int) -> List[Dict[str, Any]]:
+                   image_count: int, verified: int,
+                   stages: Dict[str, float] | None = None) -> List[Dict[str, Any]]:
     """Append this alignment's duration to a small history file.
 
     The progress dialog shows one run at a time; a history is what turns
@@ -3524,6 +3525,11 @@ def _record_timing(started_at: float, settings: Dict[str, Any],
         "layout": settings.get("capture_layout"),
         "detect": settings.get("_detect_megapix"),
     }
+    if stages:
+        # The breakdown is what makes "too slow" actionable: without it the
+        # next optimisation is a guess.
+        entry["stages"] = {name: round(float(seconds), 2)
+                           for name, seconds in stages.items()}
     path = _session_root().parent / "timings.jsonl"
     try:
         with open(path, "a", encoding="utf-8") as handle:
@@ -3694,8 +3700,10 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                          operation="Alignment complete",
                          message=message + initial_message + _format_duration_message(time.time() - started_at) + _capture_role_message(_capture_roles(settings, len(images))) + " Review the pairs, then preview the panorama.",
                          elapsed_seconds=round(time.time() - started_at, 1),
-                         timings=_record_timing(started_at, settings, len(images),
-                                                verified),
+                         timings=_record_timing(
+                             started_at, settings, len(images), verified,
+                             initial_result.timer.durations
+                             if initial_panorama else None),
                          images=len(images),
                          verified=verified, best_inliers=best, pairs=reports,
                          panorama=initial_panorama,
