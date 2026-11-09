@@ -3463,9 +3463,11 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
             # must use the same constrained camera optimization as Preview.
             # Otherwise the UI would show the known-layout starting poses and
             # hide the better alignment already available to the optimizer.
-            # For the current 3376-pixel-wide sources, this is roughly a
-            # 3700-pixel panorama width, close to the reference preview.
-            initial_cfg.compose_megapix = 1.5
+            # Wide enough for the on-screen stitch map (about 2600 px) and
+            # no wider: composition is the most expensive stage on a
+            # two-core machine, and the Preview button re-renders at 1.5 MP
+            # for anyone who wants to inspect detail.
+            initial_cfg.compose_megapix = 0.9
             initial_cfg.ba_max_iters = max(initial_cfg.ba_max_iters, 12)
             def initial_progress(percent: int, detail: str) -> None:
                 _raise_if_cancelled(cancel)
