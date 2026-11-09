@@ -323,6 +323,8 @@ td:first-child { color:var(--muted); width:42%; }
       <div class="setup-grid">
         <label>Lens projection<select id="lensModel"><option value="circular_fisheye">Circular fisheye</option><option value="full_frame_fisheye">Full-frame fisheye</option><option value="rectilinear">Rectilinear</option></select></label>
         <label>Output surface<select id="surface"><option value="spherical">Spherical</option><option value="cylindrical">Cylindrical</option></select></label>
+        <label>Detection resolution<select id="detectRes"><option value="0.8">Fast — 0.8 MP</option><option value="1.5" selected>Balanced — 1.5 MP</option><option value="2.0">Precision — 2 MP</option></select></label>
+        <p class="settings-note">Higher settings fit the ring more tightly and take proportionally longer. The rafter and ceiling fixes do not depend on this.</p>
         <label>Capture layout<select id="captureLayout"><option value="auto">Automatic — infer from the image count</option><option value="ring6_zenith_nadir">Panohead ring — 6 around, then zenith, nadir pair, floor patch</option><option value="custom">Unconstrained — no ring assumptions (other rigs)</option></select></label>
         <p id="layoutHint" class="settings-note" hidden>Unconstrained mode switches off the ring, zenith/nadir and patch logic: every frame is treated as an unrelated camera. It is the right choice for a rig that is not a level ring, and usually a much worse one for a panohead capture.</p>
       </div>
@@ -704,6 +706,7 @@ function projectSnapshot() {
       lens_model: $("lensModel").value,
       surface: $("surface").value,
       capture_layout: resolvedCaptureLayout(),
+      work_megapix: Number($("detectRes").value) || 1.5,
       ratio: projectNumber("ratio", 0.75),
       ransac_thresh_px: projectNumber("ransac", 3.0),
       min_inliers: Math.round(projectNumber("minInliers", 30)),
@@ -746,6 +749,7 @@ function setProjectSettings(settings) {
   $("lensModel").value = values.lens_model || "circular_fisheye";
   $("surface").value = values.surface || "spherical";
   $("captureLayout").value = values.capture_layout || "auto";
+  $("detectRes").value = String(values.work_megapix ?? 1.5);
   $("layoutHint").hidden = $("captureLayout").value !== "custom";
   $("ratio").value = values.ratio ?? 0.75;
   $("ransac").value = values.ransac_thresh_px ?? 3.0;
@@ -2753,7 +2757,7 @@ def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
         # control-point solve. Composition remains at the selected preview or
         # full output resolution below.
         max_features=6000,
-        work_megapix=2.0,
+        work_megapix=float(settings.get("work_megapix") or 1.5),
         # The known six-around layout now solves per-image yaw plus small
         # bounded pitch/roll corrections.  Give that constrained solve enough
         # iterations to settle before rendering the baseline preview.
@@ -3752,7 +3756,7 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
         # This button is for interactive inspection. Match the sharp,
         # responsive initial panorama; reserve full-resolution composition
         # for an explicit export path rather than blocking the GUI here.
-        cfg.compose_megapix = 1.5
+        cfg.compose_megapix = 1.0
         normalized_manual = _normalize_manual_points(manual_points)
         _set_progress(state, lock, 12,
                       ("Applying live colour settings…"
