@@ -126,7 +126,7 @@ def _force_polar_caps(comp_warps: List[WarpedImage],
 
 
 def _close_pole_rows(pano: np.ndarray, label: np.ndarray,
-                     max_rows: int = 16) -> None:
+                     max_rows: int | None = None) -> None:
     """Fill uncovered pixels within a few rows of either pole.
 
     The projection rounds a row or two past the canvas, and where the polar
@@ -137,6 +137,10 @@ def _close_pole_rows(pano: np.ndarray, label: np.ndarray,
     single point, and a bounded stretch at most a couple of degrees away.
     """
     height = pano.shape[0]
+    if max_rows is None:
+        # The gap is angular, so the number of rows it occupies scales with
+        # the panorama height: about 1.3% of it.
+        max_rows = max(8, int(round(height * 0.030)))
     if height < 4 or max_rows < 1:
         return
     black = pano.sum(axis=2) == 0
