@@ -1732,6 +1732,36 @@ function paintMask(event) {
   updateMaskReadout();
   renderMask();
 }
+async function postMaskCanvas() {
+  // Serialise exactly what is on the layer right now.  Inverting rewrites the
+  // whole canvas, and going through the ordinary save path afterwards could
+  // run after the next frame had already cleared the layer -- which wrote an
+  // empty mask over a real one.
+  if (maskState.index < 0) return;
+  const flat = document.createElement("canvas");
+  flat.width = maskLayer.width; flat.height = maskLayer.height;
+  const fctx = flat.getContext("2d");
+  fctx.fillStyle = "#000";
+  fctx.fillRect(0, 0, flat.width, flat.height);
+  fctx.drawImage(maskLayer, 0, 0);
+  const pixels = fctx.getImageData(0, 0, flat.width, flat.height).data;
+  let count = 0;
+  for (let i = 0; i < pixels.length; i += 4) if (pixels[i] > 127) count += 1;
+  const hidden = (100 * count) / (flat.width * flat.height);
+  const data = flat.toDataURL("image/png");
+  try {
+    await fetch("/api/mask", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({index: maskState.index, png: data}),
+    });
+    setStatus(`Mask saved for image ${maskState.index + 1} (${hidden.toFixed(1)}% hidden).`);
+    refreshMaskBadges();
+    return hidden;
+  } catch (error) {
+    setStatus("Could not save the mask: " + error.message);
+    return null;
+  }
+}
 async function saveMask(notify = true) {
   // Never write while the frame is still loading: the arriving image clears
   // the layer, so a save in that window would persist an empty mask over a
@@ -1843,9 +1873,10 @@ $("maskInvert").onclick = async () => {
     pixels[i + 3] = hidden ? 0 : 255;
   }
   ctx.putImageData(data, 0, 0);
+  maskState.dirty = false;
   updateMaskReadout();
   renderMask();
-  await saveMask();
+  await postMaskCanvas();
 };
 $("maskClear").onclick = async () => {
   maskLayer.getContext("2d").clearRect(0, 0, maskLayer.width, maskLayer.height);
