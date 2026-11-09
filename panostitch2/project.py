@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import math
 from typing import Tuple
 
 import cv2
@@ -97,6 +98,17 @@ def _roi(cam: Camera, scale: float, surface: str,
             return 0, 0, 1, 1
         world = rays[valid] @ cam.R.T
         u, v = uv_from_rays(world, scale, surface, theta_c)
+        # A frame looking at a pole sees every longitude at once, so its
+        # footprint spans a full revolution.  Sampling the lens border can
+        # still return a narrow horizontal range when the azimuth reference
+        # is ill-defined at the pole, and the warp is then clipped to that
+        # range -- leaving a rectangular block of the cap with no coverage at
+        # all.  Force the full period for a near-vertical camera.
+        axis = cam.R @ np.array([0.0, 0.0, 1.0])
+        if abs(float(axis[1])) > math.cos(math.radians(30.0)) and surface == "spherical":
+            half = math.pi * scale
+            return (int(np.floor(-half)) - 1, int(np.floor(v.min())),
+                    int(np.ceil(half)) + 2, int(np.ceil(v.max())) + 1)
         return (int(np.floor(u.min())), int(np.floor(v.min())),
                 int(np.ceil(u.max())) + 1, int(np.ceil(v.max())) + 1)
     w, h = cam.size

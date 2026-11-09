@@ -5,6 +5,7 @@ import dataclasses
 import itertools
 import math
 import os
+from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 import cv2
@@ -125,7 +126,7 @@ def _force_polar_caps(comp_warps: List[WarpedImage],
 
 
 def _close_pole_rows(pano: np.ndarray, label: np.ndarray,
-                     max_rows: int = 8) -> None:
+                     max_rows: int = 16) -> None:
     """Fill uncovered pixels within a few rows of either pole.
 
     The projection rounds a row or two past the canvas, and where the polar
@@ -209,6 +210,36 @@ def _assign_patches(warps: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
         filled = (warped.mask > 0) & ~region
         seam_masks[warped.index] = (filled.astype(np.uint8) * 255)
         region |= filled
+
+
+def dump_warp_masks(cfg, warps) -> None:
+    """Write each warp's validity mask for post-mortem analysis.
+
+    When a region of the panorama comes out black the only question that
+    matters is whether any image was valid there, and which one.  These masks
+    answer it directly instead of being inferred from final pixels.
+    """
+    try:
+        os.makedirs(cfg.diag_dir, exist_ok=True)
+        for warped in warps:
+            cv2.imwrite(
+                os.path.join(cfg.diag_dir, f"warp_{warped.index + 1:02d}.png"),
+                (warped.mask > 0).astype(np.uint8) * 255)
+            with open(os.path.join(cfg.diag_dir,
+                                   f"warp_{warped.index + 1:02d}.txt"), "w") as handle:
+                handle.write(f"{warped.corner[0]} {warped.corner[1]} "
+                             f"{warped.image.shape[1]} {warped.image.shape[0]}\n")
+    except Exception as exc:
+        print("warp dump failed:", type(exc).__name__, exc)
+
+
+def pano_probe_shape(warps) -> tuple:
+    """Canvas size spanned by a list of warped images."""
+    x0 = min(w.corner[0] for w in warps)
+    y0 = min(w.corner[1] for w in warps)
+    x1 = max(w.corner[0] + w.image.shape[1] for w in warps)
+    y1 = max(w.corner[1] + w.image.shape[0] for w in warps)
+    return (y1 - y0, x1 - x0)
 
 
 class PanoStitcher:
@@ -585,6 +616,16 @@ class PanoStitcher:
             # multiband blending on every slider movement.
             if spherical_target_height is not None:
                 _close_pole_rows(pano, label)
+            if diag:
+                dump_warp_masks(cfg, comp_warps)
+                try:
+                    labels_path = os.path.join(cfg.diag_dir, "labels.npy")
+                    np.save(labels_path, label)
+                    with open(os.path.join(cfg.diag_dir, "geometry.txt"), "w") as handle:
+                        handle.write(f"crop_x0 {crop_x0} y0 {spherical_y0 if spherical_target_height else 0} "
+                                     f"scale {scale_full * compose_factor}\n")
+                except Exception as exc:
+                    print("label dump failed:", type(exc).__name__, exc)
             base_panorama = pano.copy()
             base_label = label.copy()
             base_corner = tuple(corner)
@@ -791,6 +832,34 @@ class PanoStitcher:
                     " did not receive meaningful panorama coverage after "
                     "the live seam update.")
 
+            if diag:
+                dump_warp_masks(cfg, comp_warps)
+            if False:
+                # Ground truth for a black region: who was valid there, who
+                # owned it, and where each warp's validity ended.  Guessing
+                # from the final pixels has cost more time than this dump.
+                try:
+                    os.makedirs(cfg.diag_dir, exist_ok=True)
+                    palette = np.zeros((256, 3), np.uint8)
+                    for slot in range(1, 32):
+                        palette[slot] = ((slot * 67) % 255, (slot * 131) % 255,
+                                         (slot * 197) % 255)
+                    owner = np.zeros(pano_probe_shape(comp_warps), np.uint8)
+                    for warped in comp_warps:
+                        gx = warped.corner[0] - min(w.corner[0] for w in comp_warps)
+                        gy = warped.corner[1] - min(w.corner[1] for w in comp_warps)
+                        hh, ww = warped.mask.shape
+                        tile = (seam_masks[warped.index] > 0).astype(np.uint8)
+                        owner[gy:gy + hh, gx:gx + ww] = np.maximum(
+                            owner[gy:gy + hh, gx:gx + ww],
+                            tile * (warped.index + 1))
+                        valid = (warped.mask > 0).astype(np.uint8) * 255
+                        cv2.imwrite(str(Path(cfg.diag_dir) /
+                                        f"warp_{warped.index + 1:02d}.png"), valid)
+                    cv2.imwrite(str(Path(cfg.diag_dir) / "ownership.png"),
+                                palette[owner])
+                except Exception as exc:
+                    print("diag dump failed:", type(exc).__name__, exc)
             blend_warps = comp_warps
             crop_x0 = min(warped.corner[0] for warped in comp_warps)
             spherical_y_bounds = None
