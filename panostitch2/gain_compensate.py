@@ -81,6 +81,15 @@ def compute_gains(warped: List[WarpedImage],
             if channel_matrix[i, i] == 0.0:
                 channel_matrix[i, i], channel_vector[i] = 1.0, 1.0
         g = np.linalg.solve(channel_matrix, channel_vector)
+        # The overlap term only constrains ratios: every gain may be scaled by
+        # a common factor without changing its cost.  With a weak prior the
+        # solver happily runs that factor to zero -- which is why enabling
+        # exposure compensation used to darken the whole panorama by 5x.
+        # Normalising the geometric mean to one keeps the ratios the solve
+        # found and pins the overall exposure.
+        scale = float(np.exp(np.mean(np.log(np.clip(g, 1e-6, None)))))
+        if np.isfinite(scale) and scale > 0:
+            g = g / scale
         for i, w in enumerate(warped):
             value = float(np.clip(g[i], 0.2, 5.0))
             if c is None:
