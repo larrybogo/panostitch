@@ -627,6 +627,15 @@ function resolvedCaptureLayout() {
   const count = sourceEntries.length;
   return [6, 8, 9, 10].includes(count) ? "ring6_zenith_nadir" : "custom";
 }
+function appearanceValue(mainId) {
+  const pair = panoSettingPairs.find(([, main]) => main === mainId);
+  const pano = pair ? $(pair[0]) : null;
+  const main = $(mainId);
+  if (pano && pano.offsetParent !== null) {
+    return pano.type === "checkbox" ? pano.checked : pano.value;
+  }
+  return main.type === "checkbox" ? main.checked : main.value;
+}
 function projectSnapshot() {
   const saved = pendingProject || {};
   const selected = selectedSourceNames();
@@ -647,16 +656,16 @@ function projectSnapshot() {
       ratio: projectNumber("ratio", 0.75),
       ransac_thresh_px: projectNumber("ransac", 3.0),
       min_inliers: Math.round(projectNumber("minInliers", 30)),
-      exposure_compensation: $("exposureCompensation").checked,
+      exposure_compensation: appearanceValue("exposureCompensation"),
       find_optimum_seams: $("findOptimumSeams").checked,
       blend_bands: Math.round(projectNumber("blendBands", 4)),
-      tone_mapping: $("toneMapping").checked,
+      tone_mapping: appearanceValue("toneMapping"),
       tone_brightness: projectNumber("toneBrightness", 0.20),
       tone_shadow_boost: projectNumber("toneShadows", 0.18),
       tone_highlight_reduce: projectNumber("toneHighlights", 0.12),
       tone_compression: projectNumber("toneCompression", 0.15),
-      white_balance: $("whiteBalance").checked,
-      post_process: $("postProcess").checked,
+      white_balance: appearanceValue("whiteBalance"),
+      post_process: appearanceValue("postProcess"),
       post_exposure_ev: projectNumber("postExposure", 0.0),
       post_saturation: projectNumber("postSaturation", 1.0),
     },
@@ -690,16 +699,16 @@ function setProjectSettings(settings) {
   $("ratio").value = values.ratio ?? 0.75;
   $("ransac").value = values.ransac_thresh_px ?? 3.0;
   $("minInliers").value = values.min_inliers ?? 30;
-  $("exposureCompensation").checked = values.exposure_compensation ?? true;
+  $("exposureCompensation").checked = values.exposure_compensation ?? false;
   $("findOptimumSeams").checked = values.find_optimum_seams ?? true;
   $("blendBands").value = values.blend_bands ?? 4;
-  $("toneMapping").checked = values.tone_mapping ?? true;
+  $("toneMapping").checked = values.tone_mapping ?? false;
   $("toneBrightness").value = values.tone_brightness ?? 0.20;
   $("toneShadows").value = values.tone_shadow_boost ?? 0.18;
   $("toneHighlights").value = values.tone_highlight_reduce ?? 0.12;
   $("toneCompression").value = values.tone_compression ?? 0.15;
-  $("whiteBalance").checked = values.white_balance ?? true;
-  $("postProcess").checked = values.post_process ?? true;
+  $("whiteBalance").checked = values.white_balance ?? false;
+  $("postProcess").checked = values.post_process ?? false;
   $("postExposure").value = values.post_exposure_ev ?? 0.0;
   $("postSaturation").value = values.post_saturation ?? 1.0;
   syncPanoControlsFromMain();
