@@ -3425,6 +3425,38 @@ def _merge_cached_alignment(cache: Dict[str, Any],
     )
 
 
+def _record_timing(started_at: float, settings: Dict[str, Any],
+                   image_count: int, verified: int) -> List[Dict[str, Any]]:
+    """Append this alignment's duration to a small history file.
+
+    The progress dialog shows one run at a time; a history is what turns
+    "it feels slow" into a number that can be compared across builds and
+    settings.
+    """
+    elapsed = round(time.time() - started_at, 1)
+    entry = {
+        "when": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "seconds": elapsed,
+        "images": image_count,
+        "verified_pairs": verified,
+        "layout": settings.get("capture_layout"),
+        "detect": settings.get("_detect_megapix"),
+    }
+    path = _session_root().parent / "timings.jsonl"
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+    history: List[Dict[str, Any]] = []
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            history = [json.loads(line) for line in handle if line.strip()][-20:]
+    except (OSError, ValueError):
+        history = [entry]
+    return history
+
+
 def _format_duration(seconds: float) -> str:
     """Human duration for the alignment banner."""
     total = int(round(seconds))
@@ -3580,6 +3612,8 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                          operation="Alignment complete",
                          message=message + initial_message + _format_duration_message(time.time() - started_at) + _capture_role_message(_capture_roles(settings, len(images))) + " Review the pairs, then preview the panorama.",
                          elapsed_seconds=round(time.time() - started_at, 1),
+                         timings=_record_timing(started_at, settings, len(images),
+                                                verified),
                          images=len(images),
                          verified=verified, best_inliers=best, pairs=reports,
                          panorama=initial_panorama,
