@@ -582,6 +582,34 @@ function progressTick() {
   const seconds = String(elapsed % 60).padStart(2, "0");
   $("progressStatus").textContent = `Panostitch is working · ${minutes}:${seconds}`;
 }
+// The progress card can be dragged so it stops covering the controls the
+// photographer wants to watch or change while an alignment runs.
+let progressDrag = null;
+let progressShift = { x: 0, y: 0 };
+function enableProgressDrag() {
+  const card = document.querySelector("#progressModal .progress-card");
+  if (!card) return;
+  card.style.cursor = "grab";
+  card.style.touchAction = "none";
+  card.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || event.target.closest("button")) return;
+    progressDrag = { x: event.clientX - progressShift.x, y: event.clientY - progressShift.y };
+    card.setPointerCapture(event.pointerId);
+    card.style.cursor = "grabbing";
+  });
+  card.addEventListener("pointermove", event => {
+    if (!progressDrag) return;
+    progressShift = { x: event.clientX - progressDrag.x, y: event.clientY - progressDrag.y };
+    card.style.transform = `translate(${progressShift.x}px, ${progressShift.y}px)`;
+  });
+  const stop = () => { progressDrag = null; card.style.cursor = "grab"; };
+  card.addEventListener("pointerup", stop);
+  card.addEventListener("pointercancel", stop);
+  card.addEventListener("dblclick", () => {
+    progressShift = { x: 0, y: 0 };
+    card.style.transform = "";
+  });
+}
 function showProgress(title, detail, percent = 0, cancellable = false) {
   $("progressTitle").textContent = title;
   $("progressDetail").textContent = detail;
@@ -609,6 +637,7 @@ function updateProgress(data) {
   showProgress(data.operation || "Working…", data.message || "Working…", data.progress ?? 0,
                true);
 }
+enableProgressDrag();
 function hideProgress() {
   if (progressTimer) {
     clearInterval(progressTimer);
