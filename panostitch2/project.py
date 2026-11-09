@@ -127,6 +127,21 @@ def warp_image(img: np.ndarray, cam: Camera, scale: float,
     mask = cv2.remap(ones, map_x, map_y, cv2.INTER_NEAREST,
                      borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     mask[~valid] = 0
+    if cam.projection == "circular_fisheye" and cam.fisheye_crop_radius:
+        # The calibrated circle is a little wider than the image the lens
+        # actually draws, so a thin ring of pure black surround is sampled as
+        # if it were data.  Wherever the map lands in that outer ring and the
+        # source pixel is black, drop it: it is the absence of an image, not
+        # the darkest part of one.
+        finite = np.isfinite(map_x) & np.isfinite(map_y)
+        rho = np.hypot(map_x - cam.center[0], map_y - cam.center[1])
+        outer = finite & (rho > 0.92 * float(cam.fisheye_crop_radius))
+        if outer.any():
+            sx = np.clip(map_x, 0, img.shape[1] - 1).astype(np.int32)
+            sy = np.clip(map_y, 0, img.shape[0] - 1).astype(np.int32)
+            luminance = img.sum(axis=2)[sy, sx]
+            mask[outer & (luminance < 6)] = 0
+
     if source_mask is not None:
         # Carry the photographer's exclusion polygons through the same map so
         # masked pixels are invalid everywhere downstream: seam finding,

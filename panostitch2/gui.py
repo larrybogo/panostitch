@@ -292,7 +292,7 @@ td:first-child { color:var(--muted); width:42%; }
     <h3 id="progressTitle">Working…</h3>
     <p id="progressDetail">Starting…</p>
     <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
-    <div class="progress-meta"><span>Panostitch is working</span><span id="progressPercent">0%</span></div>
+    <div class="progress-meta"><span id="progressStatus">Panostitch is working</span><span id="progressPercent">0%</span></div>
     <div class="progress-actions"><button id="cancelProgress" type="button" hidden>Cancel</button></div>
   </div>
 </div>
@@ -573,6 +573,15 @@ $("folderDrop").ondrop = event => {
     setStatus("The browser did not provide the folder path. Paste the local path or use Choose….");
   }
 };
+let progressTimer = null;
+let progressStartedAt = 0;
+function progressTick() {
+  if (!progressStartedAt) return;
+  const elapsed = Math.floor((Date.now() - progressStartedAt) / 1000);
+  const minutes = Math.floor(elapsed / 60);
+  const seconds = String(elapsed % 60).padStart(2, "0");
+  $("progressStatus").textContent = `Panostitch is working · ${minutes}:${seconds}`;
+}
 function showProgress(title, detail, percent = 0, cancellable = false) {
   $("progressTitle").textContent = title;
   $("progressDetail").textContent = detail;
@@ -582,6 +591,11 @@ function showProgress(title, detail, percent = 0, cancellable = false) {
   $("cancelProgress").hidden = !cancellable;
   $("cancelProgress").disabled = false;
   $("progressModal").classList.add("visible");
+  if (!progressTimer) {
+    progressStartedAt = Date.now();
+    progressTick();
+    progressTimer = setInterval(progressTick, 1000);
+  }
 }
 function updateProgress(data) {
   if (data.status !== "running") {
@@ -596,6 +610,12 @@ function updateProgress(data) {
                true);
 }
 function hideProgress() {
+  if (progressTimer) {
+    clearInterval(progressTimer);
+    progressTimer = null;
+    progressStartedAt = 0;
+  }
+  $("progressStatus").textContent = "Panostitch is working";
   $("progressModal").classList.remove("visible");
   $("cancelProgress").hidden = true;
   $("cancelProgress").disabled = false;
@@ -3405,6 +3425,25 @@ def _merge_cached_alignment(cache: Dict[str, Any],
     )
 
 
+def _format_duration(seconds: float) -> str:
+    """Human duration for the alignment banner."""
+    total = int(round(seconds))
+    minutes, rest = divmod(total, 60)
+    hours, minutes = divmod(minutes, 60)
+    parts = []
+    if hours:
+        parts.append(f"{hours} hour" + ("s" if hours != 1 else ""))
+    if minutes:
+        parts.append(f"{minutes} minute" + ("s" if minutes != 1 else ""))
+    if rest or not parts:
+        parts.append(f"{rest} second" + ("s" if rest != 1 else ""))
+    return " ".join(parts)
+
+
+def _format_duration_message(seconds: float) -> str:
+    return f" Alignment completed in {_format_duration(seconds)}."
+
+
 def _run_job(image_dir: str, settings: Dict[str, Any],
              manual_points: Dict[str, Any],
              excluded_images: List[str],
@@ -3412,6 +3451,7 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
              state: Dict[str, Any], lock: threading.Lock,
              cancel: threading.Event,
              project: Dict[str, Any] | None = None) -> None:
+    started_at = time.time()
     try:
         image_dir = os.path.abspath(os.path.expanduser(image_dir))
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -3538,7 +3578,8 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
             state.clear()
             state.update(status="aligned", progress=100,
                          operation="Alignment complete",
-                         message=message + initial_message + _capture_role_message(_capture_roles(settings, len(images))) + " Review the pairs, then preview the panorama.",
+                         message=message + initial_message + _format_duration_message(time.time() - started_at) + _capture_role_message(_capture_roles(settings, len(images))) + " Review the pairs, then preview the panorama.",
+                         elapsed_seconds=round(time.time() - started_at, 1),
                          images=len(images),
                          verified=verified, best_inliers=best, pairs=reports,
                          panorama=initial_panorama,
