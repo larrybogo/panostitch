@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import itertools
 import dataclasses
 import json
@@ -2123,9 +2124,26 @@ def _new_session_dir(prefix: str) -> Path:
     return target
 
 
+_mask_folder: Dict[str, str] = {"key": "default"}
+
+
+def _mask_key(image_dir: str | None) -> str:
+    """A stable, filesystem-safe key for one source folder."""
+    if not image_dir:
+        return "default"
+    digest = hashlib.sha1(os.path.abspath(image_dir).encode("utf-8")).hexdigest()
+    return digest[:16]
+
+
 def _mask_dir() -> Path:
-    """Where painted masks live for the current project."""
-    root = _session_root().parent / "masks"
+    """Where painted masks live for the current project.
+
+    Masks are keyed by source folder.  A single global directory meant that
+    loading any other folder either applied the wrong masks or wiped the ones
+    the photographer had just painted, which is exactly what happened when a
+    set was reloaded after masking.
+    """
+    root = _session_root().parent / "masks" / _mask_folder["key"]
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -2359,7 +2377,7 @@ def _load_job(image_dir: str, state: Dict[str, Any],
               project: Dict[str, Any] | None = None) -> None:
     try:
         image_dir = os.path.abspath(os.path.expanduser(image_dir))
-        _clear_masks()
+        _mask_folder["key"] = _mask_key(image_dir)
         out_dir = _new_session_dir("load")
         project = dict(project or {})
         project.setdefault("format", "panostitch-project")
