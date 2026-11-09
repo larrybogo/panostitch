@@ -125,7 +125,7 @@ def _force_polar_caps(comp_warps: List[WarpedImage],
 
 
 def _close_pole_rows(pano: np.ndarray, label: np.ndarray,
-                     max_rows: int = 28) -> None:
+                     max_rows: int = 40) -> None:
     """Fill uncovered pixels within a few rows of either pole.
 
     The projection rounds a row or two past the canvas, and where the polar
@@ -847,6 +847,10 @@ class PanoStitcher:
             if spherical_target_height is not None:
                 pano = pano[:spherical_target_height]
                 label = label[:spherical_target_height]
+                # The cached-render path needs the same pole closure as a
+                # fresh stitch; without it a band of black rows survives at
+                # the top and bottom of every composed panorama.
+                _close_pole_rows(pano, label)
 
             updated_cache.update(
                 base_panorama=pano.copy(), base_label=label.copy(),

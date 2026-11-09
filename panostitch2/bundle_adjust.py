@@ -7,7 +7,7 @@ import numpy as np
 
 from .camera import (Camera, _rot_y, known_ring_layout, layout_rotation)
 from .config import StitchConfig
-from .geometry import exp_so3
+from .geometry import exp_so3, log_so3
 from .fisheye import kabsch_rotation, pixels_to_rays
 from .match_graph import PanoramaTopology
 
@@ -325,9 +325,29 @@ def _wrap_angle(angle: float) -> float:
     return float(np.arctan2(np.sin(angle), np.cos(angle)))
 
 
+def _bounded_rotation(rotation: np.ndarray, reference: np.ndarray,
+                      max_angle_rad: float) -> np.ndarray:
+    """Limit how far a fitted rotation may move from its reference pose.
+
+    A pole frame owns the coverage of the whole cap, so its pose cannot be
+    left completely free: a few degrees of tilt walks the lens circle off the
+    pole and leaves a black hole that no blender can fill.  The fitted
+    rotation is slerped toward the reference just enough to respect the
+    bound, which keeps the yaw -- where the registration error actually lives
+    -- while limiting the tilt.
+    """
+    delta = reference.T @ rotation
+    vector = log_so3(delta)
+    angle = float(np.linalg.norm(vector))
+    if angle <= max_angle_rad or angle <= 1e-12:
+        return rotation
+    return reference @ exp_so3(vector * (max_angle_rad / angle))
+
+
 def _fit_free_rotations(cameras_by_id: Dict[int, Camera],
                         topo: PanoramaTopology,
-                        indices: List[int]) -> None:
+                        indices: List[int],
+                        max_tilt_deg: float | None = None) -> None:
     """Fit full 3-DOF rotations for cameras against already-solved neighbours.
 
     The ring is solved under the panohead constraint (yaw plus a bounded
@@ -389,7 +409,11 @@ def _fit_free_rotations(cameras_by_id: Dict[int, Camera],
         target = np.vstack(targets)
         if len(source) < 6:
             continue
-        camera.R = kabsch_rotation(source, target)
+        fitted = kabsch_rotation(source, target)
+        if max_tilt_deg is not None:
+            fitted = _bounded_rotation(
+                fitted, camera.R, np.radians(max_tilt_deg))
+        camera.R = fitted
 
 
 def _fit_patch_rotations(cameras_by_id: Dict[int, Camera],
@@ -778,7 +802,8 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
     # top rows, which the pole closure now absorbs, so the ceiling registers
     # and the cap closes.
     _fit_free_rotations(cameras_by_id, topo,
-                        [image for image in order if 6 <= image < 9])
+                        [image for image in order if 6 <= image < 9],
+                        max_tilt_deg=3.0)
     # Patches are fitted afterwards so they can use the pole frames as well as
     # the ring; fitting them together with the poles would hide one free
     # camera behind another and lose the nadir-to-patch correspondences.
