@@ -109,6 +109,10 @@ button { cursor:pointer; color:#07120b; background:var(--good); border:0; border
 button:disabled { cursor:default; opacity:.5; }
 #run { margin-top:12px; width:auto; }
 #status { margin-top:10px; padding:6px 0; border:0; color:var(--muted); white-space:pre-wrap; }
+#sphereWrap { position:relative; width:100%; height:100%; background:#000; }
+#sphereCanvas { width:100%; height:100%; display:block; cursor:grab; }
+#sphereWrap .sphere-hint { position:absolute; left:10px; bottom:8px; font-size:11px;
+  color:#cfd8e3; background:rgba(0,0,0,0.45); padding:3px 7px; border-radius:5px; pointer-events:none; }
 #progressModal { display:none; position:fixed; inset:0; z-index:20; align-items:center;
                 justify-content:center; background:#0009; }
 #progressModal.visible { display:flex; }
@@ -404,9 +408,17 @@ td:first-child { color:var(--muted); width:42%; }
     <p id="editorStatus" class="editor-help">No manual points added.</p>
   </div>
   <div id="panoPanel" class="result-panel" hidden>
-    <div class="toolbar"><strong>Panorama</strong><button id="panoMapToggle" disabled>Show stitch map</button><span class="muted">red lines = seam ownership · labels = source image numbers</span></div>
+    <div class="toolbar"><strong>Panorama</strong><button id="sphereToggle" disabled>360 view</button>
+    <button id="panoMapToggle" disabled>Show stitch map</button><span class="muted">red lines = seam ownership · labels = source image numbers</span></div>
     <div class="pano-editor-shell">
-      <div class="viewer"><div id="panoEmpty" class="empty">An initial panorama will appear here after alignment.</div><img id="panoImg" hidden></div>
+      <div class="viewer">
+        <div id="panoEmpty" class="empty">An initial panorama will appear here after alignment.</div>
+        <img id="panoImg" hidden>
+        <div id="sphereWrap" hidden>
+          <canvas id="sphereCanvas"></canvas>
+          <div class="sphere-hint">drag to look around · wheel to zoom · double-click to reset</div>
+        </div>
+      </div>
       <div class="pano-editor-sidebar">
         <details open><summary>Display</summary><div class="pano-settings-body">
           <label class="check-label"><input id="panoShowMap" type="checkbox" disabled> Show red stitch map</label>
@@ -613,6 +625,115 @@ function enableProgressDrag() {
     card.style.transform = "";
   });
 }
+
+// ---- integrated 360 viewer -------------------------------------------------
+// An equirectangular panorama is only useful if you can look at the poles.
+// This is a pinhole projection rendered per pixel onto a canvas: no plugin,
+// no external viewer, and the same code will serve the patch tool because it
+// already knows how a screen point maps to a longitude and latitude.
+const sphere = {
+  yaw: 0, pitch: 0, fov: 75 * Math.PI / 180,
+  source: null, w: 0, h: 0, data: null, box: null, drag: null, ready: false,
+};
+function sphereEnsureSource() {
+  const img = $("panoImg");
+  if (!img || !img.src) return false;
+  if (sphere.source === img.src && sphere.data) return true;
+  const off = document.createElement("canvas");
+  off.width = img.naturalWidth || img.width;
+  off.height = img.naturalHeight || img.height;
+  if (!off.width || !off.height) return false;
+  off.getContext("2d").drawImage(img, 0, 0);
+  sphere.w = off.width; sphere.h = off.height;
+  sphere.data = off.getContext("2d").getImageData(0, 0, off.width, off.height).data;
+  sphere.box = off; sphere.source = img.src;
+  return true;
+}
+function sphereDraw() {
+  const canvas = $("sphereCanvas");
+  if (!canvas || canvas.offsetParent === null) return;
+  if (!sphereEnsureSource()) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cssW = canvas.clientWidth || 800;
+  const cssH = canvas.clientHeight || 420;
+  if (canvas.width !== Math.round(cssW * dpr)) { canvas.width = Math.round(cssW * dpr); }
+  if (canvas.height !== Math.round(cssH * dpr)) { canvas.height = Math.round(cssH * dpr); }
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+  const image = ctx.createImageData(w, h);
+  const out = image.data;
+  const src = sphere.data, sw = sphere.w, sh = sphere.h;
+  const focal = (h / 2) / Math.tan(sphere.fov / 2);
+  const cy = Math.cos(sphere.yaw), sy = Math.sin(sphere.yaw);
+  const cp = Math.cos(sphere.pitch), sp = Math.sin(sphere.pitch);
+  for (let y = 0; y < h; y++) {
+    const vy = (y - h / 2) / focal;
+    for (let x = 0; x < w; x++) {
+      const vx = (x - w / 2) / focal;
+      // camera space ray, then yaw/pitch
+      let dx = vx, dy = vy, dz = 1.0;
+      const ny = dy * cp - dz * sp, nz = dy * sp + dz * cp;
+      dy = ny; dz = nz;
+      const nx = dx * cy + dz * sy, nz2 = -dx * sy + dz * cy;
+      dx = nx; dz = nz2;
+      const len = Math.hypot(dx, dy, dz);
+      const lat = Math.asin(Math.max(-1, Math.min(1, dy / len)));
+      const lon = Math.atan2(dx, dz);
+      const u = ((lon / (2 * Math.PI)) + 0.5) * sw;
+      const v = (0.5 - lat / Math.PI) * sh;
+      const x0 = ((u | 0) + sw) % sw, y0 = Math.max(0, Math.min(sh - 1, v | 0));
+      const x1 = (x0 + 1) % sw, y1 = Math.min(sh - 1, y0 + 1);
+      const fx = u - Math.floor(u), fy = v - Math.floor(v);
+      const o = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const a = src[(y0 * sw + x0) * 4 + c], b = src[(y0 * sw + x1) * 4 + c];
+        const cc = src[(y1 * sw + x0) * 4 + c], d = src[(y1 * sw + x1) * 4 + c];
+        const top = a + (b - a) * fx, bot = cc + (d - cc) * fx;
+        out[o + c] = top + (bot - top) * fy;
+      }
+      out[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+}
+function sphereSetVisible(on) {
+  $("sphereWrap").hidden = !on;
+  const img = $("panoImg");
+  img.hidden = on ? true : !img.src;
+  $("sphereToggle").textContent = on ? "Equirect view" : "360 view";
+  if (on) sphereDraw();
+}
+if ($("sphereToggle")) {
+  $("sphereToggle").onclick = () => sphereSetVisible($("sphereWrap").hidden);
+  const canvas = $("sphereCanvas");
+  canvas.addEventListener("pointerdown", event => {
+    sphere.drag = { x: event.clientX, y: event.clientY, yaw: sphere.yaw, pitch: sphere.pitch };
+    canvas.setPointerCapture(event.pointerId);
+    canvas.style.cursor = "grabbing";
+  });
+  canvas.addEventListener("pointermove", event => {
+    if (!sphere.drag) return;
+    const k = sphere.fov / Math.max(200, canvas.clientHeight);
+    sphere.yaw = sphere.drag.yaw - (event.clientX - sphere.drag.x) * k;
+    sphere.pitch = Math.max(-1.5, Math.min(1.5,
+      sphere.drag.pitch - (event.clientY - sphere.drag.y) * k));
+    sphereDraw();
+  });
+  const stopDrag = () => { sphere.drag = null; canvas.style.cursor = "grab"; };
+  canvas.addEventListener("pointerup", stopDrag);
+  canvas.addEventListener("pointercancel", stopDrag);
+  canvas.addEventListener("wheel", event => {
+    event.preventDefault();
+    sphere.fov = Math.max(20 * Math.PI / 180,
+      Math.min(110 * Math.PI / 180, sphere.fov * (event.deltaY > 0 ? 1.08 : 0.92)));
+    sphereDraw();
+  }, { passive: false });
+  canvas.addEventListener("dblclick", () => {
+    sphere.yaw = 0; sphere.pitch = 0; sphere.fov = 75 * Math.PI / 180; sphereDraw();
+  });
+  window.addEventListener("resize", () => { if (!$("sphereWrap").hidden) sphereDraw(); });
+}
+
 function showProgress(title, detail, percent = 0, cancellable = false) {
   $("progressTitle").textContent = title;
   $("progressDetail").textContent = detail;
@@ -1489,6 +1610,7 @@ function render(data) {
   panoramaOverlay = data.panorama_overlay || "";
   if (panoramaOverlay && !panoramaDisplayChosen) showPanoramaOverlay = true;
   $("panoMapToggle").disabled = !panoramaOverlay;
+  if ($("sphereToggle")) $("sphereToggle").disabled = !data.panorama;
   $("panoShowMap").disabled = !panoramaOverlay;
   syncPanoControlsFromMain();
   if (data.panorama_stage === "stale") {
@@ -1501,6 +1623,13 @@ function render(data) {
     const panoName = showPanoramaOverlay && panoramaOverlay ? panoramaOverlay : data.panorama;
     $("panoMapToggle").textContent = showPanoramaOverlay ? "Show panorama" : "Show stitch map";
     $("panoImg").src = "/artifact/" + encodeURIComponent(panoName) + "?t=" + Date.now();
+    // A new panorama invalidates the decoded pixels the 360 view is holding.
+    if (typeof sphere !== "undefined" && sphere) sphere.source = null;
+    if ($("sphereWrap") && !$("sphereWrap").hidden) {
+      const img = $("panoImg");
+      const once = () => { sphere.source = null; sphereDraw(); img.removeEventListener("load", once); };
+      img.addEventListener("load", once);
+    }
   }
   if (reports.length) {
     if (editorPage && (editorLeftIndex < 0 || editorRightIndex < 0)) { editorLeftIndex = reports[0].i; editorRightIndex = reports[0].j; }
