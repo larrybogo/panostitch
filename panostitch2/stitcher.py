@@ -565,8 +565,12 @@ class PanoStitcher:
             if cfg.surface == "spherical":
                 period = max(1, int(round(2.0 * math.pi * scale_full
                                           * compose_factor)))
-                spherical_target_height = max(
-                    1, int(round(math.pi * scale_full * compose_factor)))
+                # A full sphere is exactly twice as wide as it is tall.  Rounding
+                # the width and the height independently can leave the result one
+                # pixel off 2:1, and strict players (Pano2VR among them) treat
+                # that as a cropped equirectangular and clamp the tilt so the
+                # poles cannot be reached.  Derive the height from the width.
+                spherical_target_height = max(1, period // 2)
                 spherical_y0 = int(round(
                     -0.5 * math.pi * scale_full * compose_factor))
                 spherical_y_bounds = (
@@ -871,8 +875,12 @@ class PanoStitcher:
             if cfg.surface == "spherical":
                 period = max(1, int(round(2.0 * math.pi * scale_full
                                           * compose_factor)))
-                spherical_target_height = max(
-                    1, int(round(math.pi * scale_full * compose_factor)))
+                # A full sphere is exactly twice as wide as it is tall.  Rounding
+                # the width and the height independently can leave the result one
+                # pixel off 2:1, and strict players (Pano2VR among them) treat
+                # that as a cropped equirectangular and clamp the tilt so the
+                # poles cannot be reached.  Derive the height from the width.
+                spherical_target_height = max(1, period // 2)
                 spherical_y0 = int(round(
                     -0.5 * math.pi * scale_full * compose_factor))
                 spherical_y_bounds = (
