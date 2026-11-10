@@ -123,6 +123,35 @@ button:disabled { cursor:default; opacity:.5; }
 .step-panels { padding:4px 10px 14px; }
 .step-panel .step-title { font-weight:600; margin:2px 0 6px; }
 .step-panel button { width:100%; margin-top:8px; }
+
+/* ---- layout refresh: numbered workflow down the left, work area right ---- */
+main { display:grid; grid-template-columns:296px minmax(0,1fr); align-items:start;
+       min-height:calc(100vh - 76px); }
+aside { position:sticky; top:0; max-height:100vh; overflow-y:auto;
+        padding:12px 10px 18px; border-right:1px solid var(--line); background:#14181f; }
+section { padding:20px 26px 40px; }
+#stepRail { gap:1px; padding:0 0 8px; border-bottom:1px solid var(--line); margin-bottom:10px; }
+.step-btn { padding:10px 12px; font-size:13.5px; }
+.step-btn .step-name { letter-spacing:.01em; }
+.step-panels { min-height:120px; }
+.step-panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; }
+.step-panel .step-title { font-size:15px; margin:0 0 8px; }
+.step-panel .settings-note, .step-panel p { font-size:12.5px; line-height:1.45; }
+.step-panel label { margin:10px 0 6px; font-size:12.5px; }
+.step-panel button { width:100%; margin-top:10px; }
+#loadStep .load-images-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+#loadStep .load-images-row button { width:auto; margin:0; }
+.setup-grid { gap:10px; }
+.summary .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+.viewer { border-radius:12px; border:1px solid var(--line); }
+.toolbar { border-radius:10px 10px 0 0; }
+button { transition:background .12s ease, opacity .12s ease; }
+button:hover:not(:disabled) { filter:brightness(1.06); }
+@media (max-width:900px) {
+  main { grid-template-columns:1fr; }
+  aside { position:static; max-height:none; border-right:0; border-bottom:1px solid var(--line); }
+  section { padding:16px; }
+}
 #sphereWrap { position:relative; width:100%; height:100%; background:#000; }
 #sphereCanvas { width:100%; height:100%; display:block; cursor:grab; }
 #sphereWrap .sphere-hint { position:absolute; left:10px; bottom:8px; font-size:11px;
