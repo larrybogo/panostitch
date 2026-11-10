@@ -18,9 +18,20 @@ if [ ! -x "$PYTHON" ]; then
     exit 1
 fi
 
+# Identity of the code on disk right now.  The version number alone cannot
+# distinguish two commits, which is how clicking the icon kept reopening a
+# server built hours earlier.
+build_stamp() {
+    git -C "$PROJECT_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown
+}
+
 version_matches() {
     curl -fsS --max-time 1 "http://127.0.0.1:$1/api/version" 2>/dev/null \
-        | grep -Fq '"version": "'"$VERSION"'"'
+        | grep -Fq '"build": "'"$(build_stamp)"'"'
+}
+
+port_serving_something() {
+    curl -fsS --max-time 1 "http://127.0.0.1:$1/" >/dev/null 2>&1
 }
 
 # Reuse this build if it is already running; if an older build holds the
@@ -32,7 +43,14 @@ while [ "$port" -le $((PORT + 10)) ]; do
         xdg-open "$URL" >/dev/null 2>&1 &
         exit 0
     fi
-    if ! curl -fsS --max-time 1 "http://127.0.0.1:$port/" >/dev/null 2>&1; then
+    if ! port_serving_something "$port"; then
+        break
+    fi
+    # Something is already answering on the port but it is not this build:
+    # stop it so the newer code can take the port it expects.
+    if [ "$port" = "$PORT" ]; then
+        command -v fuser >/dev/null 2>&1 && fuser -k "$port/tcp" 2>/dev/null || true
+        sleep 1
         break
     fi
     port=$((port + 1))

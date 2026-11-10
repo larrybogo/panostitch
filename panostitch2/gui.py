@@ -3827,6 +3827,30 @@ _KNOWN_EDITORS = (
 )
 
 
+def _build_stamp() -> str:
+    """Identify this exact source tree, not just its version number.
+
+    The launcher uses it to decide whether the server already running is this
+    build.  A version string alone cannot tell two commits apart, so clicking
+    the icon could keep opening an old server forever.
+    """
+    root = str(Path(__file__).resolve().parent.parent)
+    try:
+        result = subprocess.run(["git", "-C", root, "rev-parse", "--short", "HEAD"],
+                                capture_output=True, text=True, timeout=3)
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    newest = 0.0
+    for path in Path(__file__).resolve().parent.glob("*.py"):
+        newest = max(newest, path.stat().st_mtime)
+    return f"mtime-{int(newest)}"
+
+
+_BUILD = _build_stamp()
+
+
 def _detect_editors() -> List[Dict[str, str]]:
     """Image editors this machine can actually launch.
 
