@@ -327,6 +327,8 @@ td:first-child { color:var(--muted); width:42%; }
       <div class="setup-grid">
         <label>Lens projection<select id="lensModel"><option value="circular_fisheye">Circular fisheye</option><option value="full_frame_fisheye">Full-frame fisheye</option><option value="rectilinear">Rectilinear</option></select></label>
         <label>Output surface<select id="surface"><option value="spherical">Spherical</option><option value="cylindrical">Cylindrical</option></select></label>
+        <label>Patch editor<select id="patchEditor"><option value="">Detecting…</option></select></label>
+        <p class="settings-note">Which program opens a patch for retouching. The desktop default is usually an image viewer, so the list only offers editors that are installed.</p>
         <label>Detection resolution<select id="detectRes"><option value="0.8">Fast — 0.8 MP</option><option value="1.5" selected>Balanced — 1.5 MP</option><option value="2.0">Precision — 2 MP</option></select></label>
         <p class="settings-note">Higher settings fit the ring more tightly and take proportionally longer. The rafter and ceiling fixes do not depend on this.</p>
         <label>Capture layout<select id="captureLayout"><option value="auto">Automatic — infer from the image count</option><option value="ring6_zenith_nadir">Panohead ring — 6 around, then zenith, nadir pair, floor patch</option><option value="custom">Unconstrained — no ring assumptions (other rigs)</option></select></label>
@@ -828,6 +830,7 @@ function projectSnapshot() {
       surface: $("surface").value,
       capture_layout: resolvedCaptureLayout(),
       work_megapix: Number($("detectRes").value) || 1.5,
+      patch_editor: $("patchEditor").value || "photocraft",
       ratio: projectNumber("ratio", 0.75),
       ransac_thresh_px: projectNumber("ransac", 3.0),
       min_inliers: Math.round(projectNumber("minInliers", 30)),
@@ -848,6 +851,25 @@ function projectSnapshot() {
     save_path: $("savePath").value.trim(),
   };
 }
+async function loadEditors() {
+  try {
+    const response = await fetch("/api/editors");
+    const data = await response.json();
+    const select = $("patchEditor");
+    const chosen = select.value || (pendingProject && pendingProject.settings && pendingProject.settings.patch_editor) || "";
+    select.innerHTML = "";
+    (data.editors || []).forEach(editor => {
+      const option = document.createElement("option");
+      option.value = editor.id;
+      option.textContent = editor.name;
+      select.appendChild(option);
+    });
+    if (chosen && [...select.options].some(o => o.value === chosen)) select.value = chosen;
+  } catch (error) {
+    $("patchEditor").innerHTML = '<option value="">Unavailable</option>';
+  }
+}
+loadEditors();
 async function chooseProjectPath(mode) {
   const response = await fetch("/api/choose-project-path", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode, path: $("path").value})});
   const data = await response.json();
@@ -871,6 +893,9 @@ function setProjectSettings(settings) {
   $("surface").value = values.surface || "spherical";
   $("captureLayout").value = values.capture_layout || "auto";
   $("detectRes").value = String(values.work_megapix ?? 1.5);
+  if (values.patch_editor && $("patchEditor")) {
+    $("patchEditor").value = values.patch_editor;
+  }
   $("layoutHint").hidden = $("captureLayout").value !== "custom";
   $("ratio").value = values.ratio ?? 0.75;
   $("ransac").value = values.ransac_thresh_px ?? 3.0;
@@ -3636,6 +3661,40 @@ def _merge_cached_alignment(cache: Dict[str, Any],
     )
 
 
+_KNOWN_EDITORS = (
+    ("photocraft", "PhotoCraft"),
+    ("gimp", "GIMP"),
+    ("krita", "Krita"),
+    ("photoshop", "Photoshop (Wine)"),
+    ("pinta", "Pinta"),
+    ("inkscape", "Inkscape"),
+)
+
+
+def _detect_editors() -> List[Dict[str, str]]:
+    """Image editors this machine can actually launch.
+
+    The patch round-trip needs an external editor, and the desktop's default
+    image handler is usually a viewer, not an editor, so the list is built
+    from what is installed rather than from the MIME association.
+    """
+    found: List[Dict[str, str]] = []
+    for command, name in _KNOWN_EDITORS:
+        path = shutil.which(command)
+        if path:
+            found.append({"id": command, "name": name, "command": path})
+    try:
+        default = subprocess.run(
+            ["xdg-mime", "query", "default", "image/png"],
+            capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        default = ""
+    if default:
+        found.append({"id": "default", "name": f"System default ({default})",
+                      "command": "xdg-open"})
+    return found
+
+
 def _record_timing(started_at: float, settings: Dict[str, Any],
                    image_count: int, verified: int,
                    stages: Dict[str, float] | None = None) -> List[Dict[str, Any]]:
@@ -4352,6 +4411,10 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     "version": __version__,
                     "source": str(Path(__file__).resolve().parent.parent),
                 }).encode(), "application/json")
+                return
+            if parsed.path == "/api/editors":
+                self._send(json.dumps({"editors": _detect_editors()}).encode(),
+                           "application/json")
                 return
             if parsed.path == "/api/masks":
                 masked = []
