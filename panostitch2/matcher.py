@@ -127,14 +127,48 @@ def _descriptor_matcher(cfg: StitchConfig):
     return cv2.BFMatcher(descriptor_norm(cfg))
 
 
+_TRAINED: dict = {}
+
+
+def _trained_matcher(index: int, features: ImageFeatures, cfg: StitchConfig):
+    """One search index per image, built once and reused for every pair.
+
+    The index used to be rebuilt for each pair, so a ten-image run built it 28
+    times for nothing.  Keyed by object id because a Features object is only
+    valid for one run.
+    """
+    key = (index, id(features))
+    cached = _TRAINED.get(key)
+    if cached is not None:
+        return cached
+    matcher = _descriptor_matcher(cfg)
+    if hasattr(matcher, "add"):
+        matcher.add([features.descriptors])
+        matcher.train()
+    _TRAINED[key] = matcher
+    return matcher
+
+
+def clear_matcher_cache() -> None:
+    _TRAINED.clear()
+
+
 def _filtered_matches(fi: ImageFeatures, fj: ImageFeatures,
-                      cfg: StitchConfig) -> Tuple[np.ndarray, np.ndarray]:
+                      cfg: StitchConfig,
+                      index_i: int | None = None,
+                      index_j: int | None = None) -> Tuple[np.ndarray, np.ndarray]:
     if len(fi.keypoints) < 4 or len(fj.keypoints) < 4:
         return np.zeros(0, int), np.zeros(0, int)
-    bf = _descriptor_matcher(cfg)
+    # Match against the pre-trained index of the *other* image.
+    if index_j is not None:
+        bf = _trained_matcher(index_j, fj, cfg)
+        fwd_hits = bf.knnMatch(fi.descriptors, k=2)
+    else:
+        bf = _descriptor_matcher(cfg)
+        fwd_hits = bf.knnMatch(fi.descriptors, fj.descriptors, k=2)
 
     fwd = {}
-    for m, n in bf.knnMatch(fi.descriptors, fj.descriptors, k=2):
+    for m, n in fwd_hits:
         if m.distance < cfg.ratio * n.distance:
             fwd[m.queryIdx] = m.trainIdx
 
@@ -145,7 +179,12 @@ def _filtered_matches(fi: ImageFeatures, fj: ImageFeatures,
         return idx[:, 0], idx[:, 1]
 
     bwd = {}
-    for m, n in bf.knnMatch(fj.descriptors, fi.descriptors, k=2):
+    if index_i is not None:
+        back = _trained_matcher(index_i, fi, cfg)
+        back_hits = back.knnMatch(fj.descriptors, k=2)
+    else:
+        back_hits = bf.knnMatch(fj.descriptors, fi.descriptors, k=2)
+    for m, n in back_hits:
         if m.distance < cfg.ratio * n.distance:
             bwd[m.queryIdx] = m.trainIdx
     pairs = [(qi, ti) for qi, ti in fwd.items() if bwd.get(ti) == qi]
@@ -157,9 +196,11 @@ def _filtered_matches(fi: ImageFeatures, fj: ImageFeatures,
 
 def match_pair(fi: ImageFeatures, fj: ImageFeatures,
                cfg: StitchConfig,
-               manual_points: Optional[List[Tuple[float, float, float, float]]] = None
+               manual_points: Optional[List[Tuple[float, float, float, float]]] = None,
+               index_i: int | None = None,
+               index_j: int | None = None,
                ) -> Optional[PairMatch]:
-    ii, jj = _filtered_matches(fi, fj, cfg)
+    ii, jj = _filtered_matches(fi, fj, cfg, index_i, index_j)
     manual = manual_points or []
     num_raw = len(ii) + len(manual)
     required = (max(4, min(max(cfg.min_inliers, 4), len(manual)))
@@ -408,7 +449,7 @@ def match_all_pairs(
 
     for pair_number, (a, b) in enumerate(combinations, 1):
         points = (manual_points or {}).get((a, b), [])
-        pm = match_pair(features[a], features[b], cfg, points)
+        pm = match_pair(features[a], features[b], cfg, points, a, b)
         ring_adjacent = (known_layout and a < 6 and b < 6
                          and ((b - a) % 6 in (1, 5)))
         polar_pair = known_layout and (a >= 6 or b >= 6) and not (a >= 6 and b >= 6)
@@ -427,7 +468,7 @@ def match_all_pairs(
                 fisheye_ransac_threshold_deg=max(
                     cfg.fisheye_ransac_threshold_deg, 8.0),
             )
-            pm = match_pair(features[a], features[b], relaxed, points)
+            pm = match_pair(features[a], features[b], relaxed, points, a, b)
         if pm is not None and layout_compatible(pm):
             out.append(pm)
         if progress:
