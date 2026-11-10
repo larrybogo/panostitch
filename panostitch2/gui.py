@@ -2574,6 +2574,10 @@ def _set_progress(state: Dict[str, Any], lock: threading.Lock,
                      message=message, operation=operation)
 
 
+class _AlignmentOnly(Exception):
+    """Raised to skip panorama construction without reporting a failure."""
+
+
 class _OperationCancelled(Exception):
     pass
 
@@ -2904,8 +2908,21 @@ def _save_control_point_views(
     palette = [(40, 220, 80), (255, 190, 40), (210, 80, 220),
                (40, 190, 235), (235, 120, 50)]
     for side, image_index in (("left", report["i"]), ("right", report["j"])):
-        view = images[image_index].copy()
+        source = images[image_index]
+        h0, w0 = source.shape[:2]
+        # These views are shown at a few hundred pixels; drawing and encoding
+        # them at 20 MP cost about 0.3 s each, four files per pair.
+        scale = min(1.0, 1200.0 / max(h0, w0))
+        if scale < 1.0:
+            source = cv2.resize(source, None, fx=scale, fy=scale,
+                                interpolation=cv2.INTER_AREA)
+        view = source.copy()
         h, w = view.shape[:2]
+        if scale < 1.0:
+            display_points = [
+                ((p[0][0] * scale, p[0][1] * scale),
+                 (p[1][0] * scale, p[1][1] * scale), p[2])
+                for p in display_points]
         marker_size = max(18, int(min(w, h) / 90))
         font_scale = max(0.55, min(1.25, min(w, h) / 2200.0))
         thickness = max(1, int(round(font_scale * 1.5)))
@@ -2941,6 +2958,16 @@ def _save_warp_preview(images: List[np.ndarray], report: Dict[str, Any],
                        homography: np.ndarray | None, path: Path) -> None:
     left, right = images[report["i"]], images[report["j"]]
     height, width = left.shape[:2]
+    if max(height, width) > 1200:
+        factor = 1200.0 / max(height, width)
+        height, width = int(height * factor), int(width * factor)
+        left = cv2.resize(left, (width, height), interpolation=cv2.INTER_AREA)
+        right = cv2.resize(right, (width, height), interpolation=cv2.INTER_AREA)
+        if homography is not None:
+            homography = homography.copy()
+            homography[0, :] /= factor
+            homography[1, :] /= factor
+            homography[2, :] /= factor
     if homography is None:
         preview = left.copy()
         cv2.putText(preview, "No homography available for this pair",
@@ -3903,10 +3930,18 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
         initial_message = " Initial panorama unavailable until the overlap graph has enough connected pairs."
         initial_coverage_warnings: List[int] = []
         initial_coverage_pixels: Dict[str, int] = {}
-        _set_progress(state, lock, 57,
-                      message + " Building the initial alignment panorama…",
-                      "Building initial panorama")
+        # Alignment solves the cameras.  Building the panorama is the slow
+        # part -- warping, seam finding and blending -- and PTGUI defers it to
+        # an explicit preview, so waiting for it is a separate decision.
+        build_panorama = bool(settings.get("build_panorama_on_align", False))
+        initial_result = None
+        if build_panorama:
+            _set_progress(state, lock, 57,
+                          message + " Building the initial alignment panorama…",
+                          "Building initial panorama")
         try:
+            if not build_panorama:
+                raise _AlignmentOnly()
             initial_cfg = copy.copy(cfg)
             initial_cfg.min_inliers = min(cfg.min_inliers, 6)
             initial_cfg.min_confidence = 0.0
@@ -3963,6 +3998,8 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                         f" Images {labels} have limited seam coverage in this"
                         " diagnostic view; Preview will show the full result."
                     )
+        except _AlignmentOnly:
+            initial_message = " Cameras solved. Preview builds the panorama."
         except _OperationCancelled:
             raise
         except Exception as exc:
@@ -3976,17 +4013,17 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                          timings=_record_timing(
                              started_at, settings, len(images), verified,
                              initial_result.timer.durations
-                             if initial_panorama else None),
+                             if (initial_panorama and initial_result) else None),
                          images=len(images),
                          verified=verified, best_inliers=best, pairs=reports,
                          panorama=initial_panorama,
                          panorama_overlay=initial_panorama_overlay,
                          panorama_stage="initial",
                          render_cache=(initial_result.render_cache
-                                       if initial_panorama else None),
+                                       if (initial_panorama and initial_result) else None),
                          layout=initial_layout,
-                         kept_images=[int(index) for index in initial_result.topology.kept] if initial_panorama else [],
-                         rejected_images=[int(index) for index in initial_result.topology.rejected] if initial_panorama else [],
+                         kept_images=[int(index) for index in topology.kept],
+                         rejected_images=[int(index) for index in topology.rejected],
                          quality_ok=False,
                          coverage_warnings=initial_coverage_warnings,
                          coverage_pixels=initial_coverage_pixels,
