@@ -41,7 +41,7 @@ HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Panostitch2 visual test bench</title>
+<title>Panostitch — 360º image stitching</title>
 <style>
 :root { color-scheme: dark; --bg:#101318; --panel:#191e26; --line:#303846;
         --muted:#9aa6b5; --text:#edf2f7; --good:#45d483; --bad:#ff7272;
@@ -364,7 +364,7 @@ td:first-child { color:var(--muted); width:42%; }
     <div class="menu"><button>View</button><div class="dropdown"><button onclick="viewMode='points';showSelected()">Control points</button><button onclick="viewMode='matches';showSelected()">Match lines</button><button onclick="viewMode='warp';showSelected()">Warped blend</button></div></div>
     <div class="menu"><button>Help</button><div class="dropdown"><button onclick="setStatus('Enter the lens projection, focal length and crop factor before alignment.')">Lens setup help</button><button onclick="showAbout()">About</button></div></div>
   </nav>
-  <h1>Panostitch2 visual test bench</h1><p>Load images, set the lens profile, then align and inspect the result.</p>
+  <h1>Panostitch — 360º image stitching tool</h1><p>Load a set of fisheye frames, align them, and export an equirectangular panorama.</p>
 </header>
 <main>
 <aside>
