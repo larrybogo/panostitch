@@ -992,6 +992,28 @@ async function newProject() {
   setProjectSettings({}); $("savePath").value = "/home/des/Pictures/panostitch2-panorama.jpg";
   setStatus("New project ready. Choose an image folder to begin.");
 }
+
+// ---- diagnostics -----------------------------------------------------------
+// I cannot see this page, so it reports its own errors and the clicks that
+// matter.  Everything lands in the app's state folder and can be read back
+// from /api/ui-log.
+function uiLog(level, message) {
+  try {
+    fetch("/api/ui-log", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({level: level, message: String(message).slice(0, 2000)}),
+      keepalive: true,
+    }).catch(() => {});
+  } catch (error) { /* never let logging break the page */ }
+}
+window.addEventListener("error", event => {
+  uiLog("error", `${event.message} @ ${event.filename || "?"}:${event.lineno || 0}`);
+});
+window.addEventListener("unhandledrejection", event => {
+  uiLog("promise", String((event.reason && (event.reason.stack || event.reason.message)) || event.reason));
+});
+uiLog("info", "page loaded " + location.href);
+
 function setStatus(text) {
   const value = String(text || "");
   $("status").textContent = value;
@@ -1753,7 +1775,14 @@ async function loadCurrentFolder() {
   if (!response.ok) { const error = await response.json(); hideProgress(); setStatus(error.error || "Could not load images."); $("loadFolder").disabled = false; return; }
   poll();
 };
+if ($("loadPathButton")) {
+  $("loadPathButton").onclick = () => {
+    uiLog("click", "loadPathButton clicked, path=" + $("path").value);
+    loadCurrentFolder();
+  };
+}
 $("loadFolder").onclick = async () => {
+  uiLog("click", "loadFolder clicked");
   if (!folderSelected) {
     $("loadFolder").disabled = true;
     setStatus("Opening the folder chooser…");
@@ -3685,6 +3714,29 @@ _KNOWN_EDITORS = (
 )
 
 
+def _ui_log_path() -> Path:
+    root = _session_root().parent
+    root.mkdir(parents=True, exist_ok=True)
+    return root / "ui.log"
+
+
+def _ui_log(level: str, message: str) -> None:
+    """Record what the browser reports, so a silent button is not a mystery."""
+    try:
+        with open(_ui_log_path(), "a", encoding="utf-8") as handle:
+            handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [{level}] {message}\n")
+    except OSError:
+        pass
+
+
+def _ui_log_tail(limit: int = 80) -> List[str]:
+    try:
+        lines = _ui_log_path().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return lines[-limit:]
+
+
 def _build_stamp() -> str:
     """Identify this exact source tree so the launcher can tell builds apart."""
     root = str(Path(__file__).resolve().parent.parent)
@@ -4446,6 +4498,10 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     "source": str(Path(__file__).resolve().parent.parent),
                 }).encode(), "application/json")
                 return
+            if parsed.path == "/api/ui-log":
+                self._send(json.dumps({"lines": _ui_log_tail()}).encode(),
+                           "application/json")
+                return
             if parsed.path == "/api/editors":
                 self._send(json.dumps({"editors": _detect_editors()}).encode(),
                            "application/json")
@@ -4493,11 +4549,16 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                                 "/api/choose-folder", "/api/choose-save-path",
                                 "/api/choose-project-path", "/api/open-project", "/api/mask",
                                 "/api/save-project", "/api/new-project",
-                                "/api/cancel", "/api/cancel-save"):
+                                "/api/cancel", "/api/cancel-save", "/api/ui-log"):
                 self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
                 return
             length = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(length) or b"{}")
+            if endpoint == "/api/ui-log":
+                _ui_log(payload.get("level") or "info",
+                        str(payload.get("message") or ""))
+                self._send(b'{"ok": true}', "application/json")
+                return
             if endpoint == "/api/checkpoint":
                 points = payload.get("manual_points") or {}
                 project = payload.get("project")
