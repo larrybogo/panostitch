@@ -387,7 +387,7 @@ td:first-child { color:var(--muted); width:42%; }
   <h3 id="sourceHeading" hidden>Source images</h3>
   <p id="sourceStatus" class="source-status" hidden>No images loaded.</p>
   <div id="sourceImages" class="source-grid" hidden><div class="viewer empty">Choose a folder and click Load images.</div></div>
-  <div id="alignmentResults" class="result-panel" hidden>
+  <div id="alignmentResults" class="result-panel">
     <div class="toolbar"><strong>Pair overlays</strong><span id="viewHint" class="muted">green = RANSAC inlier, red = rejected mutual match</span><button id="matchesMode">Match lines</button><button id="warpMode">Warped blend</button><button id="controlMode">Control points</button></div>
     <div id="pairList"></div>
     <div class="viewer"><div id="viewerEmpty" class="empty">Run a folder to view match overlays.</div><img id="viewerImg" hidden></div>
@@ -409,7 +409,7 @@ td:first-child { color:var(--muted); width:42%; }
     <div class="editor-actions"><button id="editorMerge" type="button" disabled>Merge images</button></div>
     <p id="editorStatus" class="editor-help">No manual points added.</p>
   </div>
-  <div id="panoPanel" class="result-panel" hidden>
+  <div id="panoPanel" class="result-panel">
     <div class="toolbar"><strong>Panorama</strong><button id="sphereToggle" disabled>360 view</button>
     <button id="panoMapToggle" disabled>Show stitch map</button><span class="muted">red lines = seam ownership · labels = source image numbers</span></div>
     <div class="pano-editor-shell">
@@ -786,7 +786,7 @@ function clearAlignmentResults() {
   $("viewerEmpty").hidden = false; $("viewerImg").hidden = true; $("viewerImg").removeAttribute("src");
   $("controlEditor").hidden = true; $("panoEmpty").hidden = false; $("panoEmpty").textContent = "An initial panorama will appear here after alignment."; $("panoImg").hidden = true; $("panoImg").removeAttribute("src");
   panoramaBase = ""; panoramaOverlay = ""; showPanoramaOverlay = false; panoramaDisplayChosen = false; $("panoMapToggle").disabled = true; $("panoMapToggle").textContent = "Show stitch map"; $("panoShowMap").disabled = true; $("panoShowMap").checked = false;
-  $("alignmentResults").hidden = true; $("panoPanel").hidden = true;
+  $("alignmentResults").hidden = false; $("panoPanel").hidden = false;
   $("postAlignActions").hidden = true;
   $("verified").textContent = "—"; $("best").textContent = "—"; $("result").textContent = "—"; $("result").className = ""; $("optimizer").textContent = "—";
   needsOptimization = false; editorDirty = false; $("preview").textContent = "Preview"; $("save").disabled = true; $("openViewer").disabled = true; $("controlEditorButton").disabled = true; $("mergeImages").disabled = true; $("editorMerge").disabled = true;
@@ -1650,9 +1650,9 @@ function render(data) {
     b.onclick = () => selectPair(i);
     list.appendChild(b);
   });
-  $("alignmentResults").hidden = !visibleReports.length;
+  $("alignmentResults").hidden = false;
   $("postAlignActions").hidden = !(data.can_preview || data.panorama);
-  $("panoPanel").hidden = !data.panorama;
+  $("panoPanel").hidden = false;
   panoramaBase = data.panorama || "";
   panoramaOverlay = data.panorama_overlay || "";
   if (panoramaOverlay && !panoramaDisplayChosen) showPanoramaOverlay = true;
