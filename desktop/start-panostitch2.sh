@@ -62,14 +62,25 @@ URL="http://127.0.0.1:$port/"
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' INT TERM EXIT
 
+# Imports alone can take several seconds on a busy machine, so give the
+# server real time to bind before deciding it failed.  Killing it after five
+# seconds was why the dock icon seemed to do nothing at all.
 attempt=0
-while [ "$attempt" -lt 50 ]; do
+while [ "$attempt" -lt 300 ]; do
     if version_matches "$port"; then
         xdg-open "$URL" >/dev/null 2>&1 &
         wait "$server_pid"
         exit $?
     fi
     if ! kill -0 "$server_pid" 2>/dev/null; then
+        wait "$server_pid"
+        exit $?
+    fi
+    if port_serving_something "$port"; then
+        # Answering, but its build stamp did not match.  Do not kill it out
+        # from under the user: open it and say so.
+        echo "panostitch2: server on port $port is up but reports a different build" >&2
+        xdg-open "$URL" >/dev/null 2>&1 &
         wait "$server_pid"
         exit $?
     fi

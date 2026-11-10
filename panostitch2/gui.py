@@ -4589,6 +4589,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 self._send(json.dumps({
                     "name": "panostitch2",
                     "version": __version__,
+                    "build": _BUILD,
                     "source": str(Path(__file__).resolve().parent.parent),
                 }).encode(), "application/json")
                 return
