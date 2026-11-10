@@ -120,7 +120,7 @@ button:disabled { cursor:default; opacity:.5; }
 .step-btn.active { background:#2b3a4d; }
 .step-btn.active .step-num { background:#4f8cff; color:#fff; }
 .step-btn:disabled { opacity:.42; cursor:default; }
-.step-panels { padding:4px 10px 14px; }
+.step-panels { padding:0 0 16px; }
 .step-panel .step-title { font-weight:600; margin:2px 0 6px; }
 .step-panel button { width:100%; margin-top:8px; }
 
@@ -133,7 +133,14 @@ section { padding:20px 26px 40px; }
 #stepRail { gap:1px; padding:0 0 8px; border-bottom:1px solid var(--line); margin-bottom:10px; }
 .step-btn { padding:10px 12px; font-size:13.5px; }
 .step-btn .step-name { letter-spacing:.01em; }
-.step-panels { min-height:120px; }
+.step-panels { min-height:0; }
+.step-panel { max-width:820px; }
+.drop-zone { display:flex; flex-direction:column; align-items:center; gap:8px;
+  padding:26px 18px; border:1.5px dashed #3a4759; border-radius:12px; background:#11161d; }
+.drop-zone strong { font-size:14px; }
+.drop-zone span { color:var(--muted); font-size:12px; }
+.drop-zone.dragover { border-color:#4f8cff; background:#16202c; }
+.drop-zone button { width:auto; margin:0; }
 .step-panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; }
 .step-panel .step-title { font-size:15px; margin:0 0 8px; }
 .step-panel .settings-note, .step-panel p { font-size:12.5px; line-height:1.45; }
@@ -374,8 +381,16 @@ td:first-child { color:var(--muted); width:42%; }
     <button class="step-btn" data-step="10" hidden><span class="step-num">10</span><span class="step-name">Patch the nadir</span></button>
     <button class="step-btn" data-step="11"><span class="step-num">11</span><span class="step-name">Advanced</span></button>
   </nav>
-  <div class="step-panels">
-    <div id="loadStep" class="step-panel" data-step="1"><div class="load-images-row"><button id="loadFolder" type="button">Load images…</button><span id="folderDrop" class="drop-target">or drag &amp; drop images here</span></div>
+  <div id="status" hidden>Ready.</div>
+</aside>
+</aside>
+<section>
+<div class="step-panels">
+    <div id="loadStep" class="step-panel" data-step="1"><div id="folderDrop" class="drop-zone">
+        <strong>Drop your images here</strong>
+        <span>or</span>
+        <button id="loadFolder" type="button">Choose a folder…</button>
+      </div>
       <details class="path-details"><summary>Enter a folder path</summary><div class="folder-row"><label for="path">Image folder</label><input id="path" spellcheck="false" placeholder="/home/des/Downloads/Sample Pano /6 panos"><button id="chooseFolder" class="folder-button" type="button">Choose…</button></div></details>
     </div>
     <div id="setupStep" class="step-panel" data-step="2" hidden><div class="step-title">Camera setup</div>
@@ -450,10 +465,6 @@ td:first-child { color:var(--muted); width:42%; }
       </details>
     </div>
   </div>
-  <div id="status" hidden>Ready.</div>
-</aside>
-</aside>
-<section>
   <div class="summary" hidden>
     <div class="card">Images<b id="images">—</b></div>
     <div class="card">Verified pairs<b id="verified">—</b></div>
@@ -464,7 +475,7 @@ td:first-child { color:var(--muted); width:42%; }
   </div>
   <h3 id="sourceHeading" hidden>Source images</h3>
   <p id="sourceStatus" class="source-status" hidden>No images loaded.</p>
-  <div id="sourceImages" class="source-grid" hidden><div class="viewer empty">Choose a folder and click Load images.</div></div>
+  <div id="sourceImages" class="source-grid" hidden>
   <div id="alignmentResults" class="result-panel" hidden>
     <div class="toolbar"><strong>Pair overlays</strong><span id="viewHint" class="muted">green = RANSAC inlier, red = rejected mutual match</span><button id="matchesMode">Match lines</button><button id="warpMode">Warped blend</button><button id="controlMode">Control points</button></div>
     <div id="pairList"></div>
