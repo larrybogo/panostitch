@@ -402,8 +402,7 @@ td:first-child { color:var(--muted); width:42%; }
         <button id="maskButton" disabled>Open mask editor</button>
       </div>
       <div id="stitchStep" class="step-panel" data-step="6" hidden><div class="step-title">Stitch map</div>
-        <p class="settings-note">Shows which frame owns each part of the panorama, with seam boundaries in red.</p>
-        <button id="mapStepButton" type="button">Show stitch map</button>
+        <p class="settings-note">Selecting this step shows the stitch map: which frame owns each part, with seam boundaries in red.</p>
       </div>
       <div id="mergeStep" class="step-panel" data-step="7" hidden><div class="step-title">Merge and optimise</div>
         <p class="settings-note">Re-solves the panorama with the current settings, masks and control points.</p>
@@ -411,8 +410,7 @@ td:first-child { color:var(--muted); width:42%; }
         <button id="preview" disabled>Preview</button>
       </div>
       <div id="previewStep" class="step-panel" data-step="8" hidden><div class="step-title">Preview in 360</div>
-        <p class="settings-note">Inspect the result in the built-in 360 view, or hand it to SphereView.</p>
-        <button id="sphereStepButton" type="button">Open 360 view</button>
+        <p class="settings-note">Selecting this step switches the panorama to the built-in 360 view. SphereView remains available if you prefer it.</p>
         <button id="openViewer" disabled>Open in SphereView</button>
       </div>
       <div id="saveStep" class="step-panel" data-step="9" hidden><div class="step-title">Create and save</div>
@@ -828,6 +826,18 @@ function showStep(n) {
   document.querySelectorAll(".step-panel").forEach(panel => {
     panel.hidden = Number(panel.dataset.step) !== n;
   });
+  // Steps 6 and 8 are views, not controls: choosing them switches the
+  // panorama panel rather than repeating its buttons.
+  if (n === 6 && typeof setPanoMapVisible === "function") {
+    $("panoPanel").hidden = false;
+    if ($("panoShowMap").checked === false) setPanoMapVisible(true);
+    $("panoPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  if (n === 8 && typeof sphereSetVisible === "function") {
+    $("panoPanel").hidden = false;
+    if ($("sphereWrap").hidden) sphereSetVisible(true);
+    $("panoPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 }
 function setStepEnabled(n, enabled) {
   const button = document.querySelector(`#stepRail .step-btn[data-step="${n}"]`);
@@ -855,20 +865,6 @@ function syncSteps(data) {
 document.querySelectorAll("#stepRail .step-btn").forEach(button => {
   button.onclick = () => showStep(Number(button.dataset.step));
 });
-if ($("mapStepButton")) {
-  $("mapStepButton").onclick = () => {
-    if (typeof setPanoMapVisible === "function") setPanoMapVisible(true);
-    $("panoPanel").hidden = false;
-    $("panoPanel").scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-}
-if ($("sphereStepButton")) {
-  $("sphereStepButton").onclick = () => {
-    $("panoPanel").hidden = false;
-    if (typeof sphereSetVisible === "function") sphereSetVisible(true);
-    $("panoPanel").scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-}
 
 function showProgress(title, detail, percent = 0, cancellable = false) {
   $("progressTitle").textContent = title;
