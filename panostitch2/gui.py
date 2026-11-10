@@ -134,7 +134,10 @@ section { padding:20px 26px 40px; }
 .step-btn { padding:10px 12px; font-size:13.5px; }
 .step-btn .step-name { letter-spacing:.01em; }
 .step-panels { min-height:0; }
-.step-panel { max-width:820px; }
+.step-panel { max-width:820px; display:flex; flex-direction:column; gap:10px; }
+.step-panel .step-title { margin:0; }
+.step-actions { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; align-items:center; }
+.step-actions button { width:auto; margin:0; }
 .drop-zone { display:flex; flex-direction:column; align-items:center; gap:8px;
   padding:26px 18px; border:1.5px dashed #3a4759; border-radius:12px; background:#11161d; }
 .drop-zone strong { font-size:14px; }
@@ -405,33 +408,32 @@ td:first-child { color:var(--muted); width:42%; }
     </div>
     <div id="alignStep" class="step-panel" data-step="3" hidden><div class="step-title">Align images</div>
       <p class="settings-note">Detects features, matches overlapping frames and solves every camera against the rig. The duration is reported when it finishes.</p>
-      <button id="run">Align images</button>
+      <div class="step-actions"><button id="run">Align images</button></div>
     </div>
     <div id="postAlignActions" hidden>
       <div id="pointsStep" class="step-panel" data-step="4" hidden><div class="step-title">Control points</div>
         <p class="settings-note">Add manual points where automatic matching struggled. The pairs are listed on the right.</p>
-        <button id="controlEditorButton" disabled>Open control points editor</button>
+        <div class="step-actions"><button id="controlEditorButton" disabled>Open control points editor</button></div>
       </div>
       <div id="maskStep" class="step-panel" data-step="5" hidden><div class="step-title">Masking</div>
         <p class="settings-note">Hide the tripod, pano head and hands in the frames that see them. Masked pixels never reach matching, seams or the blend.</p>
-        <button id="maskButton" disabled>Open mask editor</button>
+        <div class="step-actions"><button id="maskButton" disabled>Open mask editor</button></div>
       </div>
       <div id="stitchStep" class="step-panel" data-step="6" hidden><div class="step-title">Stitch map</div>
         <p class="settings-note">Selecting this step shows the stitch map: which frame owns each part, with seam boundaries in red.</p>
       </div>
       <div id="mergeStep" class="step-panel" data-step="7" hidden><div class="step-title">Merge and optimise</div>
         <p class="settings-note">Re-solves the panorama with the current settings, masks and control points.</p>
-        <button id="mergeImages" disabled>Merge images</button>
-        <button id="preview" disabled>Preview</button>
+        <div class="step-actions"><button id="mergeImages" disabled>Merge images</button><button id="preview" disabled>Preview</button></div>
       </div>
       <div id="previewStep" class="step-panel" data-step="8" hidden><div class="step-title">Preview in 360</div>
         <p class="settings-note">Selecting this step switches the panorama to the built-in 360 view. SphereView remains available if you prefer it.</p>
-        <button id="openViewer" disabled>Open in SphereView</button>
+        <div class="step-actions"><button id="openViewer" disabled>Open in SphereView</button></div>
       </div>
       <div id="saveStep" class="step-panel" data-step="9" hidden><div class="step-title">Create and save</div>
         <label>Save path<input id="savePath" spellcheck="false" value="/home/des/Pictures/panostitch2-panorama.jpg"></label>
         <p class="settings-note">Save outside the image folder: Panostitch ignores its own output names when loading, but keeping input and output apart is still the sane arrangement.</p>
-        <button id="save" disabled>Save equirectangular image</button>
+        <div class="step-actions"><button id="save" disabled>Save equirectangular image</button></div>
       </div>
       <div id="patchStep" class="step-panel" data-step="10" hidden><div class="step-title">Patch the nadir</div>
         <p class="settings-note">Cut a patch from the panorama, retouch it in your editor and project it back at the same place.</p>
@@ -876,6 +878,7 @@ function syncSteps(data) {
 document.querySelectorAll("#stepRail .step-btn").forEach(button => {
   button.onclick = () => showStep(Number(button.dataset.step));
 });
+showStep(1);
 
 function showProgress(title, detail, percent = 0, cancellable = false) {
   $("progressTitle").textContent = title;
