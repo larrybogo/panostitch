@@ -2499,11 +2499,25 @@ def _clear_recovery() -> None:
         pass
 
 
+# Names Panostitch itself writes.  Saving a panorama into the folder it was
+# built from is easy to do, and the next load must not treat that result as an
+# eleventh source image -- the matcher would happily try to align it.
+_OUTPUT_PREFIXES = ("panostitch2-panorama", "panostitch2_panorama")
+
+
+def _looks_like_output(path: Path) -> bool:
+    stem = path.stem.lower()
+    return any(stem == prefix or stem.startswith(prefix + "-")
+               or stem.startswith(prefix + "_")
+               for prefix in _OUTPUT_PREFIXES)
+
+
 def _image_files(image_dir: str) -> List[Path]:
     root = Path(image_dir)
     return sorted(
         (path for path in root.iterdir()
-         if path.is_file() and path.suffix.lower() in IMG_EXTS),
+         if path.is_file() and path.suffix.lower() in IMG_EXTS
+         and not _looks_like_output(path)),
         key=lambda path: path.name,
     )
 
