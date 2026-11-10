@@ -135,6 +135,7 @@ section { padding:20px 26px 40px; }
 .step-btn .step-name { letter-spacing:.01em; }
 .step-panels { min-height:0; }
 .step-panel { max-width:820px; display:flex; flex-direction:column; gap:10px; }
+.step-panel[hidden] { display:none !important; }
 .step-panel .step-title { margin:0; }
 .step-actions { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; align-items:center; }
 .step-actions button { width:auto; margin:0; }
