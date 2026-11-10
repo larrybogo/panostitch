@@ -4004,6 +4004,19 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
             raise
         except Exception as exc:
             initial_message = f" Initial panorama unavailable: {exc}"
+        if initial_result is not None:
+            kept_images = [int(index) for index in initial_result.topology.kept]
+            rejected_images = [int(index) for index in initial_result.topology.rejected]
+        else:
+            # No panorama was built, so the topology comes straight from the
+            # matched graph rather than from the stitcher's result.
+            try:
+                graph = build_topology(len(features), pairs)
+                kept_images = [int(index) for index in graph.kept]
+                rejected_images = [int(index) for index in graph.rejected]
+            except Exception:
+                kept_images = list(range(len(images)))
+                rejected_images = []
         with lock:
             state.clear()
             state.update(status="aligned", progress=100,
@@ -4022,8 +4035,8 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                          render_cache=(initial_result.render_cache
                                        if (initial_panorama and initial_result) else None),
                          layout=initial_layout,
-                         kept_images=[int(index) for index in topology.kept],
-                         rejected_images=[int(index) for index in topology.rejected],
+                         kept_images=kept_images,
+                         rejected_images=rejected_images,
                          quality_ok=False,
                          coverage_warnings=initial_coverage_warnings,
                          coverage_pixels=initial_coverage_pixels,
