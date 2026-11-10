@@ -108,67 +108,7 @@ input { width:100%; padding:10px; color:var(--text); background:#0d1015; border:
 button { cursor:pointer; color:#07120b; background:var(--good); border:0; border-radius:6px; padding:10px 13px; font-weight:700; }
 button:disabled { cursor:default; opacity:.5; }
 #run { margin-top:12px; width:auto; }
-#status { margin:0 0 14px; padding:10px 12px; border:1px solid var(--line);
-  border-radius:10px; background:#161b23; color:var(--text); white-space:pre-wrap;
-  max-width:820px; }
-#stepRail { display:flex; flex-direction:column; gap:2px; padding:6px; }
-.step-btn { display:flex; align-items:center; gap:10px; width:100%; padding:9px 10px;
-  border:0; border-radius:9px; background:transparent; color:var(--text); text-align:left;
-  font-size:13px; cursor:pointer; }
-.step-btn .step-num { flex:0 0 auto; width:22px; height:22px; border-radius:50%;
-  display:grid; place-items:center; background:#28323f; color:#9fb0c6;
-  font-size:11px; font-weight:700; }
-.step-btn:hover:not(:disabled) { background:#22303f; }
-.step-btn.active { background:#2b3a4d; }
-.step-btn.active .step-num { background:#4f8cff; color:#fff; }
-.step-btn:disabled { opacity:.42; cursor:default; }
-.step-panels { padding:0 0 16px; }
-.step-panel .step-title { font-weight:600; margin:2px 0 6px; }
-
-
-/* ---- layout refresh: numbered workflow down the left, work area right ---- */
-main { display:grid; grid-template-columns:296px minmax(0,1fr); align-items:start;
-       min-height:calc(100vh - 76px); }
-aside { position:sticky; top:0; max-height:100vh; overflow-y:auto;
-        padding:12px 10px 18px; border-right:1px solid var(--line); background:#14181f; }
-section { padding:20px 26px 40px; }
-#stepRail { gap:1px; padding:0 0 8px; border-bottom:1px solid var(--line); margin-bottom:10px; }
-.step-btn { padding:10px 12px; font-size:13.5px; }
-.step-btn .step-name { letter-spacing:.01em; }
-.step-panels { min-height:0; }
-.step-panel { max-width:820px; display:flex; flex-direction:column; gap:10px; }
-.step-panel[hidden] { display:none !important; }
-.step-panel .step-title { margin:0; }
-.step-actions { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; align-items:center; }
-.step-actions button { width:auto; margin:0; }
-.step-panel .folder-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.step-panel .folder-row label { flex:0 0 auto; margin:0; }
-.step-panel #path { flex:1 1 320px; min-width:220px; }
-.step-panel .folder-row button { flex:0 0 auto; width:auto; margin:0; }
-.drop-zone { display:flex; flex-direction:column; align-items:center; gap:8px;
-  padding:26px 18px; border:1.5px dashed #3a4759; border-radius:12px; background:#11161d; }
-.drop-zone strong { font-size:14px; }
-.drop-zone span { color:var(--muted); font-size:12px; }
-.drop-zone.dragover { border-color:#4f8cff; background:#16202c; }
-.drop-zone button { width:auto; margin:0; }
-.step-panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; }
-.step-panel .step-title { font-size:15px; margin:0 0 8px; }
-.step-panel .settings-note, .step-panel p { font-size:12.5px; line-height:1.45; }
-.step-panel label { margin:10px 0 6px; font-size:12.5px; }
-
-#loadStep .load-images-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-#loadStep .load-images-row button { width:auto; margin:0; }
-.setup-grid { gap:10px; }
-.summary .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; }
-.viewer { border-radius:12px; border:1px solid var(--line); }
-.toolbar { border-radius:10px 10px 0 0; }
-button { transition:background .12s ease, opacity .12s ease; }
-button:hover:not(:disabled) { filter:brightness(1.06); }
-@media (max-width:900px) {
-  main { grid-template-columns:1fr; }
-  aside { position:static; max-height:none; border-right:0; border-bottom:1px solid var(--line); }
-  section { padding:16px; }
-}
+#status { margin-top:10px; padding:6px 0; border:0; color:var(--muted); white-space:pre-wrap; }
 #sphereWrap { position:relative; width:100%; height:100%; background:#000; }
 #sphereCanvas { width:100%; height:100%; display:block; cursor:grab; }
 #sphereWrap .sphere-hint { position:absolute; left:10px; bottom:8px; font-size:11px;
@@ -378,107 +318,64 @@ td:first-child { color:var(--muted); width:42%; }
 </header>
 <main>
 <aside>
-  <nav class="steps" id="stepRail">
-    <button class="step-btn active" data-step="1"><span class="step-num">1</span><span class="step-name">Load images</span></button>
-    <button class="step-btn" data-step="2" disabled><span class="step-num">2</span><span class="step-name">Camera setup</span></button>
-    <button class="step-btn" data-step="3" disabled><span class="step-num">3</span><span class="step-name">Align images</span></button>
-    <button class="step-btn" data-step="4" disabled><span class="step-num">4</span><span class="step-name">Control points</span></button>
-    <button class="step-btn" data-step="5" disabled><span class="step-num">5</span><span class="step-name">Masking</span></button>
-    <button class="step-btn" data-step="6" disabled><span class="step-num">6</span><span class="step-name">Stitch map</span></button>
-    <button class="step-btn" data-step="7" disabled><span class="step-num">7</span><span class="step-name">Merge and optimise</span></button>
-    <button class="step-btn" data-step="8" disabled><span class="step-num">8</span><span class="step-name">Preview in 360</span></button>
-    <button class="step-btn" data-step="9" disabled><span class="step-num">9</span><span class="step-name">Create and save</span></button>
-    <button class="step-btn" data-step="10" hidden><span class="step-num">10</span><span class="step-name">Patch the nadir</span></button>
-    <button class="step-btn" data-step="11"><span class="step-num">11</span><span class="step-name">Advanced</span></button>
-  </nav>
-</aside>
-</aside>
-<section>
-<div id="status" hidden>Ready.</div>
-<div class="step-panels">
-    <div id="loadStep" class="step-panel" data-step="1"><div id="folderDrop" class="drop-zone">
-        <strong>Drop your images here</strong>
-        <span>or</span>
-        <button id="loadFolder" type="button">Choose a folder…</button>
-      </div>
-      <div class="folder-row"><label for="path">Image folder</label>
-        <input id="path" spellcheck="false" placeholder="/home/des/Downloads/Sample Pano /6 panos">
-        <button id="loadPathButton" type="button">Load images</button>
-        <button id="chooseFolder" class="folder-button" type="button">Choose…</button>
-      </div>
-      <p class="settings-note">Paste or type the folder that holds your frames and press Load images. The Choose button opens the desktop's own folder dialog, which is not available in every session.</p>
+  <div class="assistant-tabs"><button id="assistantTab" class="active">Project Assistant</button><button id="advancedTab">Advanced</button></div>
+  <div id="assistantPanel" class="assistant-panel">
+    <div id="loadStep" class="step"><div class="load-images-row"><div class="step-title"><span class="step-number">1</span></div><button id="loadFolder" type="button">Load images…</button><span id="folderDrop" class="drop-target">or drag &amp; drop images here</span></div>
+      <details class="path-details"><summary>Enter a folder path</summary><div class="folder-row"><label for="path">Image folder</label><input id="path" spellcheck="false" placeholder="/home/des/Downloads/Sample Pano /6 panos"><button id="chooseFolder" class="folder-button" type="button">Choose…</button></div></details>
     </div>
-    <div id="setupStep" class="step-panel" data-step="2" hidden><div class="step-title">Camera setup</div>
+    <div id="setupStep" class="step" hidden><div class="step-title"><span class="step-number">2</span>Set up panorama</div>
       <div class="setup-grid">
         <label>Lens projection<select id="lensModel"><option value="circular_fisheye">Circular fisheye</option><option value="full_frame_fisheye">Full-frame fisheye</option><option value="rectilinear">Rectilinear</option></select></label>
         <label>Output surface<select id="surface"><option value="spherical">Spherical</option><option value="cylindrical">Cylindrical</option></select></label>
+        <label>Patch editor<select id="patchEditor"><option value="">Detecting…</option></select></label>
+        <p class="settings-note">Which program opens a patch for retouching. The desktop default is usually an image viewer, so the list only offers editors that are installed.</p>
         <label>Detection resolution<select id="detectRes"><option value="0.8">Fast — 0.8 MP</option><option value="1.5" selected>Balanced — 1.5 MP</option><option value="2.0">Precision — 2 MP</option></select></label>
+        <p class="settings-note">Higher settings fit the ring more tightly and take proportionally longer. The rafter and ceiling fixes do not depend on this.</p>
         <label>Capture layout<select id="captureLayout"><option value="auto">Automatic — infer from the image count</option><option value="ring6_zenith_nadir">Panohead ring — 6 around, then zenith, nadir pair, floor patch</option><option value="custom">Unconstrained — no ring assumptions (other rigs)</option></select></label>
+        <p id="layoutHint" class="settings-note" hidden>Unconstrained mode switches off the ring, zenith/nadir and patch logic: every frame is treated as an unrelated camera. It is the right choice for a rig that is not a level ring, and usually a much worse one for a panohead capture.</p>
       </div>
-      <p id="layoutHint" class="settings-note" hidden>Unconstrained mode switches off the ring, zenith/nadir and patch logic: every frame is treated as an unrelated camera. It is the right choice for a rig that is not a level ring, and usually a much worse one for a panohead capture.</p>
       <div id="sensorNote" class="setup-note">Lens profile: circular fisheye, equisolid (k = −0.5), 131.36° field, 5164 px circle in a 6000 px frame. The stitcher solves the pose; it does not need the lens catalogue values.</div>
     </div>
-    <div id="alignStep" class="step-panel" data-step="3" hidden><div class="step-title">Align images</div>
-      <p class="settings-note">Detects features, matches overlapping frames and solves every camera against the rig. The duration is reported when it finishes.</p>
-      <div class="step-actions"><button id="run">Align images</button></div>
-    </div>
-    <div id="postAlignActions" hidden>
-      <div id="pointsStep" class="step-panel" data-step="4" hidden><div class="step-title">Control points</div>
-        <p class="settings-note">Add manual points where automatic matching struggled. The pairs are listed on the right.</p>
-        <div class="step-actions"><button id="controlEditorButton" disabled>Open control points editor</button></div>
-      </div>
-      <div id="maskStep" class="step-panel" data-step="5" hidden><div class="step-title">Masking</div>
-        <p class="settings-note">Hide the tripod, pano head and hands in the frames that see them. Masked pixels never reach matching, seams or the blend.</p>
-        <div class="step-actions"><button id="maskButton" disabled>Open mask editor</button></div>
-      </div>
-      <div id="stitchStep" class="step-panel" data-step="6" hidden><div class="step-title">Stitch map</div>
-        <p class="settings-note">Selecting this step shows the stitch map: which frame owns each part, with seam boundaries in red.</p>
-      </div>
-      <div id="mergeStep" class="step-panel" data-step="7" hidden><div class="step-title">Merge and optimise</div>
-        <p class="settings-note">Re-solves the panorama with the current settings, masks and control points.</p>
-        <div class="step-actions"><button id="mergeImages" disabled>Merge images</button><button id="preview" disabled>Preview</button></div>
-      </div>
-      <div id="previewStep" class="step-panel" data-step="8" hidden><div class="step-title">Preview in 360</div>
-        <p class="settings-note">Selecting this step switches the panorama to the built-in 360 view. SphereView remains available if you prefer it.</p>
-        <div class="step-actions"><button id="openViewer" disabled>Open in SphereView</button></div>
-      </div>
-      <div id="saveStep" class="step-panel" data-step="9" hidden><div class="step-title">Create and save</div>
+    <div id="alignStep" class="step" hidden><div class="step-title"><span class="step-number">3</span>Align images</div>
+      <button id="run">Align images</button>
+      <div id="postAlignActions" hidden>
+        <button id="controlEditorButton" style="background:#536783;color:var(--text);" disabled>Control points editor</button>
+        <button id="maskButton" style="background:#536783;color:var(--text);" disabled>Mask…</button>
+        <button id="mergeImages" style="background:#536783;color:var(--text);" disabled>Merge images</button>
+        <button id="preview" style="background:#536783;color:var(--text);" disabled>Preview</button>
+        <button id="openViewer" style="background:#536783;color:var(--text);" disabled>Open in SphereView</button>
         <label>Save path<input id="savePath" spellcheck="false" value="/home/des/Pictures/panostitch2-panorama.jpg"></label>
-        <p class="settings-note">Save outside the image folder: Panostitch ignores its own output names when loading, but keeping input and output apart is still the sane arrangement.</p>
-        <div class="step-actions"><button id="save" disabled>Save equirectangular image</button></div>
+        <button id="save" style="background:#536783;color:var(--text);" disabled>Save equirectangular image</button>
       </div>
-      <div id="patchStep" class="step-panel" data-step="10" hidden><div class="step-title">Patch the nadir</div>
-        <p class="settings-note">Cut a patch from the panorama, retouch it in your editor and project it back at the same place.</p>
-        <label>Patch editor<select id="patchEditor"><option value="">Detecting…</option></select></label>
-        <p class="settings-note">The desktop default is usually an image viewer, so only installed editors are offered.</p>
-      </div>
-    </div>
-    <div id="advancedPanel" class="advanced-panel step-panel" data-step="11" hidden>
-      <div class="step-title">Advanced</div>
-      <label>Lowe ratio<input id="ratio" type="number" min="0.5" max="0.99" step="0.01" value="0.75"></label>
-      <label>RANSAC threshold (px)<input id="ransac" type="number" min="0.5" step="0.5" value="3.0"></label>
-      <label>Minimum inliers<input id="minInliers" type="number" min="4" step="1" value="30"></label>
-      <p class="settings-note">Blending, tone and colour live in the Panorama panel beside the stitch map they affect.</p>
-      <details class="settings-group" open hidden><summary>Blending</summary>
-        <label class="check-label"><input id="exposureCompensation" type="checkbox" checked> Exposure compensation</label>
-        <label class="check-label"><input id="findOptimumSeams" type="checkbox" checked> Find optimum seams</label>
-        <label>Blend bands<input id="blendBands" type="number" min="1" max="10" step="1" value="4"></label>
-      </details>
-      <details class="settings-group" open hidden><summary>Tone mapping</summary>
-        <label class="check-label"><input id="toneMapping" type="checkbox" checked> Apply tone mapping</label>
-        <label>Brightness<input id="toneBrightness" type="number" min="-1" max="1" step="0.01" value="0.20"></label>
-        <label>Boost shadows<input id="toneShadows" type="number" min="0" max="1" step="0.01" value="0.18"></label>
-        <label>Reduce highlights<input id="toneHighlights" type="number" min="0" max="1" step="0.01" value="0.12"></label>
-        <label>Compression<input id="toneCompression" type="number" min="0" max="1" step="0.01" value="0.15"></label>
-      </details>
-      <details class="settings-group" hidden><summary>Colour and finish</summary>
-        <label class="check-label"><input id="whiteBalance" type="checkbox" checked> Automatic white balance</label>
-        <label class="check-label"><input id="postProcess" type="checkbox" checked> Apply post process</label>
-        <label>Final exposure (EV)<input id="postExposure" type="number" min="-3" max="3" step="0.01" value="0"></label>
-        <label>Saturation<input id="postSaturation" type="number" min="0" max="2" step="0.01" value="1.0"></label>
-      </details>
     </div>
   </div>
+  <div id="advancedPanel" class="advanced-panel">
+    <label>Lowe ratio<input id="ratio" type="number" min="0.5" max="0.99" step="0.01" value="0.75"></label>
+    <label style="margin-top:10px;">RANSAC threshold (px)<input id="ransac" type="number" min="0.5" step="0.5" value="3.0"></label>
+    <label style="margin-top:10px;">Minimum inliers<input id="minInliers" type="number" min="4" step="1" value="30"></label>
+    <p class="settings-note">Blending, tone and colour controls live in the <strong>Panorama</strong> panel on the right, next to the stitch map they affect. They are kept here in the page but not shown twice.</p>
+    <details class="settings-group" open hidden><summary>Blending</summary>
+      <label class="check-label"><input id="exposureCompensation" type="checkbox" checked> Exposure compensation</label>
+      <label class="check-label"><input id="findOptimumSeams" type="checkbox" checked> Find optimum seams</label>
+      <label>Blend bands<input id="blendBands" type="number" min="1" max="10" step="1" value="4"></label>
+    </details>
+    <details class="settings-group" open hidden><summary>Tone mapping</summary>
+      <label class="check-label"><input id="toneMapping" type="checkbox" checked> Apply tone mapping</label>
+      <label>Brightness<input id="toneBrightness" type="number" min="-1" max="1" step="0.01" value="0.20"></label>
+      <label>Boost shadows<input id="toneShadows" type="number" min="0" max="1" step="0.01" value="0.18"></label>
+      <label>Reduce highlights<input id="toneHighlights" type="number" min="0" max="1" step="0.01" value="0.12"></label>
+      <label>Compression<input id="toneCompression" type="number" min="0" max="1" step="0.01" value="0.15"></label>
+    </details>
+    <details class="settings-group" hidden><summary>Colour and finish</summary>
+      <label class="check-label"><input id="whiteBalance" type="checkbox" checked> Automatic white balance</label>
+      <label class="check-label"><input id="postProcess" type="checkbox" checked> Apply post process</label>
+      <label>Final exposure (EV)<input id="postExposure" type="number" min="-3" max="3" step="0.01" value="0"></label>
+      <label>Saturation<input id="postSaturation" type="number" min="0" max="2" step="0.01" value="1.0"></label>
+    </details>
+  </div>
+  <div id="status" hidden>Ready.</div>
+</aside>
+<section>
   <div class="summary" hidden>
     <div class="card">Images<b id="images">—</b></div>
     <div class="card">Verified pairs<b id="verified">—</b></div>
@@ -489,7 +386,7 @@ td:first-child { color:var(--muted); width:42%; }
   </div>
   <h3 id="sourceHeading" hidden>Source images</h3>
   <p id="sourceStatus" class="source-status" hidden>No images loaded.</p>
-  <div id="sourceImages" class="source-grid" hidden>
+  <div id="sourceImages" class="source-grid" hidden><div class="viewer empty">Choose a folder and click Load images.</div></div>
   <div id="alignmentResults" class="result-panel" hidden>
     <div class="toolbar"><strong>Pair overlays</strong><span id="viewHint" class="muted">green = RANSAC inlier, red = rejected mutual match</span><button id="matchesMode">Match lines</button><button id="warpMode">Warped blend</button><button id="controlMode">Control points</button></div>
     <div id="pairList"></div>
@@ -838,59 +735,6 @@ if ($("sphereToggle")) {
   });
   window.addEventListener("resize", () => { if (!$("sphereWrap").hidden) sphereDraw(); });
 }
-
-
-// ---- step rail -------------------------------------------------------------
-// The left margin is an ordered workflow: every step is a numbered entry, and
-// a step that cannot do anything yet is disabled rather than hidden, so the
-// sequence is always visible.
-function showStep(n) {
-  document.querySelectorAll("#stepRail .step-btn").forEach(button => {
-    button.classList.toggle("active", Number(button.dataset.step) === n);
-  });
-  document.querySelectorAll(".step-panel").forEach(panel => {
-    panel.hidden = Number(panel.dataset.step) !== n;
-  });
-  // Steps 6 and 8 are views, not controls: choosing them switches the
-  // panorama panel rather than repeating its buttons.
-  if (n === 6 && typeof setPanoMapVisible === "function") {
-    $("panoPanel").hidden = false;
-    if ($("panoShowMap").checked === false) setPanoMapVisible(true);
-    $("panoPanel").scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-  if (n === 8 && typeof sphereSetVisible === "function") {
-    $("panoPanel").hidden = false;
-    if ($("sphereWrap").hidden) sphereSetVisible(true);
-    $("panoPanel").scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-}
-function setStepEnabled(n, enabled) {
-  const button = document.querySelector(`#stepRail .step-btn[data-step="${n}"]`);
-  if (button) button.disabled = !enabled;
-}
-function syncSteps(data) {
-  const images = Number(data && data.images) || 0;
-  const aligned = !!(data && (data.can_preview || data.panorama
-    || data.status === "aligned" || data.status === "done"));
-  setStepEnabled(1, true);
-  setStepEnabled(2, images > 0);
-  setStepEnabled(3, images > 0);
-  [4, 5, 6, 7, 8, 9].forEach(n => setStepEnabled(n, aligned));
-  const patch = document.querySelector('#stepRail .step-btn[data-step="10"]');
-  if (patch) {
-    patch.hidden = !(data && data.panorama);
-    patch.disabled = !(data && data.panorama);
-  }
-  setStepEnabled(11, true);
-  const current = document.querySelector("#stepRail .step-btn.active");
-  if (current && current.disabled) {
-    showStep(1);
-  }
-}
-document.querySelectorAll("#stepRail .step-btn").forEach(button => {
-  button.onclick = () => showStep(Number(button.dataset.step));
-});
-showStep(1);
 
 function showProgress(title, detail, percent = 0, cancellable = false) {
   $("progressTitle").textContent = title;
@@ -1786,7 +1630,6 @@ function render(data) {
   });
   $("alignmentResults").hidden = !visibleReports.length;
   $("postAlignActions").hidden = !(data.can_preview || data.panorama);
-  syncSteps(data);
   $("panoPanel").hidden = !data.panorama;
   panoramaBase = data.panorama || "";
   panoramaOverlay = data.panorama_overlay || "";
@@ -1910,9 +1753,6 @@ async function loadCurrentFolder() {
   if (!response.ok) { const error = await response.json(); hideProgress(); setStatus(error.error || "Could not load images."); $("loadFolder").disabled = false; return; }
   poll();
 };
-if ($("loadPathButton")) {
-  $("loadPathButton").onclick = () => { loadCurrentFolder(); };
-}
 $("loadFolder").onclick = async () => {
   if (!folderSelected) {
     $("loadFolder").disabled = true;
@@ -3846,12 +3686,7 @@ _KNOWN_EDITORS = (
 
 
 def _build_stamp() -> str:
-    """Identify this exact source tree, not just its version number.
-
-    The launcher uses it to decide whether the server already running is this
-    build.  A version string alone cannot tell two commits apart, so clicking
-    the icon could keep opening an old server forever.
-    """
+    """Identify this exact source tree so the launcher can tell builds apart."""
     root = str(Path(__file__).resolve().parent.parent)
     try:
         result = subprocess.run(["git", "-C", root, "rev-parse", "--short", "HEAD"],
