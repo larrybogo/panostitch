@@ -395,7 +395,12 @@ td:first-child { color:var(--muted); width:42%; }
         <span>or</span>
         <button id="loadFolder" type="button">Choose a folder…</button>
       </div>
-      <details class="path-details"><summary>Enter a folder path</summary><div class="folder-row"><label for="path">Image folder</label><input id="path" spellcheck="false" placeholder="/home/des/Downloads/Sample Pano /6 panos"><button id="chooseFolder" class="folder-button" type="button">Choose…</button></div></details>
+      <div class="folder-row"><label for="path">Image folder</label>
+        <input id="path" spellcheck="false" placeholder="/home/des/Downloads/Sample Pano /6 panos">
+        <button id="loadPathButton" type="button">Load images</button>
+        <button id="chooseFolder" class="folder-button" type="button">Choose…</button>
+      </div>
+      <p class="settings-note">Paste or type the folder that holds your frames and press Load images. The Choose button opens the desktop's own folder dialog, which is not available in every session.</p>
     </div>
     <div id="setupStep" class="step-panel" data-step="2" hidden><div class="step-title">Camera setup</div>
       <div class="setup-grid">
@@ -1899,6 +1904,9 @@ async function loadCurrentFolder() {
   if (!response.ok) { const error = await response.json(); hideProgress(); setStatus(error.error || "Could not load images."); $("loadFolder").disabled = false; return; }
   poll();
 };
+if ($("loadPathButton")) {
+  $("loadPathButton").onclick = () => { loadCurrentFolder(); };
+}
 $("loadFolder").onclick = async () => {
   if (!folderSelected) {
     $("loadFolder").disabled = true;
