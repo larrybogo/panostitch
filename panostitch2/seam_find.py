@@ -8,6 +8,11 @@ import numpy as np
 from .maxflow import Dinic
 from .project import WarpedImage
 
+# Weight of the structure term in the cut cost.  Cutting through a strong
+# edge leaves a visible step even when the two images agree on average,
+# because a pixel of misregistration moves the edge itself.
+EDGE_WEIGHT = 0.6
+
 _INF = 1e18
 _EPS_CAP = 1.0
 _MAX_DIRECT = 3000
@@ -62,6 +67,12 @@ def _cut_pair(wa: WarpedImage, wb: WarpedImage,
     Ia = imgs[wa.index][sa]
     Ib = imgs[wb.index][sb]
     diff = np.abs(Ia - Ib).sum(axis=2).astype(np.float64)
+    if EDGE_WEIGHT:
+        grey = (Ia.astype(np.float32) + Ib.astype(np.float32)) * 0.5
+        grey = grey.mean(axis=2)
+        gx = cv2.Sobel(grey, cv2.CV_32F, 1, 0, ksize=3)
+        gy = cv2.Sobel(grey, cv2.CV_32F, 0, 1, ksize=3)
+        diff = diff + EDGE_WEIGHT * np.hypot(gx, gy)
 
     keep_a = _multilevel_cut(both, only_a, only_b, diff)
 

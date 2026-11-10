@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from typing import Dict, List
 
+import cv2
 import numpy as np
 
 from .config import StitchConfig
@@ -137,14 +138,23 @@ def vignetting_gain(coefficients: np.ndarray, size, center,
 
 def apply_vignetting(image: np.ndarray, coefficients: np.ndarray, size,
                      center, radius_px: float) -> np.ndarray:
-    """Correct one source image in place and return it."""
-    gain = vignetting_gain(coefficients, size, center, radius_px)
-    if gain.size == 1:
+    """Correct one source image and return it.
+
+    The correction is a smooth polynomial of the radius, so it is evaluated on
+    a quarter-resolution grid and upsampled, and applied with OpenCV's
+    saturating multiply.  Done naively this cost 25-38 s per ten-frame
+    alignment -- as much as feature matching, for a gain map that varies
+    slowly across the frame.
+    """
+    height, width = image.shape[:2]
+    stride = 4
+    coarse_w = max(2, width // stride)
+    coarse_h = max(2, height // stride)
+    gain_small = vignetting_gain(coefficients, (coarse_w, coarse_h),
+                                 (center[0] / stride, center[1] / stride),
+                                 radius_px / stride)
+    if gain_small.size == 1:
         return image
-    if gain.shape != image.shape[:2]:
-        # vignetting_gain works in (width, height); callers that hand it a
-        # frame's own shape would otherwise multiply by a transposed map --
-        # which raises on a non-square image instead of quietly doing harm.
-        gain = gain.T
-    out = image.astype(np.float32) * gain[:, :, None]
-    return np.clip(out, 0, 255).astype(np.uint8)
+    gain = cv2.resize(gain_small, (width, height), interpolation=cv2.INTER_LINEAR)
+    merged = cv2.merge([gain, gain, gain])
+    return cv2.multiply(image, merged, dtype=cv2.CV_8U)
