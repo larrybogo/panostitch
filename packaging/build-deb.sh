@@ -1,0 +1,122 @@
+#!/bin/sh
+# Build a Debian package of Panostitch.
+#
+#   packaging/build-deb.sh [output-directory]
+#
+# The package installs the Python package under /usr/lib/panostitch, a small
+# launcher in /usr/bin and the usual desktop entry and icon, and depends on
+# the distribution's python3 packages rather than shipping its own interpreter.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$ROOT/panostitch2/__init__.py")
+OUT=${1:-$ROOT/dist}
+NAME=panostitch
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+
+PKG="$STAGE/${NAME}_${VERSION}_all"
+mkdir -p "$PKG/DEBIAN" \
+         "$PKG/usr/lib/panostitch" \
+         "$PKG/usr/bin" \
+         "$PKG/usr/share/applications" \
+         "$PKG/usr/share/icons/hicolor/512x512/apps" \
+         "$PKG/usr/share/doc/$NAME"
+
+
+cp -r "$ROOT/panostitch2" "$PKG/usr/lib/panostitch/"
+rm -rf "$PKG/usr/lib/panostitch/panostitch2/__pycache__"
+find "$PKG/usr/lib/panostitch" -name '*.pyc' -delete
+
+cp "$ROOT/assets/panostitch.png" "$PKG/usr/share/icons/hicolor/512x512/apps/$NAME.png"
+
+cat > "$PKG/usr/bin/$NAME" <<'WRAPPER'
+#!/bin/sh
+# Start the local Panostitch server and open it in the default browser.
+export PYTHONPATH="/usr/lib/panostitch${PYTHONPATH:+:$PYTHONPATH}"
+exec /usr/bin/python3 -m panostitch2 gui "$@"
+WRAPPER
+chmod 0755 "$PKG/usr/bin/$NAME"
+
+cat > "$PKG/usr/share/applications/$NAME.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Panostitch
+Comment=Stitch fisheye frames into a 360 panorama
+Exec=/usr/bin/panostitch
+Icon=panostitch
+Terminal=false
+StartupNotify=true
+Categories=Graphics;Photography;
+DESKTOP
+chmod 0644 "$PKG/usr/share/applications/$NAME.desktop"
+
+SIZE=$(du -sk "$PKG/usr" | cut -f1)
+cat > "$PKG/DEBIAN/control" <<CONTROL
+Package: $NAME
+Version: $VERSION
+Section: graphics
+Priority: optional
+Architecture: all
+Installed-Size: $SIZE
+Depends: python3 (>= 3.10), python3-numpy, python3-opencv, python3-matplotlib
+Maintainer: Panostitch <panostitch@users.noreply.github.com>
+Description: 360 degree panorama stitcher for fisheye captures
+ Aligns circular fisheye frames of a panohead capture, solves every camera
+ against the rig, blends them into an exact 2:1 equirectangular panorama and
+ provides masking, a stitch map, a built-in 360 view and an external-editor
+ patch workflow.
+CONTROL
+
+cp "$ROOT/LICENSE" "$PKG/usr/share/doc/$NAME/copyright" 2>/dev/null || true
+{
+  echo "$NAME ($VERSION) unstable; urgency=medium"
+  echo
+  if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+    git -C "$ROOT" log -12 --pretty='  * %s' | sed 's/^/ /'
+  fi
+  echo
+  echo " -- Panostitch <panostitch@users.noreply.github.com>  $(date -R)"
+} | gzip -9n > "$PKG/usr/share/doc/$NAME/changelog.gz"
+
+mkdir -p "$PKG/usr/share/man/man1"
+cat > "$PKG/usr/share/man/man1/$NAME.1" <<'MANPAGE'
+.TH PANOSTITCH 1 "2026" "panostitch" "User Commands"
+.SH NAME
+panostitch \- stitch fisheye frames into a 360 panorama
+.SH SYNOPSIS
+.B panostitch
+.RI [ options ]
+.SH DESCRIPTION
+Starts a local web interface on 127.0.0.1, opens it in the default browser and
+stitches a set of circular fisheye frames into an equirectangular panorama.
+Load a folder of frames, confirm the capture layout, align, then inspect the
+result in the built-in 360 view before saving a 2:1 equirectangular image.
+.SH OPTIONS
+.TP
+.B \-\-host ADDRESS
+Address to bind (default 127.0.0.1).
+.TP
+.B \-\-port PORT
+Port to listen on (default 8766).
+.TP
+.B \-\-no-browser
+Do not open a browser window.
+.SH FILES
+.I ~/.local/state/panostitch2
+holds sessions, masks and the timing history.
+.SH AUTHOR
+Panostitch contributors.
+MANPAGE
+
+# a Debian package has 0755 directories, 0644 data files and one executable
+gzip -9n "$PKG/usr/share/man/man1/$NAME.1"
+find "$PKG" -type d -exec chmod 0755 {} +
+find "$PKG" -type f -exec chmod 0644 {} +
+chmod 0755 "$PKG/usr/bin/$NAME"
+gzip -9n -c "$ROOT/README.md" > "$PKG/usr/share/doc/$NAME/README.md.gz" 2>/dev/null || true
+chmod 0644 "$PKG/usr/share/doc/$NAME/README.md.gz"
+
+mkdir -p "$OUT"
+dpkg-deb --root-owner-group --build "$PKG" "$OUT/${NAME}_${VERSION}_all.deb" >/dev/null
+echo "$OUT/${NAME}_${VERSION}_all.deb"

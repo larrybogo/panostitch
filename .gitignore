@@ -15,3 +15,5 @@ venv/
 /*.jpg
 /*.png
 .cache/
+dist/
+build/
