@@ -5,7 +5,7 @@
 set -eu
 
 PROJECT_ROOT="/home/des/Downloads/deeepseek Projects/panostitch2"
-VERSION="1.0.23"
+VERSION="1.0.24"
 PYTHON="$PROJECT_ROOT/.venv/bin/python"
 PORT="${PANOSTITCH2_PORT:-8766}"
 
