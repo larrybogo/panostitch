@@ -108,7 +108,9 @@ input { width:100%; padding:10px; color:var(--text); background:#0d1015; border:
 button { cursor:pointer; color:#07120b; background:var(--good); border:0; border-radius:6px; padding:10px 13px; font-weight:700; }
 button:disabled { cursor:default; opacity:.5; }
 #run { margin-top:12px; width:auto; }
-#status { margin-top:10px; padding:6px 0; border:0; color:var(--muted); white-space:pre-wrap; }
+#status { margin:0 0 14px; padding:10px 12px; border:1px solid var(--line);
+  border-radius:10px; background:#161b23; color:var(--text); white-space:pre-wrap;
+  max-width:820px; }
 #stepRail { display:flex; flex-direction:column; gap:2px; padding:6px; }
 .step-btn { display:flex; align-items:center; gap:10px; width:100%; padding:9px 10px;
   border:0; border-radius:9px; background:transparent; color:var(--text); text-align:left;
@@ -122,7 +124,7 @@ button:disabled { cursor:default; opacity:.5; }
 .step-btn:disabled { opacity:.42; cursor:default; }
 .step-panels { padding:0 0 16px; }
 .step-panel .step-title { font-weight:600; margin:2px 0 6px; }
-.step-panel button { width:100%; margin-top:8px; }
+
 
 /* ---- layout refresh: numbered workflow down the left, work area right ---- */
 main { display:grid; grid-template-columns:296px minmax(0,1fr); align-items:start;
@@ -139,6 +141,10 @@ section { padding:20px 26px 40px; }
 .step-panel .step-title { margin:0; }
 .step-actions { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; align-items:center; }
 .step-actions button { width:auto; margin:0; }
+.step-panel .folder-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.step-panel .folder-row label { flex:0 0 auto; margin:0; }
+.step-panel #path { flex:1 1 320px; min-width:220px; }
+.step-panel .folder-row button { flex:0 0 auto; width:auto; margin:0; }
 .drop-zone { display:flex; flex-direction:column; align-items:center; gap:8px;
   padding:26px 18px; border:1.5px dashed #3a4759; border-radius:12px; background:#11161d; }
 .drop-zone strong { font-size:14px; }
@@ -149,7 +155,7 @@ section { padding:20px 26px 40px; }
 .step-panel .step-title { font-size:15px; margin:0 0 8px; }
 .step-panel .settings-note, .step-panel p { font-size:12.5px; line-height:1.45; }
 .step-panel label { margin:10px 0 6px; font-size:12.5px; }
-.step-panel button { width:100%; margin-top:10px; }
+
 #loadStep .load-images-row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 #loadStep .load-images-row button { width:auto; margin:0; }
 .setup-grid { gap:10px; }
@@ -385,10 +391,10 @@ td:first-child { color:var(--muted); width:42%; }
     <button class="step-btn" data-step="10" hidden><span class="step-num">10</span><span class="step-name">Patch the nadir</span></button>
     <button class="step-btn" data-step="11"><span class="step-num">11</span><span class="step-name">Advanced</span></button>
   </nav>
-  <div id="status" hidden>Ready.</div>
 </aside>
 </aside>
 <section>
+<div id="status" hidden>Ready.</div>
 <div class="step-panels">
     <div id="loadStep" class="step-panel" data-step="1"><div id="folderDrop" class="drop-zone">
         <strong>Drop your images here</strong>
