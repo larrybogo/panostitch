@@ -427,6 +427,8 @@ td:first-child { color:var(--muted); width:42%; }
           <p class="settings-note">The map is diagnostic only. It does not alter the clean saved panorama.</p>
         </div></details>
         <details open><summary>Blending</summary><div class="pano-settings-body">
+          <p class="settings-note">Colour changes apply to the panorama when you press Apply, and are written to disk by Save Panorama.</p>
+          <button id="applyAppearance" type="button" disabled>Apply changes to panorama</button>
           <label class="check-label"><input id="panoExposureCompensation" type="checkbox"> Exposure compensation</label>
           <label class="check-label"><input id="panoFindOptimumSeams" type="checkbox"> Find optimum seams</label>
           <label>Blend bands<div class="pano-range"><input id="panoBlendBands" type="range" min="1" max="10" step="1" value="4"><output data-value-for="panoBlendBands">4</output></div></label>
@@ -929,7 +931,21 @@ const panoSettingPairs = [
   ["panoPostSaturation", "postSaturation"],
 ];
 function syncPanoControlsFromMain() {
-  panoSettingPairs.forEach(([panoId, mainId]) => {
+  function markAppearanceDirty() {
+  const button = $("applyAppearance");
+  if (!button) return;
+  button.disabled = false;
+  button.textContent = "Apply changes to panorama";
+  setStatus("Colour settings changed. Press Apply changes to update the panorama, then Save Panorama to write the file.");
+}
+if ($("applyAppearance")) {
+  $("applyAppearance").onclick = () => {
+    $("applyAppearance").disabled = true;
+    $("applyAppearance").textContent = "Applying…";
+    scheduleLivePreview(0, "appearance");
+  };
+}
+panoSettingPairs.forEach(([panoId, mainId]) => {
     const pano = $(panoId), main = $(mainId);
     if (!pano || !main) return;
     if (pano.type === "checkbox") pano.checked = main.checked;
@@ -1101,6 +1117,17 @@ function selectedSourceNames() {
   return sourceEntries.filter(source => !removedSources.has(source.name)).map(source => source.name);
 }
 function showSelected() {
+  const chosen = reports[selectedPairIndex];
+  if (chosen && !chosen.verified) {
+    // No overlay image is written for an unverified pair; a broken image icon
+    // said nothing useful about why.
+    $("viewerImg").hidden = true;
+    $("viewerEmpty").hidden = false;
+    $("viewerEmpty").textContent =
+      "This pair was not verified, so it has no overlay. Add manual control points if these images should overlap.";
+    $("viewHint").textContent = "not verified";
+    return;
+  }
   const r = reports[selectedIndex]; if (!r) return;
   $("viewerEmpty").hidden = true; $("viewerImg").hidden = false;
   const name = viewMode === "warp" ? r.warp : viewMode === "points" ? (r.control || r.overlay) : r.overlay;
@@ -2307,7 +2334,11 @@ async function buildPreview(live = false, liveMode = "render") {
       "toneCompression",
       "postProcess", "postExposure", "postSaturation"
     ]);
-    scheduleLivePreview(350, appearanceOnly.has(id) ? "appearance" : "render");
+    if (appearanceOnly.has(id)) {
+      markAppearanceDirty();
+    } else {
+      scheduleLivePreview(350, "render");
+    }
   });
 });
 panoSettingPairs.forEach(([panoId, mainId]) => {
@@ -2320,7 +2351,11 @@ panoSettingPairs.forEach(([panoId, mainId]) => {
       "toneCompression",
       "postProcess", "postExposure", "postSaturation"
     ]);
-    scheduleLivePreview(350, appearanceOnly.has(mainId) ? "appearance" : "render");
+    if (appearanceOnly.has(mainId)) {
+      markAppearanceDirty();
+    } else {
+      scheduleLivePreview(350, "render");
+    }
   });
 });
 $("mergeImages").onclick = mergeImages;
