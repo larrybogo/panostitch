@@ -90,7 +90,7 @@ dialog form button { align-self:flex-end; background:#293241; color:var(--text);
 /* Each numbered step is three aligned columns: number, button, note. */
 .workflow-step {
   display:grid; grid-template-columns:26px 260px;
-  align-items:center; column-gap:12px; margin:8px 0;
+  align-items:center; column-gap:12px; margin:0;
 }
 .workflow-step .step-number { justify-self:end; }
 .workflow-step button { width:100% !important; margin:0 !important; text-align:center;
@@ -209,7 +209,10 @@ button:disabled { cursor:default; opacity:.5; }
 #alignStep { display:flex; flex-wrap:wrap; align-items:center; gap:8px; max-width:1100px; }
 #alignStep .step-title { flex-basis:100%; margin-bottom:0; }
 #alignStep button { width:auto !important; margin-top:0 !important; }
-#postAlignActions { display:block; flex:1 1 100%; }
+/* One column with a single gap, so every step sits the same distance
+   apart regardless of which container it lives in. */
+#postAlignActions { display:flex; flex-direction:column; gap:8px; }
+#alignStep { display:flex; flex-direction:column; gap:8px; }
 #postAlignActions label { flex:1 1 220px; }
 .advanced-details { margin:0 0 18px; }
 .advanced-details summary { cursor:pointer; color:var(--muted); padding:8px 0; }
