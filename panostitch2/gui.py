@@ -76,6 +76,29 @@ dialog form button { align-self:flex-end; background:#293241; color:var(--text);
 .step-title { font-weight:700; margin-bottom:8px; }
 .step-number { display:inline-grid; place-items:center; width:22px; height:22px;
                margin-right:5px; border-radius:50%; background:#9eafd2; color:#17202e; }
+/* Hover explanation for a button: the label names the task, this says what
+   the task is and, where it matters, that it is the slow one. */
+.tip { position:relative; }
+.tip:hover::after {
+  content: attr(data-tip);
+  position:absolute; left:0; top:calc(100% + 10px);
+  width:280px; padding:9px 11px; border-radius:8px; pointer-events:none;
+  background:#0b0f14; color:#e8eef6; border:1px solid #2c3a4d;
+  font-size:12px; line-height:1.45; font-weight:400; text-align:left;
+  box-shadow:0 10px 24px #000a; z-index:120; white-space:normal;
+}
+/* Each numbered step is three aligned columns: number, button, note. */
+.workflow-step {
+  display:grid; grid-template-columns:26px 250px 1fr;
+  align-items:center; column-gap:12px; margin:8px 0;
+}
+.workflow-step .step-number { justify-self:end; }
+.workflow-step button { width:100% !important; margin:0 !important; text-align:center; }
+.workflow-step .step-note { color:var(--muted); font-size:12px; line-height:1.35; }
+@media (max-width: 900px) {
+  .workflow-step { grid-template-columns:26px 1fr; }
+  .workflow-step .step-note { grid-column:2; }
+}
 .setup-grid { display:grid; grid-template-columns:1fr; gap:8px; }
 .setup-grid label { font-size:12px; }
 .setup-grid input, .setup-grid select { width:100%; margin-top:4px; padding:7px; color:var(--text);
