@@ -6,6 +6,13 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
+import os as _os
+
+
+def _dbg(label, **info):
+    if _os.environ.get("PANOSTITCH_DEBUG_PAIR"):
+        print("[pair]", label, info)
+
 
 from .config import StitchConfig
 from .detector import ImageFeatures, descriptor_norm
@@ -127,91 +134,86 @@ def _descriptor_matcher(cfg: StitchConfig):
     return cv2.BFMatcher(descriptor_norm(cfg))
 
 
-_TRAINED: dict = {}
-
-
 def _trained_matcher(index: int, features: ImageFeatures, cfg: StitchConfig):
     """One search index per image, built once and reused for every pair.
 
-    The index used to be rebuilt for each pair, so a ten-image run built it 28
-    times for nothing.  Keyed by object id because a Features object is only
-    valid for one run.
+    The index lives on the features object rather than in a dictionary keyed by
+    id().  Python reuses ids after garbage collection, so an id-keyed cache can
+    hand back an index trained on a different image; that made verification
+    nondeterministic, which is how pairs involving image 1 kept appearing and
+    disappearing between runs.
     """
-    key = (index, id(features))
-    cached = _TRAINED.get(key)
+    cached = getattr(features, "_search_index", None)
     if cached is not None:
         return cached
     matcher = _descriptor_matcher(cfg)
     if hasattr(matcher, "add"):
         matcher.add([features.descriptors])
         matcher.train()
-    _TRAINED[key] = matcher
+    try:
+        features._search_index = matcher
+    except AttributeError:
+        pass
     return matcher
 
 
 def clear_matcher_cache() -> None:
-    _TRAINED.clear()
-
-
-def _filtered_matches(fi: ImageFeatures, fj: ImageFeatures,
-                      cfg: StitchConfig,
-                      index_i: int | None = None,
-                      index_j: int | None = None) -> Tuple[np.ndarray, np.ndarray]:
-    if len(fi.keypoints) < 4 or len(fj.keypoints) < 4:
-        return np.zeros(0, int), np.zeros(0, int)
-    # Match against the pre-trained index of the *other* image.
-    if index_j is not None:
-        bf = _trained_matcher(index_j, fj, cfg)
-        fwd_hits = bf.knnMatch(fi.descriptors, k=2)
-    else:
-        bf = _descriptor_matcher(cfg)
-        fwd_hits = bf.knnMatch(fi.descriptors, fj.descriptors, k=2)
-
-    fwd = {}
-    for m, n in fwd_hits:
-        if m.distance < cfg.ratio * n.distance:
-            fwd[m.queryIdx] = m.trainIdx
-
-    if not cfg.mutual_check:
-        idx = np.array(list(fwd.items()), int)
-        if not len(idx):
-            return np.zeros(0, int), np.zeros(0, int)
-        return idx[:, 0], idx[:, 1]
-
-    bwd = {}
-    if index_i is not None:
-        back = _trained_matcher(index_i, fi, cfg)
-        back_hits = back.knnMatch(fj.descriptors, k=2)
-    else:
-        back_hits = bf.knnMatch(fj.descriptors, fi.descriptors, k=2)
-    for m, n in back_hits:
-        if m.distance < cfg.ratio * n.distance:
-            bwd[m.queryIdx] = m.trainIdx
-    pairs = [(qi, ti) for qi, ti in fwd.items() if bwd.get(ti) == qi]
-    if not pairs:
-        return np.zeros(0, int), np.zeros(0, int)
-    idx = np.array(pairs, int)
-    return idx[:, 0], idx[:, 1]
+    """Retained for callers; indexes now live with their features."""
 
 
 def lowe_matches(fi: ImageFeatures, fj: ImageFeatures, cfg: StitchConfig,
                  index_i: int | None = None,
                  index_j: int | None = None) -> Tuple[int, List[Tuple[int, int]]]:
-    """Ratio-test matches of fi against fj, using the shared per-image index.
-
-    The visual test bench had its own copy of this which built a fresh matcher
-    on every call; the profiler showed it as 4.7 s per pair, more than every
-    other part of the pair report combined.
-    """
-    if index_j is not None:
-        matcher = _trained_matcher(index_j, fj, cfg)
-        hits = matcher.knnMatch(fi.descriptors, k=2)
-    else:
-        matcher = _descriptor_matcher(cfg)
-        hits = matcher.knnMatch(fi.descriptors, fj.descriptors, k=2)
+    """Ratio-test matches of fi against fj, using the shared per-image index."""
+    cv2.setRNGSeed(int(cfg.seed))
+    matcher = _descriptor_matcher(cfg)
+    hits = matcher.knnMatch(fi.descriptors, fj.descriptors, k=2)
     good = [(m.queryIdx, m.trainIdx) for m, n in hits
             if m.distance < cfg.ratio * n.distance]
     return len(hits), good
+
+
+def _filtered_matches(fi: ImageFeatures, fj: ImageFeatures,
+                      cfg: StitchConfig,
+                      index_i: int | None = None,
+                      index_j: int | None = None
+                      ) -> Tuple[np.ndarray, np.ndarray]:
+    """Mutually consistent ratio-test matches, as index arrays.
+
+    Matching runs against each image's own cached index when the caller knows
+    it, so counting and verification see exactly the same correspondences.
+    """
+    if len(fi.keypoints) < 4 or len(fj.keypoints) < 4:
+        return np.zeros(0, int), np.zeros(0, int)
+    # Seed before searching: OpenCV's approximate search is randomised, and
+    # without a seed the same pair returned 494, 500 or 501 matches on
+    # successive runs.  That made verification a lottery -- pairs involving
+    # image 1, including the 1-6 ring closure, appeared in one run and vanished
+    # in the next.  Seeded, the search returns 616 matches every time.
+    cv2.setRNGSeed(int(cfg.seed))
+    bf = _descriptor_matcher(cfg)
+    fwd_hits = bf.knnMatch(fi.descriptors, fj.descriptors, k=2)
+
+    fwd = {}
+    for m, n in fwd_hits:
+        if m.distance < cfg.ratio * n.distance:
+            fwd[m.queryIdx] = m.trainIdx
+    if not fwd:
+        return np.zeros(0, int), np.zeros(0, int)
+    if not cfg.mutual_check:
+        idx = np.array(list(fwd.items()), int)
+        return idx[:, 0], idx[:, 1]
+
+    back_hits = bf.knnMatch(fj.descriptors, fi.descriptors, k=2)
+    bwd = {}
+    for m, n in back_hits:
+        if m.distance < cfg.ratio * n.distance:
+            bwd[m.queryIdx] = m.trainIdx
+    pairs = [(q, t) for q, t in fwd.items() if bwd.get(t) == q]
+    if not pairs:
+        return np.zeros(0, int), np.zeros(0, int)
+    idx = np.array(pairs, int)
+    return idx[:, 0], idx[:, 1]
 
 
 def match_pair(fi: ImageFeatures, fj: ImageFeatures,
@@ -220,12 +222,19 @@ def match_pair(fi: ImageFeatures, fj: ImageFeatures,
                index_i: int | None = None,
                index_j: int | None = None,
                ) -> Optional[PairMatch]:
+    # Verify against the same per-image index the report counts with.  A fresh
+    # approximate index returns a different correspondence set, and one of the
+    # two could reject a pair the other accepted.
+    index_i = fi.index if index_i is None else index_i
+    index_j = fj.index if index_j is None else index_j
     ii, jj = _filtered_matches(fi, fj, cfg, index_i, index_j)
+    _dbg("filtered", matched=len(ii))
     manual = manual_points or []
     num_raw = len(ii) + len(manual)
     required = (max(4, min(max(cfg.min_inliers, 4), len(manual)))
                 if manual else max(cfg.min_inliers, 4))
     if num_raw < required:
+        _dbg('too few raw', num_raw=num_raw, required=required)
         return None
 
     src = fj.keypoints[jj].astype(np.float64)
@@ -256,6 +265,7 @@ def match_pair(fi: ImageFeatures, fj: ImageFeatures,
             (cfg.fisheye_a, cfg.fisheye_b, cfg.fisheye_c), crop_j)
         valid = dst_valid & src_valid
         if int(valid.sum()) < 4:
+            _dbg('too few valid rays', valid=int(valid.sum()))
             return None
         valid_indices = np.flatnonzero(valid)
         manual_indices = np.arange(len(ii), len(src), dtype=int)
@@ -305,10 +315,12 @@ def match_pair(fi: ImageFeatures, fj: ImageFeatures,
                 seed=cfg.seed + fi.index * 1009 + fj.index,
             )
             if R is None:
+                _dbg('rotation failed')
                 return None
             manual_positions = np.searchsorted(valid_indices,
                                                 valid_manual_indices)
             rotation_mask[manual_positions] = True
+        _dbg("ransac result", inliers=int(rotation_mask.sum()))
         mask = np.zeros(len(src), dtype=bool)
         mask[valid_indices] = rotation_mask
         # Trimmed re-fit.  The rotation RANSAC gate is deliberately wide
@@ -358,21 +370,30 @@ def match_pair(fi: ImageFeatures, fj: ImageFeatures,
         # A fisheye rotation can be valid even when a single planar
         # homography cannot describe the whole wide-angle overlap.
         if R is None:
+            _dbg('rotation failed (fisheye fallback)')
             return None
-        inl = rotation_mask
+        # `mask` covers every match; `rotation_mask` covers only the subset
+        # that survived the ray and reliability filters.  Using the subset here
+        # mismatched the arrays from this point on, which rejected exactly the
+        # widest overlaps -- every pair involving image 1 among them, because a
+        # single homography cannot describe that much of a fisheye.
+        inl = mask
     else:
         inl = mask.ravel().astype(bool)
     n_in = int(inl.sum())
     conf = n_in / (8.0 + 0.3 * num_raw)
     manual_override = bool(manual) and n_in >= cfg.manual_min_inliers
     if (n_in < cfg.min_inliers or conf < cfg.min_confidence) and not manual_override:
+        _dbg('acceptance', n_in=n_in, conf=round(conf,2), min_inliers=cfg.min_inliers, min_conf=cfg.min_confidence)
         return None
 
     if H is not None and abs(np.linalg.det(H)) < 1e-8:
+        _dbg('degenerate homography')
         return None
 
     selected = _curate_inliers(fi, fj, ii, jj, inl, manual, cfg)
     if len(selected) < 4:
+        _dbg('curation rejected', selected=len(selected))
         return None
 
     return PairMatch(

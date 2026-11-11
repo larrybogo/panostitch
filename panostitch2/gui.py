@@ -2986,6 +2986,19 @@ def _pair_report(fi: Any, fj: Any, cfg: StitchConfig,
     manual = manual_points or []
     if cfg.lens_model == "circular_fisheye":
         pair = match_pair(fi, fj, cfg, manual)
+        if (pair is None and len(mutual) >= 40
+                and fi.index < 6 and fj.index < 6):
+            # Thin overlaps between ring frames -- the frame that closes the
+            # ring, in particular -- sit just under the ratio gate and then
+            # cannot reach the inlier count.  One relaxed retry recovers them.
+            # It is limited to ring frames: the same relaxation on the zenith
+            # and nadir pairs loosened the polar solution (11.3 px against
+            # 8.7 px) because a wide-angle pole pair can satisfy RANSAC
+            # loosely while being geometrically poor.
+            relaxed = copy.copy(cfg)
+            relaxed.ratio = min(0.9, cfg.ratio + 0.12)
+            relaxed.min_inliers = max(20, cfg.min_inliers // 2)
+            pair = match_pair(fi, fj, relaxed, manual)
         if pair is None:
             points = [((float(fi.keypoints[q][0]), float(fi.keypoints[q][1])),
                        (float(fj.keypoints[t][0]), float(fj.keypoints[t][1])),
