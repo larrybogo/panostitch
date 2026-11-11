@@ -9,7 +9,6 @@ inspecting the whole image.
 from __future__ import annotations
 
 import argparse
-import sys
 
 from PIL import Image, ImageChops
 

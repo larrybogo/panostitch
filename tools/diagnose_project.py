@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from panostitch2.bundle_adjust import bundle_adjust          # noqa: E402
 from panostitch2.camera import Camera, initialize_cameras     # noqa: E402
 from panostitch2.config import StitchConfig                   # noqa: E402
-from panostitch2.detector import ImageFeatures, detect_features  # noqa: E402
+from panostitch2.detector import detect_features  # noqa: E402
 from panostitch2.gui import _build_config                     # noqa: E402
 from panostitch2.match_graph import PanoramaTopology, build_topology  # noqa: E402
 from panostitch2.matcher import match_all_pairs               # noqa: E402
@@ -42,7 +42,7 @@ def load_project(path: str):
     files = [os.path.join(folder, name) for name in order]
     missing = [f for f in files if not os.path.exists(f)]
     if missing:
-        raise SystemExit(f"missing source images:\n  " + "\n  ".join(missing))
+        raise SystemExit("missing source images:\n  " + "\n  ".join(missing))
     return project, files
 
 

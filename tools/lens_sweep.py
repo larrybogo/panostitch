@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from panostitch2.config import StitchConfig                    # noqa: E402
 from panostitch2.fisheye import (crop_radius, focal_pixels, lens_center,  # noqa: E402
-                                 kabsch_rotation, pixels_to_rays, rays_to_pixels)
+                                 kabsch_rotation, pixels_to_rays)
 from panostitch2.gui import _build_config                      # noqa: E402
 
 

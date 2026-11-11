@@ -6,13 +6,13 @@ import itertools
 import math
 import os
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
 
 from .bundle_adjust import BAReport, bundle_adjust
-from .camera import Camera, initialize_cameras, layout_rotation
+from .camera import Camera, initialize_cameras
 from .config import StitchConfig
 from .detector import ImageFeatures, detect_features
 from .diagnostics import (StageTimer, save_band_images, save_camera_layout,
@@ -20,12 +20,12 @@ from .diagnostics import (StageTimer, save_band_images, save_camera_layout,
                           save_match_graph, save_mean_overlay,
                           save_seam_labels)
 from .gain_compensate import apply_gain, compute_gains
-from .masks import build_masks, load_mask_files, resize_mask
+from .masks import build_masks, resize_mask
 from .match_graph import PanoramaTopology, build_topology
 from .matcher import PairMatch, candidate_pairs, match_all_pairs
 from .multiband_blend import blend
 from .project import (WarpedImage, scaled_camera, unwrap_longitudes,
-                      warp_image, warp_mask, warp_radius_map)
+                      warp_image, warp_radius_map)
 from .seam_find import find_seams
 from .tone_mapping import apply_tone_mapping
 from .vignetting import apply_vignetting, estimate_vignetting
@@ -840,7 +840,7 @@ class PanoStitcher:
                     " did not receive meaningful panorama coverage after "
                     "the live seam update.")
 
-            if diag:
+            if cfg.save_diagnostics:
                 dump_warp_masks(cfg, comp_warps)
             if False:
                 # Ground truth for a black region: who was valid there, who

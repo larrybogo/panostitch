@@ -9,7 +9,6 @@ to scene content.
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import json
 import math
 import pickle
@@ -23,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from panostitch2.bundle_adjust import bundle_adjust                     # noqa: E402
 from panostitch2.camera import initialize_cameras                      # noqa: E402
-from panostitch2.gain_compensate import apply_gain, compute_gains      # noqa: E402
+from panostitch2.gain_compensate import compute_gains      # noqa: E402
 from panostitch2.gui import _build_config                              # noqa: E402
 from panostitch2.match_graph import build_topology                     # noqa: E402
 from panostitch2.project import scaled_camera, unwrap_longitudes, warp_image  # noqa: E402

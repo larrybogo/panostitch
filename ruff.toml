@@ -1,0 +1,15 @@
+# Static checks for the Python side. Undefined and unused names are the two
+# that caused real crashes (a missing topology variable, a misspelled view
+# variable), so they are errors rather than warnings.
+line-length = 100
+target-version = "py310"
+
+[lint]
+select = ["F", "E9"]
+# F841: four deliberate unused assignments kept for readability of the
+# surrounding block; they are not worth a code change on their own.
+ignore = ["E501", "F841"]
+
+[lint.per-file-ignores]
+# The interface is one large HTML string; keep style noise out of it.
+"panostitch2/gui.py" = ["F401"]

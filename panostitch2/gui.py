@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
+import urllib.request
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -4503,7 +4504,7 @@ def _optimize_job(state: Dict[str, Any], lock: threading.Lock,
                          project=_project_from_spec(spec, manual_points),
                          layout=layout_name,
                          quality_ok=False,
-                         alignment_warning=(f"The selected-pair alignment was "
+                         alignment_warning=("The selected-pair alignment was "
                                             "updated; rebuild Preview before saving."),
                          optimizer={"rms_before": report.rms_before,
                                     "rms_after": report.rms_after,
@@ -4717,6 +4718,42 @@ def _save_job(target: Path, source: Path, state: Dict[str, Any],
                 pass
 
 
+def _reap_older_instances(host: str, first: int, last: int) -> int:
+    """Stop servers left behind by earlier versions.
+
+    Successive builds each took the next free port and the older ones stayed
+    alive, so the ports filled up and a later launch could not start at all.
+    Any server answering on the usual range that is not this version is asked
+    to stop before this one starts.
+    """
+    import signal
+    stopped = 0
+    for candidate in range(first, last + 1):
+        try:
+            with urllib.request.urlopen(
+                    f"http://{host}:{candidate}/api/version", timeout=0.35) as reply:
+                info = json.loads(reply.read())
+        except Exception:
+            continue
+        if info.get("name") != "panostitch2":
+            continue
+        if info.get("version") == __version__:
+            continue
+        pid = info.get("pid")
+        if not isinstance(pid, int) or pid == os.getpid():
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+            stopped += 1
+            print(f"Stopped Panostitch {info.get('version')} on port {candidate}",
+                  flush=True)
+        except OSError:
+            continue
+    if stopped:
+        time.sleep(1.0)
+    return stopped
+
+
 def launch(host: str = "127.0.0.1", port: int = 8765,
            initial_path: str = "", open_browser: bool = True,
            allow_multiple: bool = False) -> None:
@@ -4763,6 +4800,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     "name": "panostitch2",
                     "version": __version__,
                     "build": _BUILD,
+                    "pid": os.getpid(),
                     "source": str(Path(__file__).resolve().parent.parent),
                 }).encode(), "application/json")
                 return
@@ -5123,6 +5161,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                              daemon=True).start()
             self._send(b'{"ok":true}', "application/json")
 
+    _reap_older_instances(host, port, port + 60)
     existing = _running_instance()
     if existing and not allow_multiple:
         where = f"http://{existing.get('host', host)}:{existing['port']}/"

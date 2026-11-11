@@ -91,7 +91,7 @@ def main(argv=None) -> int:
     solution, *_ = np.linalg.lstsq(A, b, rcond=None)
     a, bb = solution[n - 1], solution[n]
     print(f"{len(rows)} correspondences from {len(pairs)} pairs")
-    print(f"\nvignetting model V(r) = 1 - a*r^2 - b*r^4")
+    print("\nvignetting model V(r) = 1 - a*r^2 - b*r^4")
     print(f"  a = {a:+.4f}   b = {bb:+.4f}")
     for r in (0.25, 0.5, 0.75, 0.9, 1.0):
         v = 1.0 - a * r ** 2 - bb * r ** 4
