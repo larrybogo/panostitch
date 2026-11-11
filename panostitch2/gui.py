@@ -339,13 +339,25 @@ td:first-child { color:var(--muted); width:42%; }
     <div id="alignStep" class="step" hidden><div class="step-title"><span class="step-number">3</span>Align images</div>
       <button id="run">Align images</button>
       <div id="postAlignActions" hidden>
-        <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." style="background:#536783;color:var(--text);" disabled>Control Points</button>
-        <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Masked pixels never reach matching, seams or the blend." style="background:#536783;color:var(--text);" disabled>Masking</button>
-        <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." style="background:#536783;color:var(--text);" disabled>Refine Image</button>
-        <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." style="background:#536783;color:var(--text);" disabled>Stitch Image</button>
-        <button id="openViewer" class="tip" data-tip="Open the stitched panorama in SphereView to look around it in 360 degrees." style="background:#536783;color:var(--text);" disabled>Open in SphereView</button>
+        <div class="workflow-step"><span class="step-number">4</span>
+          <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." style="background:#536783;color:var(--text);" disabled>Stitch Image</button>
+          <span class="step-note">warp, find seams and blend</span></div>
+        <div class="workflow-step"><span class="step-number">5</span>
+          <button id="openViewer" class="tip" data-tip="Open the stitched panorama in SphereView and look around it in 360 degrees." style="background:#536783;color:var(--text);" disabled>Open in SphereView</button>
+          <span class="step-note">check the result in 360</span></div>
+        <div class="workflow-step"><span class="step-number">6</span>
+          <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." style="background:#536783;color:var(--text);" disabled>Control Points</button>
+          <span class="step-note">fix a pair that matched badly</span></div>
+        <div class="workflow-step"><span class="step-number">7</span>
+          <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Masked pixels never reach matching, seams or the blend." style="background:#536783;color:var(--text);" disabled>Masking</button>
+          <span class="step-note">hide what should not be stitched</span></div>
+        <div class="workflow-step"><span class="step-number">8</span>
+          <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." style="background:#536783;color:var(--text);" disabled>Refine Image</button>
+          <span class="step-note">re-solve after editing</span></div>
+        <div class="workflow-step"><span class="step-number">9</span>
+          <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." style="background:#536783;color:var(--text);" disabled>Save Finished Panorama</button>
+          <span class="step-note">write the equirectangular file</span></div>
         <input id="savePath" type="hidden" value="/home/des/Pictures/panostitch2-panorama.jpg">
-        <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." style="background:#536783;color:var(--text);" disabled>Save Panorama</button>
       </div>
     </div>
   </div>
@@ -1126,7 +1138,7 @@ function selectedSourceNames() {
   return sourceEntries.filter(source => !removedSources.has(source.name)).map(source => source.name);
 }
 function showSelected() {
-  const chosen = reports[selectedPairIndex];
+  const chosen = reports[selectedIndex];
   if (chosen && !chosen.verified) {
     // No overlay image is written for an unverified pair; a broken image icon
     // said nothing useful about why.
