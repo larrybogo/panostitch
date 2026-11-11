@@ -490,12 +490,9 @@ td:first-child { color:var(--muted); width:42%; }
           <label class="check-label"><input id="panoShowMap" type="checkbox" disabled> Show red stitch map</label>
           <p class="settings-note">The map is diagnostic only. It does not alter the clean saved panorama.</p>
         </div></details>
-        <details open><summary>Blending</summary><div class="pano-settings-body">
-          <p class="settings-note">Colour changes apply to the panorama as you drag. Save Panorama writes the file.</p>
-          <label class="check-label"><input id="panoExposureCompensation" type="checkbox"> Exposure compensation</label>
-          <label class="check-label"><input id="panoFindOptimumSeams" type="checkbox"> Find optimum seams</label>
-          <label>Blend bands<div class="pano-range"><input id="panoBlendBands" type="range" min="1" max="10" step="1" value="4"><output data-value-for="panoBlendBands">4</output></div></label>
-        </div></details>
+        <p class="settings-note">Seam finding and exposure compensation are tuned
+            during stitching; they are not exposed here because changing them
+            mid-session breaks an alignment that has already been solved.</p>
         <details><summary>Tone mapping</summary><div class="pano-settings-body">
           <label class="check-label"><input id="panoToneMapping" type="checkbox"> Apply tone mapping</label>
           <label>Brightness<div class="pano-range"><input id="panoToneBrightness" type="range" min="-1" max="1" step="0.01"><output data-value-for="panoToneBrightness">0.20</output></div></label>
@@ -1037,8 +1034,7 @@ const panoSettingPairs = [
   ["panoPostExposure", "postExposure"],
   ["panoPostSaturation", "postSaturation"],
 ];
-function syncPanoControlsFromMain() {
-  // A colour control should change the panorama as it moves.  With the stitched
+// A colour control should change the panorama as it moves.  With the stitched
 // panorama in memory that is a half-second render, so it runs live; without it
 // the only honest option is to ask for a stitch first.
 function liveAppearance() {
@@ -1048,7 +1044,8 @@ function liveAppearance() {
   }
   scheduleLivePreview(180, "appearance");
 }
-panoSettingPairs.forEach(([panoId, mainId]) => {
+function syncPanoControlsFromMain() {
+  panoSettingPairs.forEach(([panoId, mainId]) => {
     const pano = $(panoId), main = $(mainId);
     if (!pano || !main) return;
     if (pano.type === "checkbox") pano.checked = main.checked;
