@@ -93,6 +93,8 @@ dialog form button { align-self:flex-end; background:#293241; color:var(--text);
   align-items:center; column-gap:12px; margin:0;
 }
 .step-done { color:#8ee89b; font-size:12px; font-weight:700; letter-spacing:.02em; }
+.step-drop-hint { color:var(--muted); font-size:12px; }
+.workflow-step button.dragover { outline:2px dashed #8ee89b; outline-offset:2px; }
 .workflow-step .step-number { justify-self:end; }
 .workflow-step button { width:100% !important; margin:0 !important; text-align:center;
                         background:var(--good); color:#07120b; }
@@ -188,7 +190,6 @@ button:disabled { cursor:default; opacity:.5; }
 .inline-project-controls #loadStep .load-images-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 .inline-project-controls #loadStep .load-images-row .step-title { margin:0; }
 .inline-project-controls #loadStep .load-images-row #loadFolder { margin:0 !important; }
-.inline-project-controls #loadStep .load-images-row #folderDrop { margin:0; padding:2px 0; border:0; text-align:left; }
 .path-details { margin-top:8px; }
 .path-details summary { display:inline-block; cursor:pointer; color:var(--muted); font-size:12px; }
 .path-details .folder-row { margin-top:7px; }
@@ -198,7 +199,6 @@ button:disabled { cursor:default; opacity:.5; }
 .inline-project-controls .folder-row { flex-direction:row; align-items:center; }
 .inline-project-controls .folder-row input { flex:1; }
 .inline-project-controls .folder-button { display:none; }
-.inline-project-controls #folderDrop { display:inline-block; width:auto; max-width:100%; margin-top:8px; padding:7px 10px; }
 .inline-project-controls #loadFolder { width:auto !important; margin-top:8px !important; padding:8px 14px; }
 .inline-project-controls .setup-grid { grid-template-columns:repeat(4,minmax(120px,1fr)); }
 /* Project view: the steps are a left-aligned column like everywhere else. */
@@ -349,7 +349,10 @@ td:first-child { color:var(--muted); width:42%; }
 <aside>
   <div class="assistant-tabs"><button id="assistantTab" class="active">Project Assistant</button><button id="advancedTab">Advanced</button></div>
   <div id="assistantPanel" class="assistant-panel">
-    <div id="loadStep" class="step"><div class="load-images-row"><div class="step-title"><span class="step-number">1</span></div><button id="loadFolder" type="button">Load images…</button><span id="folderDrop" class="drop-target">or drag &amp; drop images here</span></div>
+    <div id="loadStep" class="step">
+      <div class="workflow-step"><span class="step-number">1</span>
+        <button id="loadFolder" type="button" class="drop-target tip" data-tip="Choose a folder of fisheye frames, or drop one onto this button. The order of the frames is the ring order.">Upload Images</button>
+        <span class="step-drop-hint">or drop a folder here</span></div>
       <details class="path-details"><summary>Enter a folder path</summary><div class="folder-row"><label for="path">Image folder</label><input id="path" spellcheck="false" placeholder="/home/des/Downloads/Sample Pano /6 panos"><button id="chooseFolder" class="folder-button" type="button">Choose…</button></div></details>
     </div>
     <div id="setupStep" class="step" hidden><div class="step-title"><span class="step-number">2</span>Set up panorama</div>
@@ -422,7 +425,7 @@ td:first-child { color:var(--muted); width:42%; }
   </div>
   <h3 id="sourceHeading" hidden>Source images</h3>
   <p id="sourceStatus" class="source-status" hidden>No images loaded.</p>
-  <div id="sourceImages" class="source-grid" hidden><div class="viewer empty">Choose a folder and click Load images.</div></div>
+  <div id="sourceImages" class="source-grid" hidden></div>
   <div id="alignmentResults" class="result-panel">
     <div class="toolbar"><strong>Pair overlays</strong><span id="viewHint" class="muted">green = RANSAC inlier, red = rejected mutual match</span><button id="matchesMode">Match lines</button><button id="warpMode">Warped blend</button><button id="controlMode">Control points</button></div>
     <div id="pairList"></div>
@@ -620,10 +623,10 @@ function droppedFolderPath(event) {
   const textPath = (transfer.getData("text/plain") || "").trim();
   return textPath.startsWith("/") ? textPath : "";
 }
-$("folderDrop").ondragover = event => { event.preventDefault(); $("folderDrop").classList.add("dragover"); };
-$("folderDrop").ondragleave = () => $("folderDrop").classList.remove("dragover");
-$("folderDrop").ondrop = event => {
-  event.preventDefault(); $("folderDrop").classList.remove("dragover");
+$("loadFolder").ondragover = event => { event.preventDefault(); $("loadFolder").classList.add("dragover"); };
+$("loadFolder").ondragleave = () => $("loadFolder").classList.remove("dragover");
+$("loadFolder").ondrop = event => {
+  event.preventDefault(); $("loadFolder").classList.remove("dragover");
   if (!setImageFolder(droppedFolderPath(event))) {
     setStatus("The browser did not provide the folder path. Paste the local path or use Choose….");
   }
@@ -830,7 +833,7 @@ function clearAlignmentResults() {
   needsOptimization = false; editorDirty = false; $("preview").textContent = "Stitch Image"; $("save").disabled = true; $("openViewer").disabled = true; $("controlEditorButton").disabled = true; $("mergeImages").disabled = true; $("editorMerge").disabled = true;
   editorLeftIndex = -1; editorRightIndex = -1; editorControlPoints = []; pendingPoint = null; editorZoom = 0.14; editorFit = false;
 }
-function resetView() { sourceEntries = []; removedSources.clear(); manualPoints = {}; pendingProject = null; clearAlignmentResults(); updateProjectSteps(); $("sourceImages").innerHTML = '<div class="viewer empty">Choose a folder and click Load images.</div>'; $("sourceStatus").textContent = "No images loaded."; $("images").textContent = "—"; $("preview").disabled = true; setStatus("View reset."); }
+function resetView() { sourceEntries = []; removedSources.clear(); manualPoints = {}; pendingProject = null; clearAlignmentResults(); updateProjectSteps(); $("sourceImages").innerHTML = ""; $("sourceStatus").textContent = "No images loaded."; $("images").textContent = "—"; $("preview").disabled = true; setStatus("View reset."); }
 function projectNumber(id, fallback) {
   const value = Number.parseFloat($(id).value);
   return Number.isFinite(value) ? value : fallback;
