@@ -132,7 +132,7 @@ label { display:block; color:var(--muted); margin:0 0 6px; }
 input { width:100%; padding:10px; color:var(--text); background:#0d1015; border:1px solid var(--line); border-radius:6px; }
 button { cursor:pointer; color:#07120b; background:var(--good); border:0; border-radius:6px; padding:10px 13px; font-weight:700; }
 button:disabled { cursor:default; opacity:.5; }
-#run { margin-top:12px; width:auto; }
+#run { margin:0; }
 #status { margin-top:10px; padding:6px 0; border:0; color:var(--muted); white-space:pre-wrap; }
 #sphereWrap { position:relative; width:100%; height:100%; background:#000; }
 #sphereCanvas { width:100%; height:100%; display:block; cursor:grab; }
@@ -361,8 +361,9 @@ td:first-child { color:var(--muted); width:42%; }
       </div>
       <div id="sensorNote" class="setup-note">Lens profile: circular fisheye, equisolid (k = −0.5), 131.36° field, 5164 px circle in a 6000 px frame. The stitcher solves the pose; it does not need the lens catalogue values.</div>
     </div>
-    <div id="alignStep" class="step" hidden><div class="step-title"><span class="step-number">3</span>Align images</div>
-      <button id="run">Align images</button>
+    <div id="alignStep" class="step" hidden>
+      <div class="workflow-step"><span class="step-number">3</span>
+        <button id="run" class="tip" data-tip="Detect features, match the frames and solve the cameras. No panorama is built at this stage; Stitch Image does that.">Align Images</button></div>
       <div id="postAlignActions" hidden>
         <div class="workflow-step"><span class="step-number">4</span>
           <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." disabled>Stitch Image</button></div>
