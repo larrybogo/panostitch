@@ -366,21 +366,21 @@ td:first-child { color:var(--muted); width:42%; }
       <div id="sensorNote" class="setup-note">Lens profile: circular fisheye, equisolid (k = −0.5), 131.36° field, 5164 px circle in a 6000 px frame. The stitcher solves the pose; it does not need the lens catalogue values.</div>
     </div>
     <div id="alignStep" class="step" hidden>
-      <div class="workflow-step"><span class="step-number">3</span><span class="step-done" id="done3" hidden>-done</span>
-        <button id="run" class="tip" data-tip="Detect features, match the frames and solve the cameras. No panorama is built at this stage; Stitch Image does that.">Align Images</button></div>
+      <div class="workflow-step"><span class="step-number">3</span>
+        <button id="run" class="tip" data-tip="Detect features, match the frames and solve the cameras. No panorama is built at this stage; Stitch Image does that.">Align Images</button><span class="step-done" id="done3" hidden>-done</span></div>
       <div id="postAlignActions" hidden>
-        <div class="workflow-step"><span class="step-number">4</span><span class="step-done" id="done4" hidden>-done</span>
-          <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." disabled>Stitch Image</button></div>
-        <div class="workflow-step"><span class="step-number">5</span><span class="step-done" id="done5" hidden>-done</span>
-          <button id="openViewer" class="tip" data-tip="Open the stitched panorama in SphereView and look around it in 360 degrees." disabled>Open in SphereView</button></div>
-        <div class="workflow-step"><span class="step-number">6</span><span class="step-done" id="done6" hidden>-done</span>
-          <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." disabled>Control Points</button></div>
-        <div class="workflow-step"><span class="step-number">7</span><span class="step-done" id="done7" hidden>-done</span>
-          <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Masked pixels never reach matching, seams or the blend." disabled>Masking</button></div>
-        <div class="workflow-step"><span class="step-number">8</span><span class="step-done" id="done8" hidden>-done</span>
-          <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." disabled>Refine Image</button></div>
-        <div class="workflow-step"><span class="step-number">9</span><span class="step-done" id="done9" hidden>-done</span>
-          <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." disabled>Save Finished Panorama</button></div>
+        <div class="workflow-step"><span class="step-number">4</span>
+          <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." disabled>Stitch Image</button><span class="step-done" id="done4" hidden>-done</span></div>
+        <div class="workflow-step"><span class="step-number">5</span>
+          <button id="openViewer" class="tip" data-tip="Open the stitched panorama in SphereView and look around it in 360 degrees." disabled>Open in SphereView</button><span class="step-done" id="done5" hidden>-done</span></div>
+        <div class="workflow-step"><span class="step-number">6</span>
+          <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." disabled>Control Points</button><span class="step-done" id="done6" hidden>-done</span></div>
+        <div class="workflow-step"><span class="step-number">7</span>
+          <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Masked pixels never reach matching, seams or the blend." disabled>Masking</button><span class="step-done" id="done7" hidden>-done</span></div>
+        <div class="workflow-step"><span class="step-number">8</span>
+          <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." disabled>Refine Image</button><span class="step-done" id="done8" hidden>-done</span></div>
+        <div class="workflow-step"><span class="step-number">9</span>
+          <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." disabled>Save Finished Panorama</button><span class="step-done" id="done9" hidden>-done</span></div>
         <input id="savePath" type="hidden" value="/home/des/Pictures/panostitch2-panorama.jpg">
       </div>
     </div>
@@ -1049,6 +1049,10 @@ async function newProject() {
   const data = await response.json();
   if (!response.ok) { setStatus(data.error || "Finish or cancel the current operation first."); return; }
   resetView();
+  resetSteps();
+  $("preview").disabled = true; $("openViewer").disabled = true;
+  $("controlEditorButton").disabled = true; $("maskButton").disabled = true;
+  $("save").disabled = true; $("mergeImages").disabled = true;
   $("path").value = ""; folderSelected = false;
   setProjectSettings({}); $("savePath").value = "/home/des/Pictures/panostitch2-panorama.jpg";
   setStatus("New project ready. Choose an image folder to begin.");
