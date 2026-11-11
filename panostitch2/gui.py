@@ -2362,6 +2362,39 @@ def _session_root() -> Path:
     return Path.home() / ".local" / "state" / "panostitch2" / "sessions"
 
 
+def _instance_file() -> Path:
+    root = _session_root().parent
+    root.mkdir(parents=True, exist_ok=True)
+    return root / "instance.json"
+
+
+def _port_answers(host: str, port: int) -> bool:
+    import socket
+    try:
+        with socket.create_connection((host or "127.0.0.1", port), timeout=0.4):
+            return True
+    except OSError:
+        return False
+
+
+def _running_instance() -> Dict[str, Any] | None:
+    """The app that is already serving, if any.
+
+    Clicking the icon twice, or opening the installed copy while a development
+    copy runs, used to start a second server on the next free port.  From the
+    user's side that is two tabs, two versions and no way to tell which one the
+    change applied to.  One instance is enough.
+    """
+    try:
+        data = json.loads(_instance_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    port = data.get("port")
+    if not isinstance(port, int) or not _port_answers(str(data.get("host") or "127.0.0.1"), port):
+        return None
+    return data
+
+
 def _prune_sessions(keep: int = 2) -> None:
     """Delete old per-run artifact folders.
 
@@ -4525,7 +4558,8 @@ def _save_job(target: Path, source: Path, state: Dict[str, Any],
 
 
 def launch(host: str = "127.0.0.1", port: int = 8765,
-           initial_path: str = "", open_browser: bool = True) -> None:
+           initial_path: str = "", open_browser: bool = True,
+           allow_multiple: bool = False) -> None:
     # Keep interactive alignment from monopolizing the desktop CPU.
     cv2.setNumThreads(2)
     _prune_sessions()
@@ -4929,6 +4963,18 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                              daemon=True).start()
             self._send(b'{"ok":true}', "application/json")
 
+    existing = _running_instance()
+    if existing and not allow_multiple:
+        where = f"http://{existing.get('host', host)}:{existing['port']}/"
+        if existing.get("version") == __version__:
+            print(f"Panostitch {__version__} is already running at {where}", flush=True)
+            if open_browser:
+                webbrowser.open(where)
+            return
+        print(f"Panostitch {existing.get('version')} is already running at {where}. "
+              "Close it, or start this one with --port to use a different port.",
+              flush=True)
+
     # A previous copy still holding the port used to make this one exit
     # silently, which from the desktop looks like the program simply does not
     # start.  Move along to the next free port instead and say which one.
@@ -4948,6 +4994,13 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
         raise SystemExit(
             f"Panostitch could not find a free port between {port} and {port + 10}: {last_error}")
     url = f"http://{host}:{server.server_port}/"
+    try:
+        _instance_file().write_text(json.dumps({
+            "host": host, "port": server.server_port,
+            "pid": os.getpid(), "version": __version__,
+        }), encoding="utf-8")
+    except OSError:
+        pass
     print(f"Panostitch GUI: {url}")
     if initial_path:
         print(f"Image folder: {initial_path}")
@@ -4958,6 +5011,12 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
     except KeyboardInterrupt:
         pass
     finally:
+        try:
+            data = json.loads(_instance_file().read_text(encoding="utf-8"))
+            if data.get("pid") == os.getpid():
+                _instance_file().unlink()
+        except (OSError, ValueError):
+            pass
         server.server_close()
 
 

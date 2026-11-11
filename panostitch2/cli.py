@@ -94,6 +94,8 @@ def main(argv=None) -> None:
     ui.add_argument("--port", type=int, default=8765)
     ui.add_argument("--path", default="")
     ui.add_argument("--no-browser", action="store_true")
+    ui.add_argument("--allow-multiple", action="store_true",
+                    help="start another server even if one is already running")
 
     args = ap.parse_args(argv)
 
@@ -127,7 +129,8 @@ def main(argv=None) -> None:
 
     if args.cmd == "gui":
         from .gui import launch
-        launch(args.host, args.port, args.path, not args.no_browser)
+        launch(args.host, args.port, args.path, not args.no_browser,
+               args.allow_multiple)
 
 
 if __name__ == "__main__":
