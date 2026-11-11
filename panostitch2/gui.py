@@ -93,7 +93,11 @@ dialog form button { align-self:flex-end; background:#293241; color:var(--text);
   align-items:center; column-gap:12px; margin:8px 0;
 }
 .workflow-step .step-number { justify-self:end; }
-.workflow-step button { width:100% !important; margin:0 !important; text-align:center; }
+.workflow-step button { width:100% !important; margin:0 !important; text-align:center;
+                        background:var(--good); color:#07120b; }
+/* Unavailable steps stay obviously green but paler, so the row reads as one
+   set rather than mixing a green button with grey ones. */
+.workflow-step button:disabled { background:#86b98d; color:#0d1f12; opacity:1; cursor:default; }
 @media (max-width: 700px) {
   .workflow-step { grid-template-columns:26px 1fr; }
 }
@@ -361,17 +365,17 @@ td:first-child { color:var(--muted); width:42%; }
       <button id="run">Align images</button>
       <div id="postAlignActions" hidden>
         <div class="workflow-step"><span class="step-number">4</span>
-          <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." style="background:#536783;color:var(--text);" disabled>Stitch Image</button></div>
+          <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." disabled>Stitch Image</button></div>
         <div class="workflow-step"><span class="step-number">5</span>
-          <button id="openViewer" class="tip" data-tip="Open the stitched panorama in SphereView and look around it in 360 degrees." style="background:#536783;color:var(--text);" disabled>Open in SphereView</button></div>
+          <button id="openViewer" class="tip" data-tip="Open the stitched panorama in SphereView and look around it in 360 degrees." disabled>Open in SphereView</button></div>
         <div class="workflow-step"><span class="step-number">6</span>
-          <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." style="background:#536783;color:var(--text);" disabled>Control Points</button></div>
+          <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." disabled>Control Points</button></div>
         <div class="workflow-step"><span class="step-number">7</span>
-          <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Masked pixels never reach matching, seams or the blend." style="background:#536783;color:var(--text);" disabled>Masking</button></div>
+          <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Masked pixels never reach matching, seams or the blend." disabled>Masking</button></div>
         <div class="workflow-step"><span class="step-number">8</span>
-          <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." style="background:#536783;color:var(--text);" disabled>Refine Image</button></div>
+          <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." disabled>Refine Image</button></div>
         <div class="workflow-step"><span class="step-number">9</span>
-          <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." style="background:#536783;color:var(--text);" disabled>Save Finished Panorama</button></div>
+          <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." disabled>Save Finished Panorama</button></div>
         <input id="savePath" type="hidden" value="/home/des/Pictures/panostitch2-panorama.jpg">
       </div>
     </div>
