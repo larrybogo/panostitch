@@ -5140,7 +5140,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
     # start.  Move along to the next free port instead and say which one.
     server = None
     last_error: OSError | None = None
-    for candidate in range(port, port + 11):
+    for candidate in range(port, port + 61):
         try:
             server = ThreadingHTTPServer((host, candidate), Handler)
             if candidate != port:
@@ -5151,8 +5151,14 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             last_error = exc
             continue
     if server is None:
-        raise SystemExit(
-            f"Panostitch could not find a free port between {port} and {port + 10}: {last_error}")
+        # Never fail to start because of a busy port: ask the OS for one.
+        try:
+            server = ThreadingHTTPServer((host, 0), Handler)
+            print("Every usual port was busy; using an OS-assigned port.",
+                  flush=True)
+        except OSError:
+            raise SystemExit(
+                f"Panostitch could not start on any port: {last_error}")
     url = f"http://{host}:{server.server_port}/"
     try:
         _instance_file().write_text(json.dumps({
