@@ -189,15 +189,14 @@ button:disabled { cursor:default; opacity:.5; }
 .inline-project-controls .folder-row { flex-direction:row; align-items:center; }
 .inline-project-controls .folder-row input { flex:1; }
 .inline-project-controls .folder-button { display:none; }
-.inline-project-controls #loadFolder { width:auto !important; margin-top:8px !important; padding:8px 14px; }
 .inline-project-controls .setup-grid { grid-template-columns:repeat(4,minmax(120px,1fr)); }
 #setupStep .setup-grid { grid-template-columns:repeat(4,minmax(130px,1fr)); }
-#alignStep { display:flex; flex-direction:column; align-items:stretch; gap:8px; max-width:1100px; }
+#alignStep { display:flex; flex-direction:column; align-items:stretch; gap:10px; max-width:1100px; }
 #alignStep .step-title { flex-basis:100%; margin-bottom:0; }
 #alignStep button { width:auto !important; margin-top:0 !important; }
 /* One column with a single gap, so every step sits the same distance
    apart regardless of which container it lives in. */
-#postAlignActions { display:flex; flex-direction:column; gap:8px; }
+#postAlignActions { display:flex; flex-direction:column; gap:10px; }
 #postAlignActions label { flex:1 1 220px; }
 .advanced-details { margin:0 0 18px; }
 .advanced-details summary { cursor:pointer; color:var(--muted); padding:8px 0; }
@@ -304,10 +303,17 @@ td:first-child { color:var(--muted); width:42%; }
 
 /* One geometry for every step: same rail, same indent, same button column.
    Per-step rules above were removed; this is the single source of alignment. */
-#loadStep, #setupStep, #alignStep {
-  border-left:3px solid #657997; border-top:0;
-  padding:0 0 14px 12px; margin:0 0 15px;
-  max-width:none;
+/* The rail belongs to the container, not to each step, so the steps are one
+   evenly spaced column instead of blocks with their own margins. */
+/* The steps are moved into #inlineProjectControls at runtime, so that is the
+   container to style.  Putting the rail here gives one continuous line and one
+   gap value instead of nine blocks with their own margins. */
+#inlineProjectControls {
+  display:flex; flex-direction:column; gap:10px;
+  border-left:3px solid #657997; padding-left:12px;
+}
+#inlineProjectControls > .step {
+  border-left:0; border-top:0; padding:0; margin:0; max-width:none;
 }
 .workflow-step {
   display:grid !important; grid-template-columns:26px 260px auto !important;
@@ -349,7 +355,7 @@ td:first-child { color:var(--muted); width:42%; }
     <div id="loadStep" class="step">
       <div class="workflow-step"><span class="step-number">1</span>
         <button id="loadFolder" type="button" class="drop-target tip" data-tip="Choose a folder of fisheye frames, or drop a folder onto this button. The frame order is the ring order.">Upload Images</button><span class="step-done" id="done1" hidden>-done</span></div>
-      <details class="path-details"><summary>Enter a folder path</summary><div class="folder-row"><label for="path">Image folder</label><input id="path" spellcheck="false" placeholder="/home/des/Downloads/Sample Pano /6 panos"><button id="chooseFolder" class="folder-button" type="button">Choose…</button></div></details>
+      <input id="path" type="hidden" value="">
     </div>
     <div id="setupStep" class="step">
       <div class="workflow-step"><span class="step-number">2</span>
@@ -518,6 +524,40 @@ td:first-child { color:var(--muted); width:42%; }
 </section>
 </main>
 <script>
+// ---- workflow gating -------------------------------------------------------
+// Steps unlock in order: after Align only Stitch makes sense, because there is
+// nothing stitched to open, mask against or save.  Each completed step says so
+// beside its button.
+const stepDone = {1:false, 2:false, 3:false, 4:false, 5:false, 6:false, 7:false, 8:false, 9:false};
+function markStep(n, done = true) {
+  stepDone[n] = done;
+  const label = document.getElementById("done" + n);
+  if (label) label.hidden = !done;
+}
+function resetSteps() {
+  Object.keys(stepDone).forEach(n => markStep(Number(n), false));
+  const body = document.getElementById("setupBody");
+  if (body) body.hidden = true;
+}
+const setupCameraButton = document.getElementById("setupCamera");
+if (setupCameraButton) {
+  setupCameraButton.onclick = () => {
+    const body = document.getElementById("setupBody");
+    body.hidden = !body.hidden;
+    if (!body.hidden) markStep(2);
+  };
+}
+function applyStepGating(data) {
+  const aligned = stepDone[3] || Boolean(data.panorama) || (Array.isArray(reports) && reports.some(r => r.verified));
+  const stitched = stepDone[4] || Boolean(data.panorama);
+  $("preview").disabled = !aligned;
+  $("openViewer").disabled = !stitched;
+  $("controlEditorButton").disabled = !stitched;
+  $("maskButton").disabled = !stitched;
+  $("save").disabled = !stitched;
+  $("mergeImages").disabled = !needsOptimization;
+  $("editorMerge").disabled = !needsOptimization;
+}
 const $ = id => document.getElementById(id);
 let reports = [];
 let pollTimer = null;
@@ -570,10 +610,11 @@ function buildProjectLayout() {
   const controls = document.createElement("div");
   controls.id = "inlineProjectControls";
   controls.className = "inline-project-controls";
-  controls.appendChild(loadStep);
+  // All three steps belong to the same rail.  Only the load step used to be
+  // moved in here, which left steps 2 and 3 in the section with different
+  // spacing and their own borders.
+  controls.append(loadStep, setupStep, alignStep);
   section.insertBefore(controls, sourceHeading);
-  section.insertBefore(setupStep, results);
-  section.insertBefore(alignStep, results);
   const details = document.createElement("details");
   details.id = "advancedDetails";
   details.className = "advanced-details";
@@ -1691,38 +1732,6 @@ function selectPair(index) {
   $("pairTable").hidden = false; $("pairTable").innerHTML = rows.map(x => `<tr><td>${x[0]}</td><td>${x[1]}</td></tr>`).join("");
   if (!$("controlEditor").hidden) showEditor();
 }
-// ---- workflow gating -------------------------------------------------------
-// Steps unlock in order: after Align only Stitch makes sense, because there is
-// nothing stitched to open, mask against or save.  Each completed step says so
-// beside its button.
-const stepDone = {1:false, 2:false, 3:false, 4:false, 5:false, 6:false, 7:false, 8:false, 9:false};
-function markStep(n, done = true) {
-  stepDone[n] = done;
-  const label = $("done" + n);
-  if (label) label.hidden = !done;
-}
-function resetSteps() {
-  Object.keys(stepDone).forEach(n => markStep(Number(n), false));
-  if ($("setupBody")) $("setupBody").hidden = true;
-}
-if ($("setupCamera")) {
-  $("setupCamera").onclick = () => {
-    const body = $("setupBody");
-    body.hidden = !body.hidden;
-    if (!body.hidden) markStep(2);
-  };
-}
-function applyStepGating(data) {
-  const aligned = stepDone[3] || Boolean(data.panorama) || (Array.isArray(reports) && reports.some(r => r.verified));
-  const stitched = stepDone[4] || Boolean(data.panorama);
-  $("preview").disabled = !aligned;
-  $("openViewer").disabled = !stitched;
-  $("controlEditorButton").disabled = !stitched;
-  $("maskButton").disabled = !stitched;
-  $("save").disabled = !stitched;
-  $("mergeImages").disabled = !needsOptimization;
-  $("editorMerge").disabled = !needsOptimization;
-}
 function render(data) {
   const previousReports = reports;
   if (Array.isArray(data.pairs)) reports = data.pairs;
@@ -1893,7 +1902,7 @@ async function requestFolder() {
   }
   return data.path;
 }
-$("chooseFolder").onclick = async () => {
+if ($("chooseFolder")) $("chooseFolder").onclick = async () => {
   $("chooseFolder").disabled = true;
   setStatus("Opening the native folder chooser…");
   const path = await requestFolder();
