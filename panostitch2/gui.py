@@ -93,7 +93,6 @@ dialog form button { align-self:flex-end; background:#293241; color:var(--text);
   align-items:center; column-gap:12px; margin:0;
 }
 .step-done { color:#8ee89b; font-size:12px; font-weight:700; letter-spacing:.02em; }
-.step-drop-hint { color:var(--muted); font-size:12px; }
 .workflow-step button.dragover { outline:2px dashed #8ee89b; outline-offset:2px; }
 .workflow-step .step-number { justify-self:end; }
 .workflow-step button { width:100% !important; margin:0 !important; text-align:center;
@@ -184,29 +183,14 @@ button:disabled { cursor:default; opacity:.5; }
 .viewer .empty { padding:70px 10px; color:var(--muted); }
 .source-status { color:var(--muted); margin:0 0 10px; }
 .inline-project-controls { max-width:900px; margin:0 0 18px; }
-.inline-project-controls .step { border-left:0; border-top:1px solid var(--line); padding:14px 0; margin:0; }
-.inline-project-controls #loadStep { border-top:0; }
-.inline-project-controls #loadStep { max-width:760px; }
-.inline-project-controls #loadStep .load-images-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
-.inline-project-controls #loadStep .load-images-row .step-title { margin:0; }
-.inline-project-controls #loadStep .load-images-row #loadFolder { margin:0 !important; }
 .path-details { margin-top:8px; }
 .path-details summary { display:inline-block; cursor:pointer; color:var(--muted); font-size:12px; }
 .path-details .folder-row { margin-top:7px; }
-.inline-project-controls #loadStep label { margin-bottom:5px; font-size:12px; }
-.inline-project-controls #loadStep .folder-row { max-width:700px; }
-.inline-project-controls #loadStep .folder-row input { max-width:700px; }
 .inline-project-controls .folder-row { flex-direction:row; align-items:center; }
 .inline-project-controls .folder-row input { flex:1; }
 .inline-project-controls .folder-button { display:none; }
 .inline-project-controls #loadFolder { width:auto !important; margin-top:8px !important; padding:8px 14px; }
 .inline-project-controls .setup-grid { grid-template-columns:repeat(4,minmax(120px,1fr)); }
-/* Project view: the steps are a left-aligned column like everywhere else. */
-.inline-project-controls #alignStep { display:flex; flex-direction:column; align-items:stretch; gap:8px; }
-.inline-project-controls #alignStep .step-title { flex-basis:auto; margin-bottom:0; }
-.inline-project-controls #alignStep label { margin:0; }
-.inline-project-controls #alignStep button { width:100% !important; margin-top:0 !important; }
-#setupStep { max-width:1100px; }
 #setupStep .setup-grid { grid-template-columns:repeat(4,minmax(130px,1fr)); }
 #alignStep { display:flex; flex-direction:column; align-items:stretch; gap:8px; max-width:1100px; }
 #alignStep .step-title { flex-basis:100%; margin-bottom:0; }
@@ -317,6 +301,19 @@ td:first-child { color:var(--muted); width:42%; }
 .mask-tools button.active { background:var(--bad); color:#fff; }
 .mask-strip button.masked { border-color:var(--bad); }
 .source-card.has-mask { outline:2px solid var(--bad); }
+
+/* One geometry for every step: same rail, same indent, same button column.
+   Per-step rules above were removed; this is the single source of alignment. */
+#loadStep, #setupStep, #alignStep {
+  border-left:3px solid #657997; border-top:0;
+  padding:0 0 14px 12px; margin:0 0 15px;
+  max-width:none;
+}
+.workflow-step {
+  display:grid !important; grid-template-columns:26px 260px auto !important;
+  column-gap:12px; align-items:center; margin:0;
+}
+.step-body { margin:10px 0 0 38px; }
 </style>
 </head>
 <body>
@@ -351,11 +348,13 @@ td:first-child { color:var(--muted); width:42%; }
   <div id="assistantPanel" class="assistant-panel">
     <div id="loadStep" class="step">
       <div class="workflow-step"><span class="step-number">1</span>
-        <button id="loadFolder" type="button" class="drop-target tip" data-tip="Choose a folder of fisheye frames, or drop one onto this button. The order of the frames is the ring order.">Upload Images</button>
-        <span class="step-drop-hint">or drop a folder here</span></div>
+        <button id="loadFolder" type="button" class="drop-target tip" data-tip="Choose a folder of fisheye frames, or drop a folder onto this button. The frame order is the ring order.">Upload Images</button><span class="step-done" id="done1" hidden>-done</span></div>
       <details class="path-details"><summary>Enter a folder path</summary><div class="folder-row"><label for="path">Image folder</label><input id="path" spellcheck="false" placeholder="/home/des/Downloads/Sample Pano /6 panos"><button id="chooseFolder" class="folder-button" type="button">Choose…</button></div></details>
     </div>
-    <div id="setupStep" class="step" hidden><div class="step-title"><span class="step-number">2</span>Set up panorama</div>
+    <div id="setupStep" class="step">
+      <div class="workflow-step"><span class="step-number">2</span>
+        <button id="setupCamera" type="button" class="tip" data-tip="Lens type, output surface, patch editor, detection resolution and capture layout. These decide how the frames are interpreted." disabled>Setup Camera</button><span class="step-done" id="done2" hidden>-done</span></div>
+      <div id="setupBody" class="step-body" hidden>
       <div class="setup-grid">
         <label>Lens projection<select id="lensModel"><option value="circular_fisheye">Circular fisheye</option><option value="full_frame_fisheye">Full-frame fisheye</option><option value="rectilinear">Rectilinear</option></select></label>
         <label>Output surface<select id="surface"><option value="spherical">Spherical</option><option value="cylindrical">Cylindrical</option></select></label>
@@ -367,6 +366,7 @@ td:first-child { color:var(--muted); width:42%; }
         <p id="layoutHint" class="settings-note" hidden>Unconstrained mode switches off the ring, zenith/nadir and patch logic: every frame is treated as an unrelated camera. It is the right choice for a rig that is not a level ring, and usually a much worse one for a panohead capture.</p>
       </div>
       <div id="sensorNote" class="setup-note">Lens profile: circular fisheye, equisolid (k = −0.5), 131.36° field, 5164 px circle in a 6000 px frame. The stitcher solves the pose; it does not need the lens catalogue values.</div>
+      </div>
     </div>
     <div id="alignStep" class="step" hidden>
       <div class="workflow-step"><span class="step-number">3</span>
@@ -588,8 +588,9 @@ function buildProjectLayout() {
 }
 function updateProjectSteps() {
   const hasImages = sourceEntries.some(source => !removedSources.has(source.name));
-  if ($("setupStep")) $("setupStep").hidden = !hasImages;
+  if ($("setupCamera")) $("setupCamera").disabled = !hasImages;
   if ($("alignStep")) $("alignStep").hidden = !hasImages;
+  if (hasImages) markStep(1); else markStep(1, false);
   if ($("sourceHeading")) $("sourceHeading").hidden = !hasImages;
   if ($("sourceStatus")) $("sourceStatus").hidden = !hasImages;
   if ($("sourceImages")) $("sourceImages").hidden = !hasImages;
@@ -1694,7 +1695,7 @@ function selectPair(index) {
 // Steps unlock in order: after Align only Stitch makes sense, because there is
 // nothing stitched to open, mask against or save.  Each completed step says so
 // beside its button.
-const stepDone = {3:false, 4:false, 5:false, 6:false, 7:false, 8:false, 9:false};
+const stepDone = {1:false, 2:false, 3:false, 4:false, 5:false, 6:false, 7:false, 8:false, 9:false};
 function markStep(n, done = true) {
   stepDone[n] = done;
   const label = $("done" + n);
@@ -1702,6 +1703,14 @@ function markStep(n, done = true) {
 }
 function resetSteps() {
   Object.keys(stepDone).forEach(n => markStep(Number(n), false));
+  if ($("setupBody")) $("setupBody").hidden = true;
+}
+if ($("setupCamera")) {
+  $("setupCamera").onclick = () => {
+    const body = $("setupBody");
+    body.hidden = !body.hidden;
+    if (!body.hidden) markStep(2);
+  };
 }
 function applyStepGating(data) {
   const aligned = stepDone[3] || Boolean(data.panorama) || (Array.isArray(reports) && reports.some(r => r.verified));
