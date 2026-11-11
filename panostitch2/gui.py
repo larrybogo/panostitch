@@ -89,15 +89,13 @@ dialog form button { align-self:flex-end; background:#293241; color:var(--text);
 }
 /* Each numbered step is three aligned columns: number, button, note. */
 .workflow-step {
-  display:grid; grid-template-columns:26px 250px 1fr;
+  display:grid; grid-template-columns:26px 260px;
   align-items:center; column-gap:12px; margin:8px 0;
 }
 .workflow-step .step-number { justify-self:end; }
 .workflow-step button { width:100% !important; margin:0 !important; text-align:center; }
-.workflow-step .step-note { color:var(--muted); font-size:12px; line-height:1.35; }
-@media (max-width: 900px) {
+@media (max-width: 700px) {
   .workflow-step { grid-template-columns:26px 1fr; }
-  .workflow-step .step-note { grid-column:2; }
 }
 .setup-grid { display:grid; grid-template-columns:1fr; gap:8px; }
 .setup-grid label { font-size:12px; }
@@ -207,7 +205,7 @@ button:disabled { cursor:default; opacity:.5; }
 #alignStep { display:flex; flex-wrap:wrap; align-items:center; gap:8px; max-width:1100px; }
 #alignStep .step-title { flex-basis:100%; margin-bottom:0; }
 #alignStep button { width:auto !important; margin-top:0 !important; }
-#postAlignActions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; flex:1 1 100%; }
+#postAlignActions { display:block; flex:1 1 100%; }
 #postAlignActions label { flex:1 1 220px; }
 .advanced-details { margin:0 0 18px; }
 .advanced-details summary { cursor:pointer; color:var(--muted); padding:8px 0; }
@@ -363,23 +361,17 @@ td:first-child { color:var(--muted); width:42%; }
       <button id="run">Align images</button>
       <div id="postAlignActions" hidden>
         <div class="workflow-step"><span class="step-number">4</span>
-          <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." style="background:#536783;color:var(--text);" disabled>Stitch Image</button>
-          <span class="step-note">warp, find seams and blend</span></div>
+          <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." style="background:#536783;color:var(--text);" disabled>Stitch Image</button></div>
         <div class="workflow-step"><span class="step-number">5</span>
-          <button id="openViewer" class="tip" data-tip="Open the stitched panorama in SphereView and look around it in 360 degrees." style="background:#536783;color:var(--text);" disabled>Open in SphereView</button>
-          <span class="step-note">check the result in 360</span></div>
+          <button id="openViewer" class="tip" data-tip="Open the stitched panorama in SphereView and look around it in 360 degrees." style="background:#536783;color:var(--text);" disabled>Open in SphereView</button></div>
         <div class="workflow-step"><span class="step-number">6</span>
-          <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." style="background:#536783;color:var(--text);" disabled>Control Points</button>
-          <span class="step-note">fix a pair that matched badly</span></div>
+          <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." style="background:#536783;color:var(--text);" disabled>Control Points</button></div>
         <div class="workflow-step"><span class="step-number">7</span>
-          <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Masked pixels never reach matching, seams or the blend." style="background:#536783;color:var(--text);" disabled>Masking</button>
-          <span class="step-note">hide what should not be stitched</span></div>
+          <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Masked pixels never reach matching, seams or the blend." style="background:#536783;color:var(--text);" disabled>Masking</button></div>
         <div class="workflow-step"><span class="step-number">8</span>
-          <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." style="background:#536783;color:var(--text);" disabled>Refine Image</button>
-          <span class="step-note">re-solve after editing</span></div>
+          <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." style="background:#536783;color:var(--text);" disabled>Refine Image</button></div>
         <div class="workflow-step"><span class="step-number">9</span>
-          <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." style="background:#536783;color:var(--text);" disabled>Save Finished Panorama</button>
-          <span class="step-note">write the equirectangular file</span></div>
+          <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." style="background:#536783;color:var(--text);" disabled>Save Finished Panorama</button></div>
         <input id="savePath" type="hidden" value="/home/des/Pictures/panostitch2-panorama.jpg">
       </div>
     </div>
