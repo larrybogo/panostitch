@@ -89,9 +89,10 @@ dialog form button { align-self:flex-end; background:#293241; color:var(--text);
 }
 /* Each numbered step is three aligned columns: number, button, note. */
 .workflow-step {
-  display:grid; grid-template-columns:26px 260px;
+  display:grid; grid-template-columns:26px 260px auto;
   align-items:center; column-gap:12px; margin:0;
 }
+.step-done { color:#8ee89b; font-size:12px; font-weight:700; letter-spacing:.02em; }
 .workflow-step .step-number { justify-self:end; }
 .workflow-step button { width:100% !important; margin:0 !important; text-align:center;
                         background:var(--good); color:#07120b; }
@@ -365,20 +366,20 @@ td:first-child { color:var(--muted); width:42%; }
       <div id="sensorNote" class="setup-note">Lens profile: circular fisheye, equisolid (k = −0.5), 131.36° field, 5164 px circle in a 6000 px frame. The stitcher solves the pose; it does not need the lens catalogue values.</div>
     </div>
     <div id="alignStep" class="step" hidden>
-      <div class="workflow-step"><span class="step-number">3</span>
+      <div class="workflow-step"><span class="step-number">3</span><span class="step-done" id="done3" hidden>-done</span>
         <button id="run" class="tip" data-tip="Detect features, match the frames and solve the cameras. No panorama is built at this stage; Stitch Image does that.">Align Images</button></div>
       <div id="postAlignActions" hidden>
-        <div class="workflow-step"><span class="step-number">4</span>
+        <div class="workflow-step"><span class="step-number">4</span><span class="step-done" id="done4" hidden>-done</span>
           <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." disabled>Stitch Image</button></div>
-        <div class="workflow-step"><span class="step-number">5</span>
+        <div class="workflow-step"><span class="step-number">5</span><span class="step-done" id="done5" hidden>-done</span>
           <button id="openViewer" class="tip" data-tip="Open the stitched panorama in SphereView and look around it in 360 degrees." disabled>Open in SphereView</button></div>
-        <div class="workflow-step"><span class="step-number">6</span>
+        <div class="workflow-step"><span class="step-number">6</span><span class="step-done" id="done6" hidden>-done</span>
           <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." disabled>Control Points</button></div>
-        <div class="workflow-step"><span class="step-number">7</span>
+        <div class="workflow-step"><span class="step-number">7</span><span class="step-done" id="done7" hidden>-done</span>
           <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Masked pixels never reach matching, seams or the blend." disabled>Masking</button></div>
-        <div class="workflow-step"><span class="step-number">8</span>
+        <div class="workflow-step"><span class="step-number">8</span><span class="step-done" id="done8" hidden>-done</span>
           <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." disabled>Refine Image</button></div>
-        <div class="workflow-step"><span class="step-number">9</span>
+        <div class="workflow-step"><span class="step-number">9</span><span class="step-done" id="done9" hidden>-done</span>
           <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." disabled>Save Finished Panorama</button></div>
         <input id="savePath" type="hidden" value="/home/des/Pictures/panostitch2-panorama.jpg">
       </div>
@@ -1314,7 +1315,7 @@ function updateManualPoint(side, manualNumber, point) {
     if (canonicalSide === "left") marker.left = [point[0], point[1]];
     else marker.right = [point[0], point[1]];
   }
-  markEditorNeedsOptimization(`Moved M${manualNumber}. Click Refine Image when all control points are ready.`);
+  markStep(6); markEditorNeedsOptimization(`Moved M${manualNumber}. Click Refine Image when all control points are ready.`);
   renderEditorPoints();
 }
 const EDITOR_DRAG_THRESHOLD_PX = 5;
@@ -1364,7 +1365,7 @@ function saveAutomaticEdit(point) {
   const manualNumber = manualPoints[key].length;
   point.manual = manualNumber;
   point.autoEdited = true;
-  markEditorNeedsOptimization(`Saved edited automatic point ${manualNumber}. Click Refine Image when all control points are ready.`);
+  markStep(6); markEditorNeedsOptimization(`Saved edited automatic point ${manualNumber}. Click Refine Image when all control points are ready.`);
   renderEditorPoints();
 }
 function startAutomaticDrag(side, point, event) {
@@ -1413,14 +1414,14 @@ function commitPendingEditorPoint(rightPoint) {
   manualPoints[key].push(values);
   const manualNumber = manualPoints[key].length;
   pendingPoint = null;
-  markEditorNeedsOptimization(`Saved M${manualNumber}. Click Refine Image when all control points are ready.`);
+  markStep(6); markEditorNeedsOptimization(`Saved M${manualNumber}. Click Refine Image when all control points are ready.`);
   editorControlPoints.push({
     left: editorLeftIndex < editorRightIndex ? [values[0], values[1]] : [values[2], values[3]],
     right: editorLeftIndex < editorRightIndex ? [values[2], values[3]] : [values[0], values[1]],
     manual: manualNumber,
   });
   renderEditorPoints();
-  setStatus("Manual control point added. Click Refine Image after finishing your edits.");
+  setStatus("Manual control point added. Click Refine Image after finishing your edits."); markStep(6);
   $("editorStatus").textContent = `Saved M${manualNumber}; ${manualPoints[key].length} manual point pair${manualPoints[key].length === 1 ? "" : "s"} for image pair ${a + 1}–${b + 1}. Click another left-image feature to add more.`;
   return true;
 }
@@ -1682,26 +1683,37 @@ function selectPair(index) {
   $("pairTable").hidden = false; $("pairTable").innerHTML = rows.map(x => `<tr><td>${x[0]}</td><td>${x[1]}</td></tr>`).join("");
   if (!$("controlEditor").hidden) showEditor();
 }
+// ---- workflow gating -------------------------------------------------------
+// Steps unlock in order: after Align only Stitch makes sense, because there is
+// nothing stitched to open, mask against or save.  Each completed step says so
+// beside its button.
+const stepDone = {3:false, 4:false, 5:false, 6:false, 7:false, 8:false, 9:false};
+function markStep(n, done = true) {
+  stepDone[n] = done;
+  const label = $("done" + n);
+  if (label) label.hidden = !done;
+}
+function resetSteps() {
+  Object.keys(stepDone).forEach(n => markStep(Number(n), false));
+}
+function applyStepGating(data) {
+  const aligned = stepDone[3] || Boolean(data.panorama) || (Array.isArray(reports) && reports.some(r => r.verified));
+  const stitched = stepDone[4] || Boolean(data.panorama);
+  $("preview").disabled = !aligned;
+  $("openViewer").disabled = !stitched;
+  $("controlEditorButton").disabled = !stitched;
+  $("maskButton").disabled = !stitched;
+  $("save").disabled = !stitched;
+  $("mergeImages").disabled = !needsOptimization;
+  $("editorMerge").disabled = !needsOptimization;
+}
 function render(data) {
   const previousReports = reports;
   if (Array.isArray(data.pairs)) reports = data.pairs;
   // A new run replaces the pair list.  Keep the selection inside it and
   // prefer a verified pair, otherwise the viewer shows a pair from the
   // previous run -- or an empty one, labelled "not verified".
-  if (reports !== previousReports) {
-    const firstVerified = reports.findIndex(report => report.verified);
-    selectedIndex = firstVerified >= 0 ? firstVerified : 0;
-    queueMicrotask(() => {
-      if (reports.length) {
-        selectPair(selectedIndex);
-      } else {
-        $("viewerImg").hidden = true;
-        $("viewerEmpty").hidden = false;
-        $("viewerEmpty").textContent = "No pairs were matched for this set.";
-        $("pairTable").hidden = true;
-      }
-    });
-  }
+
   renderSources(data);
   needsOptimization = editorDirty || Boolean(data.recovery_pending);
   const previewReady = Boolean(data.can_preview) && !needsOptimization;
@@ -1775,9 +1787,24 @@ function render(data) {
       img.addEventListener("load", once);
     }
   }
-  if (reports.length) {
-    if (editorPage && (editorLeftIndex < 0 || editorRightIndex < 0)) { editorLeftIndex = reports[0].i; editorRightIndex = reports[0].j; }
-    selectPair(0);
+  if (editorPage && (editorLeftIndex < 0 || editorRightIndex < 0)) { editorLeftIndex = reports[0].i; editorRightIndex = reports[0].j; }
+  // Only verified pairs get a button, so the selection must come from that
+  // same set.  Selecting index 0 of the full list chose a pair the user cannot
+  // see, which showed as "not verified" with no overlay.
+  if (data.panorama) markStep(3);
+  if (data.panorama) markStep(4);
+  applyStepGating(data);
+  const firstVisible = reports.findIndex(report => report.verified || (report.manual_points || 0) > 0);
+  if (firstVisible >= 0) {
+    selectPair(firstVisible);
+  } else {
+    selectedIndex = -1;
+    $("viewerImg").hidden = true;
+    $("viewerEmpty").hidden = false;
+    $("viewerEmpty").textContent = reports.length
+      ? "No pair was verified for this set. Add manual control points to the pair that failed."
+      : "No pairs were matched for this set.";
+    $("pairTable").hidden = true;
   }
 }
 $("panoMapToggle").onclick = () => {
@@ -2035,6 +2062,7 @@ async function postMaskCanvas() {
       body: JSON.stringify({index: maskState.index, png: data}),
     });
     setStatus(`Mask saved for image ${maskState.index + 1} (${hidden.toFixed(1)}% hidden).`);
+    markStep(7);
     refreshMaskBadges();
     return hidden;
   } catch (error) {
@@ -2291,10 +2319,10 @@ async function poll() {
   if (data.status === "running") { if (!livePreviewInFlight) setStatus(data.message); pollTimer = setTimeout(poll, 800); return; }
   if (data.status === "loaded") { renderSources(data); setStatus(data.message); $("loadFolder").disabled = false; return; }
   if (data.status === "recovered") { render(data); setStatus(data.message); $("run").disabled = false; $("loadFolder").disabled = false; return; }
-  if (data.status === "aligned") { render(data); setStatus(data.message); $("run").disabled = false; return; }
+  if (data.status === "aligned") { render(data); markStep(3); applyStepGating(data); setStatus(data.message); $("run").disabled = false; return; }
   if (data.status === "optimized") { finishPreviewCycle(); editorDirty = false; needsOptimization = false; render(data); setStatus(data.message); $("run").disabled = false; return; }
-  if (data.status === "merged") { editorDirty = false; needsOptimization = false; render(data); hideProgress(); setStatus(data.message); window.alert("Your manual control points have been added and the panorama images have been recalibrated and realigned accordingly. Click Stitch Image to inspect the result."); $("run").disabled = false; return; }
-  if (data.status === "done") { finishPreviewCycle(); render(data); setStatus(data.message); $("run").disabled = false; return; }
+  if (data.status === "merged") { markStep(8); editorDirty = false; needsOptimization = false; render(data); hideProgress(); setStatus(data.message); window.alert("Your manual control points have been added and the panorama images have been recalibrated and realigned accordingly. Click Stitch Image to inspect the result."); $("run").disabled = false; return; }
+  if (data.status === "done") { finishPreviewCycle(); render(data); markStep(3); markStep(4); applyStepGating(data); setStatus(data.message); $("run").disabled = false; return; }
   if (data.status === "cancelled") { finishPreviewCycle(); setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; $("preview").disabled = !data.can_preview; $("save").disabled = !data.panorama; $("openViewer").disabled = !data.panorama; return; }
   if (data.status === "error") { finishPreviewCycle(); render(data); hideProgress(); setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; return; }
   setStatus(data.message || "Ready.");
@@ -2302,7 +2330,7 @@ async function poll() {
 $("run").onclick = async () => {
   const selected = selectedSourceNames();
   if (selected.length < 2) { setStatus("Select at least two images before alignment."); return; }
-  $("run").disabled = true; $("preview").disabled = true; reports = []; $("pairList").innerHTML = ""; showProgress("Aligning images", "Starting alignment…", 0); setStatus("Starting alignment…");
+  $("run").disabled = true; $("preview").disabled = true; reports = []; resetSteps(); markStep(3, false); $("pairList").innerHTML = ""; showProgress("Aligning images", "Starting alignment…", 0); setStatus("Starting alignment…");
   const snapshot = projectSnapshot();
   const response = await fetch("/api/run", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: $("path").value, image_order: selectedSourceNames(), excluded_images: sourceEntries.filter(source => removedSources.has(source.name)).map(source => source.name), settings: snapshot.settings, manual_points: manualPoints, project: snapshot})});
   if (!response.ok) { const error = await response.json(); hideProgress(); setStatus(error.error || "Could not start alignment."); $("run").disabled = false; return; }
@@ -2433,6 +2461,7 @@ $("editorMerge").onclick = mergeImages;
 $("preview").onclick = () => buildPreview(false);
 $("editorBack").onclick = () => { if (window.opener && !window.opener.closed) window.close(); else window.location.href = location.pathname; };
 $("openViewer").onclick = async () => {
+  markStep(5);
   $("openViewer").disabled = true; showProgress("Opening panorama viewer", "Starting SphereView…", 10); setStatus("Opening the available panorama in SphereView…");
   const response = await fetch("/api/open-viewer", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
   const data = await response.json();
@@ -2456,6 +2485,7 @@ $("save").onclick = async () => {
   const response = await fetch("/api/save", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: $("savePath").value})});
   const data = await response.json();
   if (!response.ok) { hideProgress(); setStatus(data.error || "Could not save the panorama."); $("save").disabled = false; return; }
+  markStep(9);
   poll();
 };
 </script>
