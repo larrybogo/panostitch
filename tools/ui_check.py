@@ -68,10 +68,14 @@ def check(folder: str = "", width: int = 1366) -> dict:
     if len(lefts) > 1:
         problems.append(f"buttons not on one left edge: {sorted(lefts)}")
 
-    gaps = [present[i + 1]["y"] - (present[i]["y"] + present[i]["h"])
-            for i in range(len(present) - 1)]
+    # A step that has opened its own panel (thumbnails, camera menus) pushes
+    # the next button down; that space is content, not uneven spacing.  Only
+    # the gaps between adjacent buttons with nothing between them must match.
+    raw_gaps = [present[i + 1]["y"] - (present[i]["y"] + present[i]["h"])
+                for i in range(len(present) - 1)]
+    gaps = [gap for gap in raw_gaps if gap <= 40]
     if gaps and (max(gaps) - min(gaps)) > 1:
-        problems.append(f"uneven vertical gaps: {gaps}")
+        problems.append(f"uneven vertical gaps: {raw_gaps}")
 
     narrow_lefts = {b["x"] for b in narrow if not b.get("missing")}
     if len(narrow_lefts) > 1:

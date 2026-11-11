@@ -616,6 +616,11 @@ function buildProjectLayout() {
   // spacing and their own borders.
   controls.append(loadStep, setupStep, alignStep);
   section.insertBefore(controls, sourceHeading);
+  // The thumbnails belong to the upload step, so they open under its button
+  // rather than after the whole column.
+  if (sourceHeading) loadStep.append(sourceHeading);
+  if ($("sourceStatus")) loadStep.append($("sourceStatus"));
+  if ($("sourceImages")) loadStep.append($("sourceImages"));
   const details = document.createElement("details");
   details.id = "advancedDetails";
   details.className = "advanced-details";
