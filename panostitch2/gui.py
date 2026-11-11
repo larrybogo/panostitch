@@ -48,6 +48,10 @@ HTML = r"""<!doctype html>
         --muted:#9aa6b5; --text:#edf2f7; --good:#45d483; --bad:#ff7272;
         --warn:#f0bd58; }
 * { box-sizing:border-box; }
+/* The hidden attribute must win over a display rule: a flex or grid container
+   kept its layout and its padding while "hidden", which made gaps appear from
+   nowhere. */
+[hidden] { display:none !important; }
 body { margin:0; background:var(--bg); color:var(--text); font:14px system-ui,sans-serif; }
 header { padding:18px 24px; border-bottom:1px solid var(--line); }
 h1 { margin:0 0 5px; font-size:21px; }
@@ -89,6 +93,12 @@ dialog form button { align-self:flex-end; background:#293241; color:var(--text);
   box-shadow:0 10px 24px #000a; z-index:120; white-space:normal;
 }
 /* Each numbered step is three aligned columns: number, button, note. */
+.recovery-bar {
+  display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+  margin:0 0 14px; padding:10px 12px; border-radius:8px;
+  background:#1d2733; border:1px solid var(--line); font-size:13px;
+}
+.recovery-bar button { padding:8px 12px; }
 .workflow-step {
   display:grid; grid-template-columns:26px 260px auto;
   align-items:center; column-gap:12px; margin:0;
@@ -183,7 +193,7 @@ button:disabled { cursor:default; opacity:.5; }
 @media (max-width:900px) { .pano-editor-shell { grid-template-columns:1fr; } .pano-editor-sidebar { max-height:none; } }
 .viewer .empty { padding:70px 10px; color:var(--muted); }
 .source-status { color:var(--muted); margin:0 0 10px; }
-.inline-project-controls { max-width:900px; margin:0 0 18px; }
+.inline-project-controls { max-width:1240px; margin:0 0 18px; }
 .path-details { margin-top:8px; }
 .path-details summary { display:inline-block; cursor:pointer; color:var(--muted); font-size:12px; }
 .path-details .folder-row { margin-top:7px; }
@@ -204,7 +214,9 @@ button:disabled { cursor:default; opacity:.5; }
 .inline-advanced { display:block; }
 .inline-project-controls + #setupStep, #status { max-width:900px; }
 .source-grid .viewer.empty { min-height:90px; padding:30px 10px; }
-.source-grid { display:flex; flex-wrap:nowrap; gap:8px; align-items:flex-start; overflow-x:auto; padding:2px 0 8px; }
+/* Thumbnails wrap onto more rows rather than scrolling sideways: a hidden
+   strip and a scrollbar were both unwanted. */
+.source-grid { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-start; overflow:visible; padding:2px 0 8px; }
 .source-card { position:relative; flex:0 0 108px; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:5px; }
 .source-card[draggable="true"] { cursor:grab; }
 .source-card.dragging { opacity:.45; border-color:var(--good); }
@@ -375,10 +387,10 @@ td:first-child { color:var(--muted); width:42%; }
       <div id="sensorNote" class="setup-note">Lens profile: circular fisheye, equisolid (k = −0.5), 131.36° field, 5164 px circle in a 6000 px frame. The stitcher solves the pose; it does not need the lens catalogue values.</div>
       </div>
     </div>
-    <div id="alignStep" class="step" hidden>
+    <div id="alignStep" class="step">
       <div class="workflow-step"><span class="step-number">3</span>
         <button id="run" class="tip" data-tip="Detect features, match the frames and solve the cameras. No panorama is built at this stage; Stitch Image does that.">Align Images</button><span class="step-done" id="done3" hidden>-done</span></div>
-      <div id="postAlignActions" hidden>
+      <div id="postAlignActions">
         <div class="workflow-step"><span class="step-number">4</span>
           <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." disabled>Stitch Image</button><span class="step-done" id="done4" hidden>-done</span></div>
         <div class="workflow-step"><span class="step-number">5</span>
@@ -391,7 +403,7 @@ td:first-child { color:var(--muted); width:42%; }
           <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." disabled>Refine Image</button><span class="step-done" id="done8" hidden>-done</span></div>
         <div class="workflow-step"><span class="step-number">9</span>
           <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." disabled>Save Finished Panorama</button><span class="step-done" id="done9" hidden>-done</span></div>
-        <input id="savePath" type="hidden" value="/home/des/Pictures/panostitch2-panorama.jpg">
+        <input id="savePath" type="hidden" value="__DEFAULT_SAVE__">
       </div>
     </div>
   </div>
@@ -422,6 +434,12 @@ td:first-child { color:var(--muted); width:42%; }
   <div id="status" hidden>Ready.</div>
 </aside>
 <section>
+  <div id="recoveryBar" class="recovery-bar" hidden>
+    <span>Panostitch was closed with unfinished work from an earlier session.</span>
+    <button id="resumeRecovery" type="button">Resume that session</button>
+    <button id="dismissRecovery" type="button">Start fresh</button>
+  </div>
+
   <div class="summary" hidden>
     <div class="card">Images<b id="images">—</b></div>
     <div class="card">Verified pairs<b id="verified">—</b></div>
@@ -473,8 +491,7 @@ td:first-child { color:var(--muted); width:42%; }
           <p class="settings-note">The map is diagnostic only. It does not alter the clean saved panorama.</p>
         </div></details>
         <details open><summary>Blending</summary><div class="pano-settings-body">
-          <p class="settings-note">Colour changes apply to the panorama when you press Apply, and are written to disk by Save Panorama.</p>
-          <button id="applyAppearance" type="button" disabled>Apply changes to panorama</button>
+          <p class="settings-note">Colour changes apply to the panorama as you drag. Save Panorama writes the file.</p>
           <label class="check-label"><input id="panoExposureCompensation" type="checkbox"> Exposure compensation</label>
           <label class="check-label"><input id="panoFindOptimumSeams" type="checkbox"> Find optimum seams</label>
           <label>Blend bands<div class="pano-range"><input id="panoBlendBands" type="range" min="1" max="10" step="1" value="4"><output data-value-for="panoBlendBands">4</output></div></label>
@@ -525,6 +542,7 @@ td:first-child { color:var(--muted); width:42%; }
 </section>
 </main>
 <script>
+const DEFAULT_SAVE = document.getElementById('savePath').value || '/tmp/panorama.jpg';
 // ---- workflow gating -------------------------------------------------------
 // Steps unlock in order: after Align only Stitch makes sense, because there is
 // nothing stitched to open, mask against or save.  Each completed step says so
@@ -549,6 +567,7 @@ if (setupCameraButton) {
   };
 }
 function applyStepGating(data) {
+  updateRecoveryBar(data);
   const aligned = stepDone[3] || Boolean(data.panorama) || (Array.isArray(reports) && reports.some(r => r.verified));
   const stitched = stepDone[4] || Boolean(data.panorama);
   $("preview").disabled = !aligned;
@@ -595,7 +614,7 @@ let livePreviewInFlight = false;
 let livePreviewQueued = false;
 let livePreviewMode = "appearance";
 if (editorPage) { document.body.classList.add("editor-page"); $("controlEditor").hidden = false; }
-$("path").value = __INITIAL_PATH__ || "/home/des/Downloads/Sample Pano /6 panos";
+$("path").value = __INITIAL_PATH__ || "";
 function buildProjectLayout() {
   if (editorPage) return;
   const aside = document.querySelector("main > aside");
@@ -635,8 +654,9 @@ function buildProjectLayout() {
 }
 function updateProjectSteps() {
   const hasImages = sourceEntries.some(source => !removedSources.has(source.name));
+  // Every step stays on screen: a disabled button explains the sequence,
+  // a hidden one leaves a gap in the numbering.
   if ($("setupCamera")) $("setupCamera").disabled = !hasImages;
-  if ($("alignStep")) $("alignStep").hidden = !hasImages;
   if (hasImages) markStep(1); else markStep(1, false);
   if ($("sourceHeading")) $("sourceHeading").hidden = !hasImages;
   if ($("sourceStatus")) $("sourceStatus").hidden = !hasImages;
@@ -876,7 +896,7 @@ function clearAlignmentResults() {
   $("controlEditor").hidden = true; $("panoEmpty").hidden = false; $("panoEmpty").textContent = "An initial panorama will appear here after alignment."; $("panoImg").hidden = true; $("panoImg").removeAttribute("src");
   panoramaBase = ""; panoramaOverlay = ""; showPanoramaOverlay = false; panoramaDisplayChosen = false; $("panoMapToggle").disabled = true; $("panoMapToggle").textContent = "Show stitch map"; $("panoShowMap").disabled = true; $("panoShowMap").checked = false;
   $("alignmentResults").hidden = false; $("panoPanel").hidden = false;
-  $("postAlignActions").hidden = true;
+  $("postAlignActions").hidden = false;
   $("verified").textContent = "—"; $("best").textContent = "—"; $("result").textContent = "—"; $("result").className = ""; $("optimizer").textContent = "—";
   needsOptimization = false; editorDirty = false; $("preview").textContent = "Stitch Image"; $("save").disabled = true; $("openViewer").disabled = true; $("controlEditorButton").disabled = true; $("mergeImages").disabled = true; $("editorMerge").disabled = true;
   editorLeftIndex = -1; editorRightIndex = -1; editorControlPoints = []; pendingPoint = null; editorZoom = 0.14; editorFit = false;
@@ -1018,28 +1038,15 @@ const panoSettingPairs = [
   ["panoPostSaturation", "postSaturation"],
 ];
 function syncPanoControlsFromMain() {
-  function markAppearanceDirty() {
-  const button = $("applyAppearance");
-  if (!button) return;
-  button.disabled = false;
-  button.textContent = "Apply changes to panorama";
-  setStatus("Colour settings changed. Press Apply changes to update the panorama, then Save Panorama to write the file.");
-}
-if ($("applyAppearance")) {
-  $("applyAppearance").onclick = () => {
-    if (!panoramaBase) {
-      // Without the stitched panorama in memory the only way to apply colour
-      // is a full re-stitch, which takes minutes.  Say so instead of becoming
-      // slow and apparently broken.
-      setStatus("Stitch the panorama first: colour changes then apply in about half a second instead of re-stitching.");
-      $("applyAppearance").disabled = true;
-      $("applyAppearance").textContent = "Stitch Image required first";
-      return;
-    }
-    $("applyAppearance").disabled = true;
-    $("applyAppearance").textContent = "Applying…";
-    scheduleLivePreview(0, "appearance");
-  };
+  // A colour control should change the panorama as it moves.  With the stitched
+// panorama in memory that is a half-second render, so it runs live; without it
+// the only honest option is to ask for a stitch first.
+function liveAppearance() {
+  if (!panoramaBase) {
+    setStatus("Stitch the panorama first: colour changes then apply instantly.");
+    return;
+  }
+  scheduleLivePreview(180, "appearance");
 }
 panoSettingPairs.forEach(([panoId, mainId]) => {
     const pano = $(panoId), main = $(mainId);
@@ -1087,7 +1094,7 @@ async function openProject() {
   pendingProject = project;
   manualPoints = project.manual_points || {};
   $("path").value = project.image_folder || "";
-  $("savePath").value = project.save_path || "/home/des/Pictures/panostitch2-panorama.jpg";
+  $("savePath").value = project.save_path || DEFAULT_SAVE;
   setProjectSettings(project.settings);
   folderSelected = Boolean($("path").value.trim());
   if (!folderSelected) { setStatus("Project opened, but it has no image folder."); return; }
@@ -1105,7 +1112,7 @@ async function newProject() {
   $("controlEditorButton").disabled = true; $("maskButton").disabled = true;
   $("save").disabled = true; $("mergeImages").disabled = true;
   $("path").value = ""; folderSelected = false;
-  setProjectSettings({}); $("savePath").value = "/home/des/Pictures/panostitch2-panorama.jpg";
+  setProjectSettings({}); $("savePath").value = DEFAULT_SAVE;
   setStatus("New project ready. Choose an image folder to begin.");
 }
 
@@ -1791,7 +1798,7 @@ function render(data) {
     list.appendChild(b);
   });
   $("alignmentResults").hidden = false;
-  $("postAlignActions").hidden = !(data.can_preview || data.panorama);
+  $("postAlignActions").hidden = false;
   $("panoPanel").hidden = false;
   panoramaBase = data.panorama || "";
   panoramaOverlay = data.panorama_overlay || "";
@@ -2344,9 +2351,14 @@ window.addEventListener("error", (event) => {
   if (box) { box.hidden = false; box.textContent = "UI error: " + event.message; }
 });
 poll();
+function updateRecoveryBar(data) {
+  const bar = document.getElementById("recoveryBar");
+  if (bar) bar.hidden = !data.recovery_available;
+}
 async function poll() {
   const r = await fetch("/api/state"); const data = await r.json();
   updateProgress(data);
+  updateRecoveryBar(data);
   if (data.status === "running") { if (!livePreviewInFlight) setStatus(data.message); pollTimer = setTimeout(poll, 800); return; }
   if (data.status === "loaded") { renderSources(data); setStatus(data.message); $("loadFolder").disabled = false; return; }
   if (data.status === "recovered") { render(data); setStatus(data.message); $("run").disabled = false; $("loadFolder").disabled = false; return; }
@@ -2464,7 +2476,7 @@ async function buildPreview(live = false, liveMode = "render") {
       "postProcess", "postExposure", "postSaturation"
     ]);
     if (appearanceOnly.has(id)) {
-      markAppearanceDirty();
+      liveAppearance();
     } else {
       scheduleLivePreview(350, "render");
     }
@@ -2481,12 +2493,29 @@ panoSettingPairs.forEach(([panoId, mainId]) => {
       "postProcess", "postExposure", "postSaturation"
     ]);
     if (appearanceOnly.has(mainId)) {
-      markAppearanceDirty();
+      liveAppearance();
     } else {
       scheduleLivePreview(350, "render");
     }
   });
 });
+if ($("resumeRecovery")) {
+  $("resumeRecovery").onclick = async () => {
+    $("resumeRecovery").disabled = true;
+    const response = await fetch("/api/resume-recovery", {method:"POST"});
+    $("resumeRecovery").disabled = false;
+    if (!response.ok) { setStatus("There is no session to resume."); return; }
+    $("recoveryBar").hidden = true;
+    poll();
+  };
+}
+if ($("dismissRecovery")) {
+  $("dismissRecovery").onclick = async () => {
+    $("recoveryBar").hidden = true;
+    await fetch("/api/dismiss-recovery", {method:"POST"});
+    setStatus("Starting fresh. Upload a folder to begin.");
+  };
+}
 $("mergeImages").onclick = mergeImages;
 $("editorMerge").onclick = mergeImages;
 $("preview").onclick = () => buildPreview(false);
@@ -2691,6 +2720,30 @@ def _write_recovery(state: Dict[str, Any], lock: threading.Lock) -> None:
     finally:
         if temporary.exists():
             temporary.unlink()
+
+
+def _reset_recovery_for_new_build() -> None:
+    """Start a freshly installed build with no earlier session.
+
+    Comparing builds by version is what the user expects: install a new one and
+    the first run is empty, instead of showing the previous build's alignment
+    and thumbnails as if they had just been produced.
+    """
+    stamp = _recovery_path().parent / "last_version"
+    try:
+        previous = stamp.read_text(encoding="utf-8").strip()
+    except OSError:
+        previous = ""
+    if previous and previous != __version__:
+        try:
+            _recovery_path().unlink()
+        except OSError:
+            pass
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.write_text(__version__, encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _read_recovery() -> Dict[str, Any] | None:
@@ -4765,13 +4818,20 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
     # Keep interactive alignment from monopolizing the desktop CPU.
     cv2.setNumThreads(2)
     _prune_sessions()
-    state: Dict[str, Any] = _read_recovery() or {"status": "idle", "message": "Ready."}
+    # A checkpoint from an earlier session is offered, not restored: rendering
+    # it at startup made steps look completed that the user had not done in
+    # this session, with thumbnails they had not loaded.
+    _reset_recovery_for_new_build()
+    pending_recovery = _read_recovery()
+    state: Dict[str, Any] = {"status": "idle", "message": "Ready."}
     lock = threading.Lock()
     cancel_event = threading.Event()
     page = HTML.replace(
         "__INITIAL_PATH__",
-        json.dumps(initial_path or "/home/des/Downloads/Sample Pano /6 panos"),
-    ).replace("__APP_VERSION__", __version__)
+        json.dumps(initial_path or ""),
+    ).replace("__APP_VERSION__", __version__).replace(
+      "__DEFAULT_SAVE__",
+      str(Path.home() / "Pictures" / "panostitch2-panorama.jpg"))
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
@@ -4796,9 +4856,30 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 return
             if parsed.path == "/api/state":
                 with lock:
-                    body = json.dumps({k: v for k, v in state.items()
-                                       if k not in ("artifact_dir", "render_cache")}).encode()
+                    payload = {k: v for k, v in state.items()
+                               if k not in ("artifact_dir", "render_cache")}
+                    payload["recovery_available"] = bool(
+                        pending_recovery and state.get("status") == "idle"
+                        and state.get("recovery_offered", True))
+                    body = json.dumps(payload).encode()
                 self._send(body, "application/json")
+                return
+            if parsed.path == "/api/resume-recovery":
+                with lock:
+                    restore = pending_recovery
+                    if not restore:
+                        self._send(json.dumps({"error": "There is no session to resume."}).encode(),
+                                   "application/json", 400)
+                        return
+                    state.clear()
+                    state.update(restore)
+                    state["recovery_offered"] = False
+                self._send(b'{"ok":true}', "application/json")
+                return
+            if parsed.path == "/api/dismiss-recovery":
+                with lock:
+                    state["recovery_offered"] = False
+                self._send(b'{"ok":true}', "application/json")
                 return
             if parsed.path == "/api/version":
                 self._send(json.dumps({

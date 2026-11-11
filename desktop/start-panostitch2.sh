@@ -1,11 +1,11 @@
 #!/bin/sh
 # Launcher for the panostitch2 fork.  Kept separate from the original
-# /home/des/Panostitch install (different venv, port and state directory) so
+# an older install (different venv, port and state directory) so
 # both builds can be run side by side.
 set -eu
 
-PROJECT_ROOT="/home/des/Downloads/deeepseek Projects/panostitch2"
-VERSION="1.0.46"
+PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="1.0.47"
 PYTHON="$PROJECT_ROOT/.venv/bin/python"
 PORT="${PANOSTITCH2_PORT:-8766}"
 

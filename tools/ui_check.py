@@ -48,6 +48,12 @@ def check(folder: str = "", width: int = 1366) -> dict:
             page.set_viewport_size({"width": width, "height": 900})
             page.wait_for_timeout(400)
             narrow = measure(page)
+            overflow = page.evaluate("""() => {
+                const grid = document.getElementById('sourceImages');
+                if (!grid) return null;
+                return {scroll: grid.scrollWidth, client: grid.clientWidth,
+                        overflowing: grid.scrollWidth > grid.clientWidth + 1};
+            }""")
         finally:
             browser.close()
             playwright.stop()
@@ -77,6 +83,9 @@ def check(folder: str = "", width: int = 1366) -> dict:
     if gaps and (max(gaps) - min(gaps)) > 1:
         problems.append(f"uneven vertical gaps: {raw_gaps}")
 
+    if overflow and overflow.get("overflowing"):
+        problems.append(f"thumbnails overflow sideways: {overflow}")
+
     narrow_lefts = {b["x"] for b in narrow if not b.get("missing")}
     if len(narrow_lefts) > 1:
         problems.append(f"narrow window misaligns buttons: {sorted(narrow_lefts)}")
@@ -86,6 +95,7 @@ def check(folder: str = "", width: int = 1366) -> dict:
         "problems": problems,
         "buttons": present,
         "gaps": gaps,
+        "thumbnail_overflow": overflow,
     }
 
 
