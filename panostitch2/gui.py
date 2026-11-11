@@ -32,7 +32,7 @@ from .bundle_adjust import bundle_adjust
 from .match_graph import build_topology
 from .matcher import PairMatch
 from .masks import load_mask_files
-from .matcher import candidate_pairs, match_pair
+from .matcher import candidate_pairs, lowe_matches, match_pair
 from .stitcher import PanoStitcher, alignment_quality
 
 
@@ -2730,9 +2730,8 @@ def _lowe_matches(bf: cv2.BFMatcher, src: np.ndarray, dst: np.ndarray,
 def _pair_report(fi: Any, fj: Any, cfg: StitchConfig,
                  manual_points: List[Tuple[float, float, float, float]] | None = None
                  ) -> Tuple[Dict[str, Any], List[Tuple[Tuple[float, float], Tuple[float, float], bool]], np.ndarray | None]:
-    bf = cv2.BFMatcher(descriptor_norm(cfg))
-    raw_i, fwd = _lowe_matches(bf, fi.descriptors, fj.descriptors, cfg.ratio)
-    raw_j, bwd = _lowe_matches(bf, fj.descriptors, fi.descriptors, cfg.ratio)
+    raw_i, fwd = lowe_matches(fi, fj, cfg, fi.index, fj.index)
+    raw_j, bwd = lowe_matches(fj, fi, cfg, fj.index, fi.index)
     backward = dict(bwd)
     mutual = [(qi, ti) for qi, ti in fwd if backward.get(ti) == qi]
     manual = manual_points or []
@@ -2752,7 +2751,7 @@ def _pair_report(fi: Any, fj: Any, cfg: StitchConfig,
                 "mutual": len(mutual), "inliers": 0,
                 "manual_points": len(manual), "confidence": 0.0,
                 "status": "not verified", "verified": False,
-            }, points, None)
+            }, points, None, None)
         points = [(tuple(map(float, left)), tuple(map(float, right)), True)
                   for left, right in zip(pair.pts_i, pair.pts_j)]
         return ({
@@ -2763,7 +2762,7 @@ def _pair_report(fi: Any, fj: Any, cfg: StitchConfig,
             "inliers": len(pair.pts_i), "manual_points": len(manual),
             "confidence": pair.confidence, "status": "verified",
             "verified": True,
-        }, points, pair.H)
+        }, points, pair.H, pair)
     required = (max(4, min(max(cfg.min_inliers, 4), len(manual)))
                 if manual else max(cfg.min_inliers, 4))
     inlier_mask = np.zeros(len(mutual) + len(manual), dtype=bool)
@@ -2807,7 +2806,7 @@ def _pair_report(fi: Any, fj: Any, cfg: StitchConfig,
         "inliers": int(inlier_mask.sum()), "manual_points": len(manual),
         "confidence": confidence,
         "status": status, "verified": status == "verified",
-    }, points, homography)
+    }, points, homography, None)
 
 
 def _save_overlay(images: List[np.ndarray], report: Dict[str, Any],
@@ -3893,9 +3892,13 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                 f"Detecting features ({done}/{total})", "Aligning images")
 
         mask_arrays = load_mask_files(_mask_dir())
+        phase_started = time.time()
         features = detect_features(images, cfg, detect_progress,
                                    masks=mask_arrays)
+        phase_times = {"detect": time.time() - phase_started}
+        phase_started = time.time()
         reports: List[Dict[str, Any]] = []
+        pairs: List[Any] = []
         combinations = (candidate_pairs(len(features), cfg.capture_layout)
                         or list(itertools.combinations(range(len(features)), 2)))
         for pair_number, (a, b) in enumerate(combinations, 1):
@@ -3904,9 +3907,11 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                 state, lock, 30 + int(25 * (pair_number - 1) / max(len(combinations), 1)),
                 f"Matching image pair {a + 1} → {b + 1} ({pair_number}/{len(combinations)})",
                 "Aligning images")
-            report, points, homography = _pair_report(
+            report, points, homography, pair_match = _pair_report(
                 features[a], features[b], cfg,
                 normalized_manual.get((a, b), []))
+            if pair_match is not None:
+                pairs.append(pair_match)
             report["overlay"] = f"pair_{a + 1}_{b + 1}.jpg"
             report["control"] = f"control_{a + 1}_{b + 1}.jpg"
             report["warp"] = f"warp_{a + 1}_{b + 1}.jpg"
@@ -3921,6 +3926,7 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                 _save_warp_preview(images, report, homography, out_dir / report["warp"])
             reports.append(report)
         _raise_if_cancelled(cancel)
+        phase_times["match+report"] = time.time() - phase_started
         verified = sum(1 for r in reports if r["verified"])
         best = max((r["inliers"] for r in reports), default=0)
         message = f"Inspected {len(images)} images and {len(reports)} pairs; {verified} verified."
@@ -3941,6 +3947,22 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                           "Building initial panorama")
         try:
             if not build_panorama:
+                # Solve the cameras without rendering anything: warp, seam and
+                # blend are the expensive stages and Preview does them on
+                # request.  The solved layout is cached so Preview can reuse it
+                # instead of repeating detection and matching.
+                solve_started = time.time()
+                solver_cfg = copy.copy(cfg)
+                solver_cfg.min_inliers = min(cfg.min_inliers, 6)
+                solver_cfg.min_confidence = 0.0
+                solved = PanoStitcher(solver_cfg).stitch(
+                    images, normalized_manual, optimize=True, render=False,
+                    features=features, mask_images=mask_arrays)
+                _save_alignment_cache(solved, out_dir / "alignment_cache.pkl")
+                initial_layout = "global_layout.json"
+                _save_layout_artifact(solved, out_dir / initial_layout)
+                phase_times["solve"] = time.time() - solve_started
+                initial_message = " Cameras solved. Preview builds the panorama."
                 raise _AlignmentOnly()
             initial_cfg = copy.copy(cfg)
             initial_cfg.min_inliers = min(cfg.min_inliers, 6)
@@ -4025,8 +4047,10 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                          elapsed_seconds=round(time.time() - started_at, 1),
                          timings=_record_timing(
                              started_at, settings, len(images), verified,
-                             initial_result.timer.durations
-                             if (initial_panorama and initial_result) else None),
+                             dict(initial_result.timer.durations,
+                                  **phase_times)
+                             if (initial_panorama and initial_result)
+                             else phase_times),
                          images=len(images),
                          verified=verified, best_inliers=best, pairs=reports,
                          panorama=initial_panorama,

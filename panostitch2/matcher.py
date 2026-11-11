@@ -194,6 +194,26 @@ def _filtered_matches(fi: ImageFeatures, fj: ImageFeatures,
     return idx[:, 0], idx[:, 1]
 
 
+def lowe_matches(fi: ImageFeatures, fj: ImageFeatures, cfg: StitchConfig,
+                 index_i: int | None = None,
+                 index_j: int | None = None) -> Tuple[int, List[Tuple[int, int]]]:
+    """Ratio-test matches of fi against fj, using the shared per-image index.
+
+    The visual test bench had its own copy of this which built a fresh matcher
+    on every call; the profiler showed it as 4.7 s per pair, more than every
+    other part of the pair report combined.
+    """
+    if index_j is not None:
+        matcher = _trained_matcher(index_j, fj, cfg)
+        hits = matcher.knnMatch(fi.descriptors, k=2)
+    else:
+        matcher = _descriptor_matcher(cfg)
+        hits = matcher.knnMatch(fi.descriptors, fj.descriptors, k=2)
+    good = [(m.queryIdx, m.trainIdx) for m, n in hits
+            if m.distance < cfg.ratio * n.distance]
+    return len(hits), good
+
+
 def match_pair(fi: ImageFeatures, fj: ImageFeatures,
                cfg: StitchConfig,
                manual_points: Optional[List[Tuple[float, float, float, float]]] = None,
