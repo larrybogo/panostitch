@@ -339,13 +339,13 @@ td:first-child { color:var(--muted); width:42%; }
     <div id="alignStep" class="step" hidden><div class="step-title"><span class="step-number">3</span>Align images</div>
       <button id="run">Align images</button>
       <div id="postAlignActions" hidden>
-        <button id="controlEditorButton" style="background:#536783;color:var(--text);" disabled>Control points editor</button>
-        <button id="maskButton" style="background:#536783;color:var(--text);" disabled>Mask…</button>
-        <button id="mergeImages" style="background:#536783;color:var(--text);" disabled>Merge images</button>
-        <button id="preview" style="background:#536783;color:var(--text);" disabled>Preview</button>
-        <button id="openViewer" style="background:#536783;color:var(--text);" disabled>Open in SphereView</button>
-        <label>Save path<input id="savePath" spellcheck="false" value="/home/des/Pictures/panostitch2-panorama.jpg"></label>
-        <button id="save" style="background:#536783;color:var(--text);" disabled>Save equirectangular image</button>
+        <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." style="background:#536783;color:var(--text);" disabled>Control Points</button>
+        <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Masked pixels never reach matching, seams or the blend." style="background:#536783;color:var(--text);" disabled>Masking</button>
+        <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." style="background:#536783;color:var(--text);" disabled>Refine Image</button>
+        <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." style="background:#536783;color:var(--text);" disabled>Stitch Image</button>
+        <button id="openViewer" class="tip" data-tip="Open the stitched panorama in SphereView to look around it in 360 degrees." style="background:#536783;color:var(--text);" disabled>Open in SphereView</button>
+        <input id="savePath" type="hidden" value="/home/des/Pictures/panostitch2-panorama.jpg">
+        <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." style="background:#536783;color:var(--text);" disabled>Save Panorama</button>
       </div>
     </div>
   </div>
@@ -394,7 +394,7 @@ td:first-child { color:var(--muted); width:42%; }
     <table id="pairTable" hidden></table>
   </div>
   <div id="controlEditor" hidden>
-    <div class="editor-topbar"><button id="editorBack" type="button">← Project</button><strong>Control points editor</strong></div>
+    <div class="editor-topbar"><button id="editorBack" type="button">← Project</button><strong>Control Points</strong></div>
     <h3>Manual control points</h3>
     <p class="editor-help">Choose any image number on each side. Detected inlier points are numbered in both views. Zoom stays synchronized; pan each image independently with its scrollbars. Click the exact feature on the left, then click the exact matching feature on the right to save it as M1, M2, and so on. No automatic right-side guess is used. A click never moves a point; drag only after moving the pointer at least 5 pixels.</p>
     <div class="pair-picker">
@@ -406,7 +406,7 @@ td:first-child { color:var(--muted); width:42%; }
       <div class="control-pane"><div id="editorRightLabel" class="control-pane-title">Right image</div><div id="editorRightViewport" class="control-viewport"><div id="editorRightStage" class="control-stage"><img id="editorRightImg"><div id="editorRightOverlay" class="editor-overlay"><span id="editorRightSight" class="editor-sight">×</span></div><div id="editorRightMagnifier" class="editor-magnifier"><canvas width="96" height="96"></canvas></div></div></div></div>
     </div>
     <div class="control-tools"><button id="zoomOut">−</button><span id="zoomLabel">Fit</span><button id="zoomIn">+</button><button id="zoomFit">Fit</button></div>
-    <div class="editor-actions"><button id="editorMerge" type="button" disabled>Merge images</button></div>
+    <div class="editor-actions"><button id="editorMerge" type="button" disabled>Refine Image</button></div>
     <p id="editorStatus" class="editor-help">No manual points added.</p>
   </div>
   <div id="panoPanel" class="result-panel">
@@ -789,7 +789,7 @@ function clearAlignmentResults() {
   $("alignmentResults").hidden = false; $("panoPanel").hidden = false;
   $("postAlignActions").hidden = true;
   $("verified").textContent = "—"; $("best").textContent = "—"; $("result").textContent = "—"; $("result").className = ""; $("optimizer").textContent = "—";
-  needsOptimization = false; editorDirty = false; $("preview").textContent = "Preview"; $("save").disabled = true; $("openViewer").disabled = true; $("controlEditorButton").disabled = true; $("mergeImages").disabled = true; $("editorMerge").disabled = true;
+  needsOptimization = false; editorDirty = false; $("preview").textContent = "Stitch Image"; $("save").disabled = true; $("openViewer").disabled = true; $("controlEditorButton").disabled = true; $("mergeImages").disabled = true; $("editorMerge").disabled = true;
   editorLeftIndex = -1; editorRightIndex = -1; editorControlPoints = []; pendingPoint = null; editorZoom = 0.14; editorFit = false;
 }
 function resetView() { sourceEntries = []; removedSources.clear(); manualPoints = {}; pendingProject = null; clearAlignmentResults(); updateProjectSteps(); $("sourceImages").innerHTML = '<div class="viewer empty">Choose a folder and click Load images.</div>'; $("sourceStatus").textContent = "No images loaded."; $("images").textContent = "—"; $("preview").disabled = true; setStatus("View reset."); }
@@ -1218,7 +1218,7 @@ function markEditorNeedsOptimization(message) {
   editorDirty = true;
   needsOptimization = true;
   $("preview").disabled = true;
-  $("preview").textContent = "Preview";
+  $("preview").textContent = "Stitch Image";
   $("mergeImages").disabled = false;
   $("editorMerge").disabled = false;
   $("save").disabled = true;
@@ -1243,7 +1243,7 @@ function updateManualPoint(side, manualNumber, point) {
     if (canonicalSide === "left") marker.left = [point[0], point[1]];
     else marker.right = [point[0], point[1]];
   }
-  markEditorNeedsOptimization(`Moved M${manualNumber}. Click Merge images when all control points are ready.`);
+  markEditorNeedsOptimization(`Moved M${manualNumber}. Click Refine Image when all control points are ready.`);
   renderEditorPoints();
 }
 const EDITOR_DRAG_THRESHOLD_PX = 5;
@@ -1293,7 +1293,7 @@ function saveAutomaticEdit(point) {
   const manualNumber = manualPoints[key].length;
   point.manual = manualNumber;
   point.autoEdited = true;
-  markEditorNeedsOptimization(`Saved edited automatic point ${manualNumber}. Click Merge images when all control points are ready.`);
+  markEditorNeedsOptimization(`Saved edited automatic point ${manualNumber}. Click Refine Image when all control points are ready.`);
   renderEditorPoints();
 }
 function startAutomaticDrag(side, point, event) {
@@ -1342,14 +1342,14 @@ function commitPendingEditorPoint(rightPoint) {
   manualPoints[key].push(values);
   const manualNumber = manualPoints[key].length;
   pendingPoint = null;
-  markEditorNeedsOptimization(`Saved M${manualNumber}. Click Merge images when all control points are ready.`);
+  markEditorNeedsOptimization(`Saved M${manualNumber}. Click Refine Image when all control points are ready.`);
   editorControlPoints.push({
     left: editorLeftIndex < editorRightIndex ? [values[0], values[1]] : [values[2], values[3]],
     right: editorLeftIndex < editorRightIndex ? [values[2], values[3]] : [values[0], values[1]],
     manual: manualNumber,
   });
   renderEditorPoints();
-  setStatus("Manual control point added. Click Merge images after finishing your edits.");
+  setStatus("Manual control point added. Click Refine Image after finishing your edits.");
   $("editorStatus").textContent = `Saved M${manualNumber}; ${manualPoints[key].length} manual point pair${manualPoints[key].length === 1 ? "" : "s"} for image pair ${a + 1}–${b + 1}. Click another left-image feature to add more.`;
   return true;
 }
@@ -1622,7 +1622,7 @@ function render(data) {
   $("controlEditorButton").disabled = !reports.length;
   $("mergeImages").disabled = !needsOptimization;
   $("editorMerge").disabled = !needsOptimization;
-  $("preview").textContent = "Preview";
+  $("preview").textContent = "Stitch Image";
   $("preview").disabled = !previewReady;
   $("save").disabled = !panoramaReady;
   $("openViewer").disabled = !viewerReady;
@@ -1662,7 +1662,7 @@ function render(data) {
   syncPanoControlsFromMain();
   if (data.panorama_stage === "stale") {
     $("panoEmpty").hidden = false;
-    $("panoEmpty").textContent = "Alignment updated. Click Preview to rebuild the panorama.";
+    $("panoEmpty").textContent = "Alignment updated. Click Stitch Image to rebuild the panorama.";
     $("panoImg").hidden = true;
   } else if (data.panorama) {
     $("panoEmpty").hidden = true;
@@ -2196,7 +2196,7 @@ async function poll() {
   if (data.status === "recovered") { render(data); setStatus(data.message); $("run").disabled = false; $("loadFolder").disabled = false; return; }
   if (data.status === "aligned") { render(data); setStatus(data.message); $("run").disabled = false; return; }
   if (data.status === "optimized") { finishPreviewCycle(); editorDirty = false; needsOptimization = false; render(data); setStatus(data.message); $("run").disabled = false; return; }
-  if (data.status === "merged") { editorDirty = false; needsOptimization = false; render(data); hideProgress(); setStatus(data.message); window.alert("Your manual control points have been added and the panorama images have been recalibrated and realigned accordingly. Click Preview to inspect the result."); $("run").disabled = false; return; }
+  if (data.status === "merged") { editorDirty = false; needsOptimization = false; render(data); hideProgress(); setStatus(data.message); window.alert("Your manual control points have been added and the panorama images have been recalibrated and realigned accordingly. Click Stitch Image to inspect the result."); $("run").disabled = false; return; }
   if (data.status === "done") { finishPreviewCycle(); render(data); setStatus(data.message); $("run").disabled = false; return; }
   if (data.status === "cancelled") { finishPreviewCycle(); setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; $("preview").disabled = !data.can_preview; $("save").disabled = !data.panorama; $("openViewer").disabled = !data.panorama; return; }
   if (data.status === "error") { finishPreviewCycle(); render(data); hideProgress(); setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; return; }
@@ -3962,7 +3962,7 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                 initial_layout = "global_layout.json"
                 _save_layout_artifact(solved, out_dir / initial_layout)
                 phase_times["solve"] = time.time() - solve_started
-                initial_message = " Cameras solved. Preview builds the panorama."
+                initial_message = " Cameras solved. Click Stitch Image to build the panorama."
                 raise _AlignmentOnly()
             initial_cfg = copy.copy(cfg)
             initial_cfg.min_inliers = min(cfg.min_inliers, 6)
@@ -4018,10 +4018,10 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                                         for index in initial_coverage_warnings)
                     initial_message += (
                         f" Images {labels} have limited seam coverage in this"
-                        " diagnostic view; Preview will show the full result."
+                        " diagnostic view; Stitch Image will show the full result."
                     )
         except _AlignmentOnly:
-            initial_message = " Cameras solved. Preview builds the panorama."
+            initial_message = " Cameras solved. Click Stitch Image to build the panorama."
         except _OperationCancelled:
             raise
         except Exception as exc:
@@ -4043,7 +4043,7 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
             state.clear()
             state.update(status="aligned", progress=100,
                          operation="Alignment complete",
-                         message=message + initial_message + _format_duration_message(time.time() - started_at) + _capture_role_message(_capture_roles(settings, len(images))) + " Review the pairs, then preview the panorama.",
+                         message=message + initial_message + _format_duration_message(time.time() - started_at) + _capture_role_message(_capture_roles(settings, len(images))) + " Review the pairs, then stitch the panorama.",
                          elapsed_seconds=round(time.time() - started_at, 1),
                          timings=_record_timing(
                              started_at, settings, len(images), verified,
