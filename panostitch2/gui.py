@@ -200,19 +200,19 @@ button:disabled { cursor:default; opacity:.5; }
 .inline-project-controls #folderDrop { display:inline-block; width:auto; max-width:100%; margin-top:8px; padding:7px 10px; }
 .inline-project-controls #loadFolder { width:auto !important; margin-top:8px !important; padding:8px 14px; }
 .inline-project-controls .setup-grid { grid-template-columns:repeat(4,minmax(120px,1fr)); }
-.inline-project-controls #alignStep { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-.inline-project-controls #alignStep .step-title { flex-basis:100%; margin-bottom:0; }
-.inline-project-controls #alignStep label { flex:1 1 220px; margin:0; }
-.inline-project-controls #alignStep button { width:auto !important; margin-top:0 !important; }
+/* Project view: the steps are a left-aligned column like everywhere else. */
+.inline-project-controls #alignStep { display:flex; flex-direction:column; align-items:stretch; gap:8px; }
+.inline-project-controls #alignStep .step-title { flex-basis:auto; margin-bottom:0; }
+.inline-project-controls #alignStep label { margin:0; }
+.inline-project-controls #alignStep button { width:100% !important; margin-top:0 !important; }
 #setupStep { max-width:1100px; }
 #setupStep .setup-grid { grid-template-columns:repeat(4,minmax(130px,1fr)); }
-#alignStep { display:flex; flex-wrap:wrap; align-items:center; gap:8px; max-width:1100px; }
+#alignStep { display:flex; flex-direction:column; align-items:stretch; gap:8px; max-width:1100px; }
 #alignStep .step-title { flex-basis:100%; margin-bottom:0; }
 #alignStep button { width:auto !important; margin-top:0 !important; }
 /* One column with a single gap, so every step sits the same distance
    apart regardless of which container it lives in. */
 #postAlignActions { display:flex; flex-direction:column; gap:8px; }
-#alignStep { display:flex; flex-direction:column; gap:8px; }
 #postAlignActions label { flex:1 1 220px; }
 .advanced-details { margin:0 0 18px; }
 .advanced-details summary { cursor:pointer; color:var(--muted); padding:8px 0; }
