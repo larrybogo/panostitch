@@ -940,6 +940,15 @@ function syncPanoControlsFromMain() {
 }
 if ($("applyAppearance")) {
   $("applyAppearance").onclick = () => {
+    if (!panoramaBase) {
+      // Without the stitched panorama in memory the only way to apply colour
+      // is a full re-stitch, which takes minutes.  Say so instead of becoming
+      // slow and apparently broken.
+      setStatus("Stitch the panorama first: colour changes then apply in about half a second instead of re-stitching.");
+      $("applyAppearance").disabled = true;
+      $("applyAppearance").textContent = "Stitch Image required first";
+      return;
+    }
     $("applyAppearance").disabled = true;
     $("applyAppearance").textContent = "Applying…";
     scheduleLivePreview(0, "appearance");
@@ -1624,14 +1633,40 @@ function openControlEditor() {
 function selectPair(index) {
   selectedIndex = index;
   reports.forEach((r, i) => { const b = $("pair-" + i); if (b) b.classList.toggle("selected", i === index); });
-  const r = reports[index]; if (!r) return;
+  const r = reports[index];
+  if (!r) {
+    // Nothing to show: say so rather than leaving the previous pair on screen.
+    $("viewerImg").hidden = true;
+    $("viewerEmpty").hidden = false;
+    $("viewerEmpty").textContent = "No pairs were matched for this set.";
+    $("pairTable").hidden = true;
+    return;
+  }
   showSelected();
   const rows = [["Pair", `${r.i + 1}–${r.j + 1}`], ["Status", r.status], ["Keypoints", `${r.keypoints_i} / ${r.keypoints_j}`], ["Raw knn", `${r.raw_i} / ${r.raw_j}`], ["After Lowe", `${r.lowe_i} / ${r.lowe_j}`], ["Mutual", r.mutual], ["RANSAC inliers", r.inliers], ["Confidence", r.confidence.toFixed(2)]];
   $("pairTable").hidden = false; $("pairTable").innerHTML = rows.map(x => `<tr><td>${x[0]}</td><td>${x[1]}</td></tr>`).join("");
   if (!$("controlEditor").hidden) showEditor();
 }
 function render(data) {
+  const previousReports = reports;
   if (Array.isArray(data.pairs)) reports = data.pairs;
+  // A new run replaces the pair list.  Keep the selection inside it and
+  // prefer a verified pair, otherwise the viewer shows a pair from the
+  // previous run -- or an empty one, labelled "not verified".
+  if (reports !== previousReports) {
+    const firstVerified = reports.findIndex(report => report.verified);
+    selectedIndex = firstVerified >= 0 ? firstVerified : 0;
+    queueMicrotask(() => {
+      if (reports.length) {
+        selectPair(selectedIndex);
+      } else {
+        $("viewerImg").hidden = true;
+        $("viewerEmpty").hidden = false;
+        $("viewerEmpty").textContent = "No pairs were matched for this set.";
+        $("pairTable").hidden = true;
+      }
+    });
+  }
   renderSources(data);
   needsOptimization = editorDirty || Boolean(data.recovery_pending);
   const previewReady = Boolean(data.can_preview) && !needsOptimization;
