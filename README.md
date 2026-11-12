@@ -56,7 +56,7 @@ Measured on the ten-frame terrace set on a two-core laptop, with the default
 | stitch (warp, seam, blend) | about 3 min |
 
 Alignment is separate from stitching on purpose: you see whether the cameras
-solved before committing to the slow step, which is the order PTGui works in.
+solved before committing to the slow step, so you can stop early if the cameras did not solve.
 
 ## Installing
 

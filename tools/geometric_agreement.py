@@ -1,6 +1,6 @@
 """Measure geometric agreement between two panoramas, ignoring tone.
 
-Photometric metrics are useless against a watermarked PTGUI render, so this
+Photometric metrics are useless against a watermarked reference render, so this
 compares *structure*: the reference is resampled onto our equirectangular
 grid, a global yaw offset is removed, then each tile is phase-correlated to
 recover its local shift.  A correct stitch agrees everywhere; a misplaced

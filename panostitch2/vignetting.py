@@ -5,7 +5,7 @@ single gain per image cannot repair that: two overlapping frames sample the
 same scene at *different* radii, so the brightness mismatch varies across the
 overlap and leaves a gradient no global multiplier can remove.
 
-PTGUI fits a radial curve plus one exposure per image from the overlaps.  This
+The model fits a radial curve plus one exposure per image from the overlaps.  This
 module does the same.  For a correspondence seen at normalised radii r_i and
 r_j in images i and j,
 

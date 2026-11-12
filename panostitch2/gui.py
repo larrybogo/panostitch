@@ -2204,7 +2204,7 @@ $("maskRed").onclick = () => { maskState.mode = "red"; ["maskRed", "maskErase", 
 $("maskErase").onclick = () => { maskState.mode = "erase"; ["maskRed", "maskErase", "maskFill"].forEach(id => $(id).classList.remove("active")); $("maskErase").classList.add("active"); };
 $("maskShow").onchange = renderMask;
 $("maskInvert").onclick = async () => {
-  // PTGUI's most useful masking trick is to hide everything *except* the
+  // The most useful masking trick is to hide everything *except* the
   // small area that matters.  Painting that area and inverting is a click,
   // instead of painting 90% of the frame by hand.
   const ctx = maskLayer.getContext("2d");
@@ -4199,7 +4199,7 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
         initial_coverage_warnings: List[int] = []
         initial_coverage_pixels: Dict[str, int] = {}
         # Alignment solves the cameras.  Building the panorama is the slow
-        # part -- warping, seam finding and blending -- and PTGUI defers it to
+        # part -- warping, seam finding and blending -- and it is deferred to
         # an explicit preview, so waiting for it is a separate decision.
         build_panorama = bool(settings.get("build_panorama_on_align", False))
         initial_result = None

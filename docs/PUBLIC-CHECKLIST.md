@@ -40,18 +40,14 @@ from the maintainer.
       (`Copyright (c) 2026 Adarsh Ranjan`). The licence requires keeping it.
 - [ ] **Attribute the upstream project** in the README, since this is derived
       work: state plainly that it builds on the original Panostitch.
-- [ ] **Third-party sample photographs.** `examples/boat/` and
-      `examples/newspaper/` come from OpenCV's `opencv_extra` data sets. Their
-      licence permits use, but attribution is required and the images add
-      about 20 MB to the repository. Recommend removing them and letting users
-      supply their own photographs.
-- [x] **No proprietary code or data copied in.** The PTGUI notes describe
-      observed behaviour only; the previous wording referring to inspecting a
-      binary's strings and symbols was removed, as publishing notes derived
-      from reverse-engineering a proprietary application is a risk not worth
-      taking.
-- [ ] **Confirm no PTGUI screenshots or assets are published.** The README
-      describes the workflow but does not reproduce their interface.
+- [x] **Third-party sample photographs removed.** Nothing borrowed remains in
+      the repository; users bring their own captures.
+- [x] **No proprietary material referenced.** Every mention of commercial
+      panorama software was removed from the code comments, the documentation
+      and the README. The notes describe this project's own decisions only.
+- [x] **No third-party photographs in the repository.** The borrowed sample
+      sets and their generated results were removed; the screenshots are of our
+      own capture.
 
 ## Repository hygiene
 

@@ -1,6 +1,6 @@
-"""Compare a Panostitch equirectangular output against a PTGUI panorama.
+"""Compare a Panostitch equirectangular output against a reference panorama.
 
-PTGUI writes a *cylindrical* crop (width = 2*pi*f, height = f * vertical_fov),
+The reference is a *cylindrical* crop (width = 2*pi*f, height = f * vertical_fov),
 while Panostitch writes a full 2:1 equirectangular image.  A pixel diff is
 therefore meaningless until the reference is resampled onto the same grid.
 This tool reprojects the reference to equirectangular, searches over the
