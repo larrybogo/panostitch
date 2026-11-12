@@ -132,24 +132,15 @@ def _roi(cam: Camera, scale: float, surface: str,
     return x0, y0, x1, y1
 
 
-def warp_image(img: np.ndarray, cam: Camera, scale: float,
-               surface: str, theta_center: float | None = None,
-               source_mask: np.ndarray | None = None,
-               shift: Tuple[float, float] = (0.0, 0.0)) -> WarpedImage:
-    corner, map_x, map_y, valid = _warp_maps(
-        cam, scale, surface, theta_center, shift)
-    warped = cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR,
-                       borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+def _finalise_mask(img: np.ndarray, cam: Camera, map_x: np.ndarray,
+                   map_y: np.ndarray, valid: np.ndarray,
+                   source_mask: np.ndarray | None) -> np.ndarray:
+    """Mask for one warp, including the fisheye edge and any painted mask."""
     ones = np.full(img.shape[:2], 255, np.uint8)
     mask = cv2.remap(ones, map_x, map_y, cv2.INTER_NEAREST,
                      borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     mask[~valid] = 0
     if cam.projection == "circular_fisheye" and cam.fisheye_crop_radius:
-        # The calibrated circle is a little wider than the image the lens
-        # actually draws, so a thin ring of pure black surround is sampled as
-        # if it were data.  Wherever the map lands in that outer ring and the
-        # source pixel is black, drop it: it is the absence of an image, not
-        # the darkest part of one.
         finite = np.isfinite(map_x) & np.isfinite(map_y)
         rho = np.hypot(map_x - cam.center[0], map_y - cam.center[1])
         outer = finite & (rho > 0.92 * float(cam.fisheye_crop_radius))
@@ -158,15 +149,44 @@ def warp_image(img: np.ndarray, cam: Camera, scale: float,
             sy = np.clip(map_y, 0, img.shape[0] - 1).astype(np.int32)
             luminance = img.sum(axis=2)[sy, sx]
             mask[outer & (luminance < 6)] = 0
-
     if source_mask is not None:
-        # Carry the photographer's exclusion polygons through the same map so
-        # masked pixels are invalid everywhere downstream: seam finding,
-        # exposure solve and blending all consume this mask.
         excluded = cv2.remap(source_mask.astype(np.uint8), map_x, map_y,
                              cv2.INTER_NEAREST,
                              borderMode=cv2.BORDER_CONSTANT, borderValue=0)
         mask[excluded > 0] = 0
+    return mask
+
+
+def warp_image(img: np.ndarray, cam: Camera, scale: float,
+               surface: str, theta_center: float | None = None,
+               source_mask: np.ndarray | None = None,
+               shift: Tuple[float, float] = (0.0, 0.0),
+               strip_rows: int = 512) -> WarpedImage:
+    if theta_center is None:
+        theta_center = camera_longitude(cam)
+    x0, y0, x1, y1 = _roi(cam, scale, surface, theta_center)
+    height = y1 - y0
+    if strip_rows and height > strip_rows * 2:
+        warped = np.zeros((height, x1 - x0, img.shape[2]), np.uint8)
+        mask = np.zeros((height, x1 - x0), np.uint8)
+        for top in range(y0, y1, strip_rows):
+            bottom = min(y1, top + strip_rows)
+            corner, map_x, map_y, valid = _warp_maps(
+                cam, scale, surface, theta_center, shift, rows=(top, bottom))
+            row = top - y0
+            count = map_x.shape[0]
+            warped[row:row + count] = cv2.remap(
+                img, map_x, map_y, cv2.INTER_LINEAR,
+                borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            mask[row:row + count] = _finalise_mask(
+                img, cam, map_x, map_y, valid, source_mask)
+        return WarpedImage(index=cam.index, corner=(x0, y0),
+                           image=warped, mask=mask)
+    corner, map_x, map_y, valid = _warp_maps(
+        cam, scale, surface, theta_center, shift)
+    warped = cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR,
+                       borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    mask = _finalise_mask(img, cam, map_x, map_y, valid, source_mask)
     return WarpedImage(index=cam.index, corner=corner, image=warped, mask=mask)
 
 
@@ -202,10 +222,18 @@ def warp_mask(cam: Camera, scale: float, surface: str,
 def _warp_maps(cam: Camera, scale: float, surface: str,
                theta_center: float | None = None,
                shift: Tuple[float, float] = (0.0, 0.0),
-               map_step: int | None = None):
+               map_step: int | None = None,
+               rows: Tuple[int, int] | None = None):
     if theta_center is None:
         theta_center = camera_longitude(cam)
     x0, y0, x1, y1 = _roi(cam, scale, surface, theta_center)
+    if rows is not None:
+        # Restrict the map to a horizontal strip.  Warping a strip at a time
+        # keeps the coordinate arrays in cache instead of writing tens of
+        # megabytes of float map to memory and reading it straight back.
+        y0, y1 = max(y0, rows[0]), min(y1, rows[1])
+        if y1 <= y0:
+            return (x0, y0), np.zeros((0, 0), np.float32), np.zeros((0, 0), np.float32), np.zeros((0, 0), bool)
     # A small panorama-space shift absorbs the translation a pole frame gets
     # from being tilted about the panohead arm rather than the nodal point.
     # Rotation alone cannot represent that, and it shows as a step in the

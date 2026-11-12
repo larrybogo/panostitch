@@ -101,7 +101,7 @@ The repository carries the built package:
 ```sh
 git clone https://github.com/larrybogo/Panostitch.git
 cd Panostitch
-sudo apt install ./dist/panostitch_1.0.54_all.deb
+sudo apt install ./dist/panostitch_1.0.55_all.deb
 ```
 
 Full instructions, dependencies and uninstall steps are in
