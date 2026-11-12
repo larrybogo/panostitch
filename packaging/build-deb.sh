@@ -61,7 +61,6 @@ Architecture: all
 Installed-Size: $SIZE
 Depends: python3 (>= 3.10), python3-numpy, python3-opencv, python3-matplotlib
 Maintainer: Panostitch <panostitch@users.noreply.github.com>
-Recommends: python3-scipy
 Description: 360 degree panorama stitcher for fisheye captures
  Aligns circular fisheye frames of a panohead capture, solves every camera
  against the rig, blends them into an exact 2:1 equirectangular panorama and

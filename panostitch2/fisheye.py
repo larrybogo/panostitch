@@ -151,15 +151,46 @@ def rays_to_pixels(rays: np.ndarray, focal: float,
                    fisheye_factor: float = -0.5,
                    size: Tuple[int, int] | None = None,
                    distortion: Tuple[float, float, float] = (0.0, 0.0, 0.0),
-                   crop_radius_px: float | None = None
+                   crop_radius_px: float | None = None,
+                   assume_unit: bool = False
                    ) -> Tuple[np.ndarray, np.ndarray]:
-    """Project unit camera rays into a circular-fisheye image."""
+    """Project unit camera rays into a circular-fisheye image.
+
+    With ``assume_unit`` the caller guarantees unit-length rays, which is always
+    true when the rays come from a rotation applied to raster directions.  For
+    an equisolid lens (k = -0.5) the radius is then computed from the ray's
+    transverse length directly, which removes both the normalisation pass and
+    the arccos/sin pair: r = 2f*sin(t/2) = 2f*s/sqrt(2(1+cos t)), and
+    cos t = sqrt(1 - s^2).  Composing the warp was spending most of its time in
+    exactly those calls.
+    """
+    source_dtype = np.asarray(rays).dtype
     vec = np.asarray(rays, dtype=np.float64).reshape(-1, 3)
-    norm = np.linalg.norm(vec, axis=1)
-    vec = vec / np.maximum(norm[:, None], 1e-12)
-    theta = np.arccos(np.clip(vec[:, 2], -1.0, 1.0))
-    ideal_radius = np.asarray(_projection_radius(
-        theta, focal, fisheye_factor), dtype=np.float64)
+    fast = bool(assume_unit)
+    if not fast:
+        norm = np.linalg.norm(vec, axis=1)
+        vec = vec / np.maximum(norm[:, None], 1e-12)
+    if fast and abs(float(fisheye_factor) + 0.5) < 1e-6:
+        x, y = vec[:, 0], vec[:, 1]
+        s = np.hypot(x, y)
+        cos_t = np.clip(vec[:, 2], -1.0, 1.0)
+        ideal_radius = np.empty_like(s)
+        # r = 2f sin(t/2) = 2f s / sqrt(2(1+cos t)).  The identity is exact for
+        # the whole hemisphere and well conditioned everywhere except within a
+        # few degrees of the antipode, where 1+cos t vanishes; there the
+        # arccos form is used instead, on that small subset only.
+        safe = cos_t > 0.05
+        ideal_radius[safe] = (2.0 * float(focal) * s[safe]
+                              / np.sqrt(2.0 * (1.0 + cos_t[safe])))
+        if not safe.all():
+            theta_else = np.arccos(cos_t[~safe])
+            ideal_radius[~safe] = _projection_radius(
+                theta_else, focal, fisheye_factor)
+        theta = None
+    else:
+        theta = np.arccos(np.clip(vec[:, 2], -1.0, 1.0))
+        ideal_radius = np.asarray(_projection_radius(
+            theta, focal, fisheye_factor), dtype=np.float64)
     if size is None:
         radius = float(np.max(ideal_radius))
     else:
