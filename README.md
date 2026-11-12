@@ -1,12 +1,11 @@
 # Panostitch
 
-> **Fork note — `panostitch2`.** This working copy is a separate build from the
-> original Panostitch 1.0.20 install at `/home/des/Panostitch`. The Python
-> package, console script and desktop launcher are named `panostitch2`, it
-> listens on port `8766`, and it keeps session/recovery state under
-> `~/.local/state/panostitch2`. Project files keep the `.panostitch` extension
-> and format so either build can open them. The original GitHub repository is
-> wired as the `upstream` git remote, not `origin`.
+> **Status — version 1.0.49.** Panostitch is installed from a Debian package
+> (`sudo apt install ./dist/panostitch_1.0.49_all.deb`); see
+> [docs/INSTALL.md](docs/INSTALL.md). It runs as a local web interface on port
+> 8765, moving to the next free port if that one is taken, and keeps its
+> sessions, masks and recovery state under `~/.local/state/panostitch2`.
+> Project files use the `.panostitch` extension.
 
 A panorama stitcher written in Python, built over my semester break in
 December 2025 as a learning project. Give it any number of unordered,
