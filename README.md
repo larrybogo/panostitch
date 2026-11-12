@@ -1,8 +1,9 @@
 # Panostitch
 
-A 360° panorama stitcher for Linux, built for circular-fisheye captures taken
-on a panohead. It solves the camera positions itself and produces an
-equirectangular image you can open in any 360° viewer.
+A 360° panorama stitcher for photographers who shoot panoramas properly: a
+DSLR or mirrorless body with a fisheye or wide-angle lens on a panohead,
+rather than a one-shot 360 camera. It is aimed at real-estate work and 360°
+virtual tours, where the quality of the result is the point.
 
 Current version: **1.0.49**.
 
@@ -21,6 +22,30 @@ machine, and no image ever leaves it.
 
 The screenshots in this README are of a terrace in southern Spain, shot as a
 six-frame ring with a zenith frame, two nadir frames and a floor patch.
+
+## Why stitch rather than use a one-shot 360 camera
+
+A consumer 360 camera carries several small sensors behind small lenses and
+stitches inside the device. A stitched capture carries the opposite set of
+compromises, and they are the ones that matter for professional work:
+
+- **Resolution.** Ten frames from a 24 MP body produce a panorama well past
+  100 MP. A pocket 360 camera produces a fraction of that, and it cannot be
+  recovered afterwards.
+- **Dynamic range.** Each frame can be bracketed on its own, so a window that
+  blows out on a consumer camera is simply another exposure here.
+- **Glass and sensor.** A prime fisheye on a full-frame body gathers far more
+  light than four tiny lenses, which shows in shadow noise, colour depth and
+  how clean the interior looks at dusk.
+- **Control before the stitch.** Manual exposure, focus and white balance, and
+  raw development, all happen before a single pixel is combined. Nothing is
+  fixed by the camera's own judgement.
+- **Seams at full resolution.** The join is computed from the photographs
+  themselves, not from a low-resolution internal preview, and the tripod can be
+  masked out and patched properly.
+
+The trade is effort: a tripod, a panohead, and a stitcher. That is what this
+is.
 
 ## How it works
 
