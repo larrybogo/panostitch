@@ -74,9 +74,9 @@ from the maintainer.
 
 ## Before pressing "publish"
 
-1. Add the final screenshots: workflow with frames loaded, a verified pair's
-   match lines, and the stitched panorama with the seam map. The interim image
-   is `assets/workflow.png`, cropped so no local folder path is visible.
+1. [x] Screenshots in place: the workflow with frames loaded, a verified
+   pair's match lines, and the stitched panorama with the seam map. None of
+   them shows a filesystem path, browser chrome or personal data.
 2. Decide on the third-party sample sets and the rollback tags.
 3. Confirm the property in the screenshots is acceptable to publish.
 4. Tag the release, e.g. `v1.0.49`, matching the package version.

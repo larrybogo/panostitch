@@ -6,7 +6,7 @@ equirectangular image you can open in any 360° viewer.
 
 Current version: **1.0.49**.
 
-![The workflow, with ten fisheye frames loaded](assets/workflow.png)
+![The workflow, with ten fisheye frames loaded](assets/workflow.jpg)
 
 ## What it is
 
@@ -44,6 +44,17 @@ The pipeline is deliberately plain and each stage can be inspected:
 
 Masks are supported throughout: anything you paint out never reaches matching,
 seams or the blend.
+
+![Match lines and numbered control points for a verified pair](assets/pair-overlay.jpg)
+
+Every pair can be inspected. Green points are the correspondences the solver
+kept, and the counts beside each pair are RANSAC inliers. The pair list here
+includes the closure pair 1–6, the one that ties the ring together.
+
+![The stitched panorama with the seam map shown](assets/stitch-map.jpg)
+
+The seam map is diagnostic only: it shows which frame owns each pixel and
+where the cuts run. It never alters the saved panorama.
 
 ## Speed
 
