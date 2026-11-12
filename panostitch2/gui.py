@@ -378,6 +378,7 @@ td:first-child { color:var(--muted); width:42%; }
         <label>Lens projection<select id="lensModel"><option value="circular_fisheye">Circular fisheye</option><option value="full_frame_fisheye">Full-frame fisheye</option><option value="rectilinear">Rectilinear</option></select></label>
         <label>Output surface<select id="surface"><option value="spherical">Spherical</option><option value="cylindrical">Cylindrical</option></select></label>
         <label>Patch editor<select id="patchEditor"><option value="">Detecting…</option></select></label>
+        <label>360 viewer<select id="viewerSelect"><option value="">Detecting…</option></select></label>
         <p class="settings-note">Which program opens a patch for retouching. The desktop default is usually an image viewer, so the list only offers editors that are installed.</p>
         <label>Detection resolution<select id="detectRes"><option value="0.8">Fast — 0.8 MP</option><option value="1.5" selected>Balanced — 1.5 MP</option><option value="2.0">Precision — 2 MP</option></select></label>
         <p class="settings-note">Higher settings fit the ring more tightly and take proportionally longer. The rafter and ceiling fixes do not depend on this.</p>
@@ -937,6 +938,7 @@ function projectSnapshot() {
       capture_layout: resolvedCaptureLayout(),
       work_megapix: Number($("detectRes").value) || 1.5,
       patch_editor: $("patchEditor").value || "photocraft",
+      viewer: $("viewerSelect") ? $("viewerSelect").value : "",
       ratio: projectNumber("ratio", 0.75),
       ransac_thresh_px: projectNumber("ransac", 3.0),
       min_inliers: Math.round(projectNumber("minInliers", 30)),
@@ -975,7 +977,28 @@ async function loadEditors() {
     $("patchEditor").innerHTML = '<option value="">Unavailable</option>';
   }
 }
+async function loadViewers() {
+  const select = $("viewerSelect");
+  if (!select) return;
+  try {
+    const response = await fetch("/api/viewers");
+    const data = await response.json();
+    const chosen = select.value
+      || (pendingProject && pendingProject.settings && pendingProject.settings.viewer) || "";
+    select.innerHTML = "";
+    (data.viewers || []).forEach(viewer => {
+      const option = document.createElement("option");
+      option.value = viewer.id;
+      option.textContent = viewer.name;
+      select.appendChild(option);
+    });
+    if (chosen && [...select.options].some(o => o.value === chosen)) select.value = chosen;
+  } catch (error) {
+    select.innerHTML = '<option value="">Unavailable</option>';
+  }
+}
 loadEditors();
+loadViewers();
 async function chooseProjectPath(mode) {
   const response = await fetch("/api/choose-project-path", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode, path: $("path").value})});
   const data = await response.json();
@@ -1001,6 +1024,9 @@ function setProjectSettings(settings) {
   $("detectRes").value = String(values.work_megapix ?? 1.5);
   if (values.patch_editor && $("patchEditor")) {
     $("patchEditor").value = values.patch_editor;
+  }
+  if (values.viewer && $("viewerSelect")) {
+    $("viewerSelect").value = values.viewer;
   }
   $("layoutHint").hidden = $("captureLayout").value !== "custom";
   $("ratio").value = values.ratio ?? 0.75;
@@ -2096,8 +2122,13 @@ async function postMaskCanvas() {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({index: maskState.index, png: data}),
     });
-    setStatus(`Mask saved for image ${maskState.index + 1} (${hidden.toFixed(1)}% hidden).`);
+    setStatus(`Mask saved for image ${maskState.index + 1} (${hidden.toFixed(1)}% hidden). `
+              + "Masks are applied when the panorama is stitched: press Stitch Image to see the change.");
     markStep(7);
+    // The stitched panorama is now out of date, so its step is pending again;
+    // otherwise the tick beside it implies the mask has already been applied.
+    markStep(4, false);
+    $("preview").disabled = false;
     refreshMaskBadges();
     return hidden;
   } catch (error) {
@@ -3394,31 +3425,113 @@ def _save_panorama_editor_overlay(panorama: np.ndarray,
         raise ValueError(f"Could not write panorama stitch map: {path}")
 
 
-def _open_in_sphereview(path: Path) -> str:
-    executable = shutil.which("flatpak")
-    if not executable:
-        return " SphereView requires Flatpak, but Flatpak is not on PATH."
+_SPHEREVIEW_FLATPAK_IDS = ("io.github.dynobo.sphereview",
+                           "com.github.dynobo.sphereview")
+
+# Viewers known to understand an equirectangular image.
+_KNOWN_VIEWERS = (
+    ("sphereview", "SphereView"),
+    ("fspviewer", "FSPViewer"),
+    ("panoviewer", "Panoviewer"),
+)
+
+
+def _flatpak_has(app_id: str) -> bool:
+    try:
+        result = subprocess.run(["flatpak", "info", app_id],
+                                capture_output=True, timeout=10, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def _detect_viewers() -> List[Dict[str, str]]:
+    """360 viewers this machine can actually launch.
+
+    Like the patch editor, the list comes from what is installed rather than
+    from the desktop's default handler: the default image viewer opens an
+    equirectangular image as a flat photograph.
+    """
+    found: List[Dict[str, str]] = []
+    for command, name in _KNOWN_VIEWERS:
+        path = shutil.which(command)
+        if path:
+            found.append({"id": f"native:{command}", "name": name,
+                          "command": path})
+    flatpak = shutil.which("flatpak")
+    if flatpak:
+        for app_id in _SPHEREVIEW_FLATPAK_IDS:
+            if _flatpak_has(app_id):
+                found.append({"id": f"flatpak:{app_id}",
+                              "name": "SphereView (Flatpak)",
+                              "command": flatpak})
+    if shutil.which("xdg-open"):
+        found.append({"id": "xdg-open",
+                      "name": "System image viewer (not 360-aware)",
+                      "command": "xdg-open"})
+    return found
+
+
+def _viewer_command(viewer_id: str, path: Path) -> tuple[str, list[str]] | None:
+    if viewer_id.startswith("flatpak:"):
+        app_id = viewer_id.split(":", 1)[1]
+        flatpak = shutil.which("flatpak")
+        if not flatpak or not _flatpak_has(app_id):
+            return None
+        try:
+            inside_home = path.is_relative_to(Path.home().resolve())
+        except AttributeError:  # pragma: no cover - Python < 3.9
+            inside_home = str(path).startswith(str(Path.home().resolve()))
+        access = (["--filesystem=home:ro"] if inside_home
+                  else ["--filesystem=/tmp:ro"])
+        return app_id, [flatpak, "run", *access, app_id, str(path)]
+    if viewer_id.startswith("native:"):
+        command = viewer_id.split(":", 1)[1]
+        found = shutil.which(command)
+        if not found:
+            return None
+        return command, [found, str(path)]
+    if viewer_id == "xdg-open":
+        found = shutil.which("xdg-open")
+        if not found:
+            return None
+        return "system viewer", [found, str(path)]
+    return None
+
+
+def _open_in_viewer(path: Path, viewer_id: str = "") -> str:
+    """Open the panorama in the chosen 360 viewer.
+
+    Whatever happens, the reason comes back to the interface: the earlier
+    version discarded the launcher's error output, so a machine with
+    SphereView installed differently simply appeared to do nothing.
+    """
     path = path.resolve()
-    command = [executable, "run", "--filesystem=/tmp:ro"]
-    home = Path.home().resolve()
+    chosen = _viewer_command(viewer_id, path) if viewer_id else None
+    if chosen is None:
+        for candidate in _detect_viewers():
+            chosen = _viewer_command(candidate["id"], path)
+            if chosen:
+                break
+    if chosen is None:
+        return (" No 360 viewer is available. Install SphereView, or choose a "
+                "viewer under Setup Camera.")
+    name, command = chosen
     try:
-        path.relative_to(home)
-    except ValueError:
-        pass
-    else:
-        command.append(f"--filesystem={path.parent}:ro")
-    command.extend(["io.github.dynobo.sphereview", str(path)])
-    try:
-        subprocess.Popen(
-            command,
-            start_new_session=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        process = subprocess.Popen(
+            command, start_new_session=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True)
     except OSError as exc:
-        return f" Could not open SphereView: {exc}."
-    return " Opened in SphereView."
+        return f" Could not open {name}: {exc}"
+    try:
+        _, error_text = process.communicate(timeout=4)
+    except subprocess.TimeoutExpired:
+        return f" Opened in {name}."
+    if process.returncode == 0:
+        return f" Opened in {name}."
+    detail = (error_text or "").strip().splitlines()
+    return f" {name} could not open the panorama: {detail[-1] if detail else 'it exited immediately'}"
 
 
 def _choose_folder(initial_path: str = "") -> Tuple[str | None, str | None]:
@@ -4904,6 +5017,10 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 self._send(json.dumps({"lines": _ui_log_tail()}).encode(),
                            "application/json")
                 return
+            if parsed.path == "/api/viewers":
+                self._send(json.dumps({"viewers": _detect_viewers()}).encode(),
+                           "application/json")
+                return
             if parsed.path == "/api/editors":
                 self._send(json.dumps({"editors": _detect_editors()}).encode(),
                            "application/json")
@@ -5098,10 +5215,11 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     panorama = state.get("panorama")
                     panorama_stage = state.get("panorama_stage")
                 if panorama_stage not in ("initial", "optimized") or not source_root or not panorama:
-                    self._send(json.dumps({"error": "Create a panorama before opening SphereView."}).encode(),
+                    self._send(json.dumps({"error": "Create a panorama before opening it in a viewer."}).encode(),
                                "application/json", 400)
                     return
-                message = _open_in_sphereview(Path(source_root) / panorama)
+                viewer_id = str(payload.get("viewer") or "").strip()
+                message = _open_in_viewer(Path(source_root) / panorama, viewer_id)
                 self._send(json.dumps({"ok": True, "message": message.strip()}).encode(),
                            "application/json")
                 return

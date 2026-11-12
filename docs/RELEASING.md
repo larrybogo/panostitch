@@ -21,6 +21,13 @@ sudo apt install --allow-downgrades ./dist/panostitch_<previous>_all.deb
 The build script prunes anything older than the last two automatically, so the
 rule enforces itself rather than depending on anyone remembering it.
 
+## The pinned fallback
+
+`dist/.fallback` names a version that must stay available even after it stops
+being the previous release. It is used when a known-good build should outlive
+the usual rotation — for example the release that was verified on the machine
+before a risky change. The build script never removes the pinned package.
+
 ## Cutting a release
 
 1. **Bump the version** in `panostitch2/__init__.py` and

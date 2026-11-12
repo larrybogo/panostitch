@@ -126,9 +126,18 @@ dpkg-deb --root-owner-group --build "$PKG" "$OUT/${NAME}_${VERSION}_all.deb" >/d
 # rather than left to be tidied up later: a rule that depends on someone
 # remembering it is not a rule.  Read line by line: the checkout path contains
 # a space, so word splitting on ls output would be a bug.
+# A "pinned fallback" may also be named in $OUT/.fallback: a version that is
+# known good and stays available even when it is no longer the previous
+# release.  Everything else older than the newest two is removed.
+PINNED=""
+[ -f "$OUT/.fallback" ] && PINNED=$(tr -d '\r\n' < "$OUT/.fallback")
+TOTAL=$(ls -1 "$OUT"/${NAME}_*_all.deb 2>/dev/null | wc -l)
 ls -1 "$OUT"/${NAME}_*_all.deb 2>/dev/null | sort -V | head -n -2 \
     | while IFS= read -r stale; do
-        echo "Removed old package: $(basename "$stale") (the last two are kept)"
+        case "$(basename "$stale")" in
+            *"_${PINNED}_"*) continue ;;
+        esac
+        echo "Removed old package: $(basename "$stale") (the last two are kept, plus any pinned fallback)"
         rm -f "$stale"
       done
 

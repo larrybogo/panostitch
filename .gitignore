@@ -17,4 +17,5 @@ venv/
 .cache/
 dist/*
 !dist/panostitch_*_all.deb
+!dist/.fallback
 build/
