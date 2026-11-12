@@ -7,6 +7,11 @@ from dataclasses import dataclass
 class StitchConfig:
     detector: str = "sift"
     max_features: int = 6000
+    # 0 = use every core the machine has.  Kept as a setting because the right
+    # answer depends on the computer: a two-core laptop should give everything
+    # to the stitch, while an eight-core desktop may want to leave a core free
+    # so the desktop stays responsive during a long render.
+    cpu_threads: int = 0
     work_megapix: float = 2.0
 
     # Lens metadata supplied by the project setup UI.  The current camera

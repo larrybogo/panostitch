@@ -380,6 +380,7 @@ td:first-child { color:var(--muted); width:42%; }
         <label>Patch editor<select id="patchEditor"><option value="">Detecting…</option></select></label>
         <label>360 viewer<select id="viewerSelect"><option value="">Detecting…</option></select></label>
         <p class="settings-note">Which program opens a patch for retouching. The desktop default is usually an image viewer, so the list only offers editors that are installed.</p>
+        <label>CPU threads<select id="cpuThreads"><option value="0">Automatic — all cores</option><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="6">6</option><option value="8">8</option></select></label>
         <label>Detection resolution<select id="detectRes"><option value="0.8">Fast — 0.8 MP</option><option value="1.5" selected>Balanced — 1.5 MP</option><option value="2.0">Precision — 2 MP</option></select></label>
         <p class="settings-note">Higher settings fit the ring more tightly and take proportionally longer. The rafter and ceiling fixes do not depend on this.</p>
         <label>Capture layout<select id="captureLayout"><option value="auto">Automatic — infer from the image count</option><option value="ring6_zenith_nadir">Panohead ring — 6 around, then zenith, nadir pair, floor patch</option><option value="custom">Unconstrained — no ring assumptions (other rigs)</option></select></label>
@@ -937,6 +938,7 @@ function projectSnapshot() {
       surface: $("surface").value,
       capture_layout: resolvedCaptureLayout(),
       work_megapix: Number($("detectRes").value) || 1.5,
+      cpu_threads: Number($("cpuThreads") ? $("cpuThreads").value : 0),
       patch_editor: $("patchEditor").value || "photocraft",
       viewer: $("viewerSelect") ? $("viewerSelect").value : "",
       ratio: projectNumber("ratio", 0.75),
@@ -1022,6 +1024,7 @@ function setProjectSettings(settings) {
   $("surface").value = values.surface || "spherical";
   $("captureLayout").value = values.capture_layout || "auto";
   $("detectRes").value = String(values.work_megapix ?? 1.5);
+  if ($("cpuThreads")) $("cpuThreads").value = String(values.cpu_threads ?? 0);
   if (values.patch_editor && $("patchEditor")) {
     $("patchEditor").value = values.patch_editor;
   }
@@ -3307,8 +3310,28 @@ def _flag(settings: Dict[str, Any], name: str, default: bool) -> bool:
     return bool(value)
 
 
+def _resolve_threads(value: Any) -> int:
+    """Threads for OpenCV, from the setting: 0 means every available core."""
+    import os as _os
+    try:
+        requested = int(value)
+    except (TypeError, ValueError):
+        requested = 0
+    available = _os.cpu_count() or 1
+    if requested <= 0:
+        return max(1, available)
+    return max(1, min(requested, available))
+
+
+def _apply_threads(value: Any) -> int:
+    count = _resolve_threads(value)
+    cv2.setNumThreads(count)
+    return count
+
+
 def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
     return StitchConfig(
+        cpu_threads=_resolve_threads(settings.get("cpu_threads", 0)),
         # Keep feature detection bounded, but give the difficult sofa/planter
         # and roof overlaps enough reliable points for a dense
         # control-point solve. Composition remains at the selected preview or
@@ -4266,6 +4289,7 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
         _raise_if_cancelled(cancel)
         source_images = _save_source_previews(files, images, out_dir)
         cfg = _build_config(settings, out_dir)
+        _apply_threads(getattr(cfg, "cpu_threads", 0))
         normalized_manual = _normalize_manual_points(manual_points)
         _set_progress(state, lock, 14,
                       f"Loaded {len(images)} images. Detecting features…",
@@ -4524,6 +4548,7 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                 image_dir, state, lock, set(excluded_images), image_order,
                 progress_start=2, progress_end=10, cancel=cancel)
         cfg = _build_config(settings, out_dir)
+        _apply_threads(getattr(cfg, "cpu_threads", 0))
         # This button is for interactive inspection. Match the sharp,
         # responsive initial panorama; reserve full-resolution composition
         # for an explicit export path rather than blocking the GUI here.
@@ -4948,8 +4973,8 @@ def _reap_older_instances(host: str, first: int, last: int) -> int:
 def launch(host: str = "127.0.0.1", port: int = 8765,
            initial_path: str = "", open_browser: bool = True,
            allow_multiple: bool = False) -> None:
-    # Keep interactive alignment from monopolizing the desktop CPU.
-    cv2.setNumThreads(2)
+    # Use the machine's cores; the setting can lower this per run.
+    _apply_threads(0)
     _prune_sessions()
     # A checkpoint from an earlier session is offered, not restored: rendering
     # it at startup made steps look completed that the user had not done in
