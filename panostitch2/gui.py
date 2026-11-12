@@ -531,7 +531,7 @@ td:first-child { color:var(--muted); width:42%; }
       <label class="check-label"><input id="maskShow" type="checkbox" checked> Show mask</label>
       <button id="maskInvert">Invert mask</button>
       <button id="maskClear">Clear mask</button>
-      <button id="maskOptimize" style="background:#536783;color:var(--text);">Save &amp; re-optimise</button>
+      <button id="maskOptimize" style="background:#536783;color:var(--text);">Save &amp; re-stitch</button>
       <p class="settings-note" id="maskReadout">Hidden: 0.0%</p>
       <p class="settings-note">Saved automatically when you release the brush.</p>
     </div>
@@ -2367,8 +2367,18 @@ $("maskFill").onclick = () => {
 $("maskOptimize").onclick = async () => {
   await saveMask(false);
   $("maskEditor").hidden = true;
-  setStatus("Masks saved. Re-optimising the panorama…");
-  $("run").click();
+  // Stitching is what applies a mask: it reads the mask files when it warps,
+  // finds seams and blends.  Re-aligning first would be slower and would not
+  // change the result, so this goes straight to the stitch.  If there is no
+  // panorama yet, aligning is the only sensible action.
+  markStep(4, false);
+  if ($("preview").disabled) {
+    setStatus("Masks saved. Aligning again, because there is no panorama to re-stitch yet…");
+    $("run").click();
+    return;
+  }
+  setStatus("Masks saved. Re-stitching the panorama…");
+  $("preview").click();
 };
 
 
