@@ -94,53 +94,70 @@ class Dinic:
         return seen
 
 
-class PyMaxflowSolver:
-    """C++ Boykov-Kolmogorov solver, with the same interface as Dinic.
+class ScipySolver:
+    """C implementation from scipy, with the same interface as Dinic.
 
-    The Python implementation is correct but its breadth-first search and
-    blocking-flow passes dominate a stitch: at 22 MP they were 66 seconds of an
-    85-second seam stage.  This backend does the same work in C++.  It is used
-    when PyMaxflow is importable and falls back to Dinic otherwise.
+    Chosen over PyMaxflow deliberately: scipy is BSD-3, is packaged in every
+    distribution this project targets, and does the same work in C.  PyMaxflow
+    is GPL-3, which would have made the combined program GPL, and it is not
+    packaged, so a .deb could not have relied on it.
+
+    Capacities are scaled to integers because scipy's implementation is an
+    integer one; the quantisation (1/256 of a cost unit) is far below the
+    differences the cut is choosing between.
     """
 
-    def __init__(self, n_nodes: int):
-        import maxflow as _maxflow
+    SCALE = 256.0
+    INF = 1_000_000
 
-        self._maxflow = _maxflow
+    def __init__(self, n_nodes: int):
         self.n = n_nodes
-        self.g = _maxflow.GraphFloat()
-        self.ids = self.g.add_nodes(n_nodes)
-        self._s = None
-        self._t = None
+        self._u: list = []
+        self._v: list = []
+        self._c: list = []
+        self._reach = np.zeros(n_nodes, dtype=bool)
 
     def add_edge(self, u: int, v: int, cap: float, rcap: float = 0.0) -> None:
-        self.g.add_edge(int(u), int(v), float(cap), float(rcap))
+        self._u.append(int(u)); self._v.append(int(v))
+        self._c.append(float(cap))
+        self._u.append(int(v)); self._v.append(int(u))
+        self._c.append(float(rcap))
 
     def add_edges_batch(self, u, v, cap) -> None:
-        """Add many symmetric edges in one call."""
-        self.g.add_edges(np.asarray(u, dtype=np.int32),
-                         np.asarray(v, dtype=np.int32),
-                         np.asarray(cap, dtype=np.float64),
-                         np.asarray(cap, dtype=np.float64))
+        u = np.asarray(u, dtype=np.int64); v = np.asarray(v, dtype=np.int64)
+        c = np.asarray(cap, dtype=np.float64)
+        self._u.extend(u.tolist()); self._v.extend(v.tolist()); self._c.extend(c.tolist())
+        self._u.extend(v.tolist()); self._v.extend(u.tolist()); self._c.extend(c.tolist())
 
     def max_flow(self, s: int, t: int) -> float:
-        self._s, self._t = int(s), int(t)
-        # add_tedge, not mark_node: the latter only applies to grid graphs and
-        # segfaults otherwise.
-        self.g.add_tedge(self._s, float("inf"), 0.0)
-        self.g.add_tedge(self._t, 0.0, float("inf"))
-        return float(self.g.maxflow())
+        from scipy.sparse import csr_matrix
+        from scipy.sparse.csgraph import breadth_first_order, maximum_flow
+
+        caps = np.clip(np.asarray(self._c, dtype=np.float64) * self.SCALE,
+                       0.0, float(self.INF)).astype(np.int32)
+        graph = csr_matrix((caps, (self._u, self._v)), shape=(self.n, self.n))
+        result = maximum_flow(graph, int(s), int(t))
+        residual = (graph - result.flow).tocsr()
+        # Source side of the cut: nodes reachable from the source over residual
+        # capacity.  The traversal is done by scipy in C; an earlier Python
+        # loop here was slower than the flow itself.
+        residual.data = (residual.data > 0).astype(np.int8)
+        residual.eliminate_zeros()
+        order = breadth_first_order(residual, int(s), directed=True,
+                                    return_predecessors=False)
+        reach = np.zeros(self.n, dtype=bool)
+        reach[order] = True
+        self._reach = reach
+        return float(result.flow_value) / self.SCALE
 
     def source_side(self, s: int) -> np.ndarray:
-        # get_segment returns 0 for the source side and 1 for the sink side.
-        get = self.g.get_segment
-        return np.fromiter((get(i) == 0 for i in range(self.n)), dtype=bool,
-                           count=self.n)
+        return self._reach
 
 
 def solver(n_nodes: int):
-    """Return the fastest available max-flow solver."""
+    """Return the fastest permissively licensed max-flow solver available."""
     try:
-        return PyMaxflowSolver(n_nodes)
+        import scipy  # noqa: F401
+        return ScipySolver(n_nodes)
     except Exception:
         return Dinic(n_nodes)
