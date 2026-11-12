@@ -1001,8 +1001,20 @@ async function loadViewers() {
     select.innerHTML = '<option value="">Unavailable</option>';
   }
 }
+async function loadSystemInfo() {
+  const option = $("outputRes") ? $("outputRes").querySelector('option[value="full"]') : null;
+  if (!option) return;
+  try {
+    const data = await (await fetch("/api/system")).json();
+    if (!data.available_gb) return;
+    option.textContent = data.full_gb > data.available_gb
+      ? `Full resolution — about 112 MP, needs ${data.full_gb} GB, machine has ${data.available_gb} GB free`
+      : `Full resolution — about 112 MP, needs ${data.full_gb} GB`;
+  } catch (error) { /* leave the plain label */ }
+}
 loadEditors();
 loadViewers();
+loadSystemInfo();
 async function chooseProjectPath(mode) {
   const response = await fetch("/api/choose-project-path", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode, path: $("path").value})});
   const data = await response.json();
@@ -3344,28 +3356,35 @@ def _available_memory_bytes() -> int:
 
 
 def _safe_compose_megapix(image_count: int, wanted: float) -> tuple[float, str]:
-    """Largest composition scale that plausibly fits in memory.
+    """Largest composition scale that fits in the memory this machine has.
 
-    A full-resolution stitch of ten frames is about 112 MP, and the blending
-    holds several full-frame buffers at once.  Rather than letting a machine
-    with less memory die part-way through, the scale is reduced to something
-    that should fit and the caller is told so.
+    Measured rather than guessed: a full-resolution attempt at 112 MP on an
+    8 GB machine reached 7.4 GB of RAM and 8.8 GB of swap before it stopped
+    making progress, which implies about 145 bytes of working set per panorama
+    pixel -- warped frames, blend pyramids and the result all live at once.
+    Stitching should never put a machine into swap, so the scale is reduced to
+    fit and the caller is told what happened and why.
     """
     if wanted <= 0:
         return wanted, ""
     available = _available_memory_bytes()
     if not available:
         return wanted, ""
-    budget = available * 0.55
-    # Roughly: panorama area ~ image_count * scale, and about six bytes per
-    # panorama pixel across warps, pyramids and the result.
-    bytes_per_frame_mp = 6 * 1e6 * max(1, image_count) * 0.55
-    limit = budget / bytes_per_frame_mp
-    if wanted <= limit:
+    bytes_per_panorama_pixel = 145.0
+    fill = 0.55                      # panorama area per frame, times frames
+    budget = available * 0.60
+    limit_mp = budget / (bytes_per_panorama_pixel * fill * max(1, image_count)
+                         * 1e6)
+    if wanted <= limit_mp:
         return wanted, ""
-    capped = max(0.6, round(limit, 1))
-    return capped, (f"Full resolution needs more memory than is free; "
-                    f"rendering at {capped:g} MP per frame instead.")
+    capped = max(0.6, round(limit_mp, 1))
+    panorama_mp = capped * fill * max(1, image_count)
+    needed = (wanted * 1e6 * fill * image_count
+              * bytes_per_panorama_pixel / 1e9)
+    return capped, (f"This machine has {available / 1e9:.1f} GB free. Full "
+                    f"resolution would need about {needed:.0f} GB of working "
+                    f"memory and would push the machine into swap, so the "
+                    f"stitch is running at {panorama_mp:.0f} MP instead.")
 
 
 def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
@@ -5104,6 +5123,13 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             if parsed.path == "/api/ui-log":
                 self._send(json.dumps({"lines": _ui_log_tail()}).encode(),
                            "application/json")
+                return
+            if parsed.path == "/api/system":
+                available = _available_memory_bytes()
+                self._send(json.dumps({
+                    "available_gb": round(available / 1e9, 1),
+                    "full_gb": round(20.3 * 1e6 * 0.55 * 10 * 145.0 / 1e9, 1),
+                }).encode(), "application/json")
                 return
             if parsed.path == "/api/viewers":
                 self._send(json.dumps({"viewers": _detect_viewers()}).encode(),
