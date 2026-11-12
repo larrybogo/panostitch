@@ -27,6 +27,10 @@ material, but I had the LLM organize it into sections and fix my grammar,
 so the wording you are reading has been cleaned up rather than written
 cold.
 
+## Install
+
+Debian package and instructions: [docs/INSTALL.md](docs/INSTALL.md).
+
 ## Project goal
 
 The current goal is a dependable 360-degree workflow for photographs made on
