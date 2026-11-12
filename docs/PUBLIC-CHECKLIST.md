@@ -55,7 +55,7 @@ from the maintainer.
 
 - [x] **One project only.** The earlier Rust prototype branch was deleted and
       its objects purged; the default branch holds this version.
-- [x] **The package is committed** at `dist/panostitch_1.0.49_all.deb`, so a
+- [x] **The package is committed** at the package in `dist/`, so a
       Debian machine can install without building.
 - [x] **Install instructions** in `docs/INSTALL.md`, linked from the README.
 - [ ] **Decide on the two rollback tags** (`pre-ui-overhaul`,
@@ -81,4 +81,4 @@ from the maintainer.
    them shows a filesystem path, browser chrome or personal data.
 2. Decide on the third-party sample sets and the rollback tags.
 3. Confirm the property in the screenshots is acceptable to publish.
-4. Tag the release, e.g. `v1.0.49`, matching the package version.
+4. Tag the release with the version in `panostitch2/__init__.py`.

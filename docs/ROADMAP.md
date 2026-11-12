@@ -5,7 +5,7 @@ not by how interesting the work is. Everything is Linux-only by intent.
 
 ## Where it stands
 
-Panostitch 1.0.49 stitches a six-frame ring with a zenith, a nadir pair and a
+The current release stitches a six-frame ring with a zenith, a nadir pair and a
 floor patch, from one specific lens (7.5 mm circular fisheye on a Sony body).
 On the ten-frame terrace set it aligns in about 1 min 40 s and stitches in
 about 3 min on a two-core laptop, and the ring closes in every run.
@@ -61,7 +61,7 @@ ring"* is worth more than a wrong panorama and a bug report.
 
 | target | work | notes |
 |---|---|---|
-| **GitHub Release for 1.0.49** | tag and attach the `.deb` | half an hour, do it first |
+| **A GitHub Release for the current version** | tag and attach the `.deb` | half an hour, do it first |
 | **matplotlib optional** | it is only used for diagnostics, yet pulls ~40 MB and prints warnings at every launch | an hour |
 | **Fedora RPM** (COPR) | spec file | a day |
 | **Arch PKGBUILD** (AUR) | depends `python-numpy python-opencv` | a day |
@@ -89,7 +89,7 @@ ring"* is worth more than a wrong panorama and a bug report.
 ## Recommended order
 
 1. Nadir accuracy.
-2. Thread count, matplotlib optional, tag and release 1.0.49.
+2. Thread count, matplotlib optional, tag and publish the current release.
 3. Proxy render for live editing; stop the solve re-matching.
 4. Lens table, capture plan, generalisation, synthetic validation.
 5. pywebview window.
