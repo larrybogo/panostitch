@@ -5,7 +5,7 @@ from typing import Dict, List
 import cv2
 import numpy as np
 
-from .maxflow import Dinic
+from .maxflow import solver
 from .project import WarpedImage
 
 # Weight of the structure term in the cut cost.  Cutting through a strong
@@ -132,7 +132,7 @@ def _cut_once(nodes: np.ndarray, src_anchor: np.ndarray,
     node_id = np.full((H, W), -1, np.int64)
     node_id[nodes] = np.arange(n_nodes)
     S, T = n_nodes, n_nodes + 1
-    g = Dinic(n_nodes + 2)
+    g = solver(n_nodes + 2)
 
     is_src = np.zeros(n_nodes, bool)
     is_snk = np.zeros(n_nodes, bool)
@@ -153,8 +153,11 @@ def _cut_once(nodes: np.ndarray, src_anchor: np.ndarray,
             p, q = (slice(None), slice(0, W - 1)), (slice(None), slice(1, W))
         pair = nodes[p] & nodes[q]
         wgt = diff[p][pair] + diff[q][pair] + _EPS_CAP
-        for u, v, c in zip(node_id[p][pair], node_id[q][pair], wgt):
-            g.add_edge(int(u), int(v), float(c), rcap=float(c))
+        if hasattr(g, "add_edges_batch"):
+            g.add_edges_batch(node_id[p][pair], node_id[q][pair], wgt)
+        else:
+            for u, v, c in zip(node_id[p][pair], node_id[q][pair], wgt):
+                g.add_edge(int(u), int(v), float(c), rcap=float(c))
 
     if not is_src.any():
         return np.zeros_like(nodes)

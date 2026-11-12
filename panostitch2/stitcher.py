@@ -22,6 +22,7 @@ from .diagnostics import (StageTimer, save_band_images, save_camera_layout,
 from .gain_compensate import apply_gain, compute_gains
 from .masks import build_masks, resize_mask
 from .match_graph import PanoramaTopology, build_topology
+from .offsets import estimate_offsets
 from .matcher import PairMatch, candidate_pairs, match_all_pairs
 from .multiband_blend import blend
 from .project import (WarpedImage, scaled_camera, unwrap_longitudes,
@@ -396,6 +397,15 @@ class PanoStitcher:
 
         theta_c = unwrap_longitudes(
             cameras, topo.tree_edges, topo.reference, cfg.capture_layout)
+        # Frames that are not on the ring can be translated as well as
+        # rotated.  Measure how far each is out in panorama space, so the
+        # warp can put it where its neighbours expect it.
+        patch_start = 9 if cfg.capture_layout == "ring6_zenith_nadir" else len(cameras)
+        pole_offsets = estimate_offsets(
+            cameras, topo, scale_full, cfg.surface,
+            theta_c.get(topo.reference, 0.0),
+            [index for index in cameras if index >= 6])
+
 
         def build_seam_warps():
             warps: List[WarpedImage] = []
@@ -407,11 +417,13 @@ class PanoStitcher:
                 small = cv2.resize(img, None, fx=sf, fy=sf,
                                    interpolation=cv2.INTER_AREA) if sf < 1 else img
                 cam_s = scaled_camera(cameras[idx], small.shape[1] / w)
+                offset = pole_offsets.get(idx, (0.0, 0.0))
                 warps.append(warp_image(
                     small, cam_s, scale_full * sf, cfg.surface, theta_c[idx],
                     source_mask=(resize_mask(
                         mask_arrays[idx], (small.shape[1], small.shape[0]))
-                        if idx in mask_arrays else None)))
+                        if idx in mask_arrays else None),
+                    shift=(offset[0] * sf, offset[1] * sf)))
                 if cfg.vignetting_correction and cfg.lens_model == "circular_fisheye":
                     _, radius = warp_radius_map(cam_s, scale_full * sf,
                                                 cfg.surface, theta_c[idx])
@@ -480,11 +492,13 @@ class PanoStitcher:
                 if not comp_warps:
                     compose_factor = cf
                 cam_c = scaled_camera(cameras[idx], big.shape[1] / w)
+                offset = pole_offsets.get(idx, (0.0, 0.0))
                 wi = warp_image(
                     big, cam_c, scale_full * cf, cfg.surface, theta_c[idx],
                     source_mask=(resize_mask(
                         mask_arrays[idx], (big.shape[1], big.shape[0]))
-                        if idx in mask_arrays else None))
+                        if idx in mask_arrays else None),
+                    shift=(offset[0] * cf, offset[1] * cf))
                 raw_comp_warps.append(dataclasses.replace(
                     wi, image=wi.image.copy(), mask=wi.mask.copy()))
                 wi.image = apply_gain(wi.image, gains[wi.index])

@@ -134,9 +134,10 @@ def _roi(cam: Camera, scale: float, surface: str,
 
 def warp_image(img: np.ndarray, cam: Camera, scale: float,
                surface: str, theta_center: float | None = None,
-               source_mask: np.ndarray | None = None) -> WarpedImage:
+               source_mask: np.ndarray | None = None,
+               shift: Tuple[float, float] = (0.0, 0.0)) -> WarpedImage:
     corner, map_x, map_y, valid = _warp_maps(
-        cam, scale, surface, theta_center)
+        cam, scale, surface, theta_center, shift)
     warped = cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR,
                        borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     ones = np.full(img.shape[:2], 255, np.uint8)
@@ -199,13 +200,18 @@ def warp_mask(cam: Camera, scale: float, surface: str,
 
 
 def _warp_maps(cam: Camera, scale: float, surface: str,
-               theta_center: float | None = None):
+               theta_center: float | None = None,
+               shift: Tuple[float, float] = (0.0, 0.0)):
     if theta_center is None:
         theta_center = camera_longitude(cam)
     x0, y0, x1, y1 = _roi(cam, scale, surface, theta_center)
+    # A small panorama-space shift absorbs the translation a pole frame gets
+    # from being tilted about the panohead arm rather than the nodal point.
+    # Rotation alone cannot represent that, and it shows as a step in the
+    # floor tiles where two frames meet.
     us, vs = np.meshgrid(
-        np.arange(x0, x1, dtype=np.float64),
-        np.arange(y0, y1, dtype=np.float64),
+        np.arange(x0, x1, dtype=np.float64) - float(shift[0]),
+        np.arange(y0, y1, dtype=np.float64) - float(shift[1]),
     )
     d = _rays_from_uv(us, vs, scale, surface)
 
