@@ -115,6 +115,10 @@ Full instructions, dependencies and uninstall steps are in
 - The interface is a browser page; there is no native window yet.
 - Large panoramas are limited by memory, not by disk.
 
+## Roadmap
+
+What is planned and why: [docs/ROADMAP.md](docs/ROADMAP.md).
+
 ## Licence
 
 MIT. This is derived work: the original Panostitch was written by Adarsh
