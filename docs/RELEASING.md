@@ -28,10 +28,18 @@ being the previous release. It is used when a known-good build should outlive
 the usual rotation — for example the release that was verified on the machine
 before a risky change. The build script never removes the pinned package.
 
+## Keep the README current
+
+Every release updates the README: the stated version, and the speed table with
+fresh measurements from that build. A README quoting an old version or old
+timings is worse than no README, because it describes a program that no longer
+exists. The version and package references are enforced by tests; the timings
+are not, so they are a checklist item rather than an assumption.
+
 ## Cutting a release
 
 1. **Bump the version** in `panostitch2/__init__.py` and
-   `desktop/start-panostitch2.sh`.
+   `desktop/start-panostitch2.sh`, and in the README's "Current version" line.
 2. **Run the checks**: `pytest`, `ruff check`, and the page check
    (`tools/ui_check.py`).
 3. **Build**: `./packaging/build-deb.sh`. This writes
@@ -45,7 +53,8 @@ before a risky change. The build script never removes the pinned package.
 5. **Commit both packages** — the new one and the previous one — with the
    version bump and any code changes.
 6. **Push** to `main`, `panostitch2` and `master`.
-7. **Verify from a clone**: the repository should contain the package, and its
+7. **Update the README speed table** with measurements from this build.
+8. **Verify from a clone**: the repository should contain the package, and its
    checksum should match the one just built.
 
 ## What must be stated in the release notes

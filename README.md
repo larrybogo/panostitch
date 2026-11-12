@@ -83,16 +83,24 @@ where the cuts run. It never alters the saved panorama.
 
 ## Speed
 
-Measured on the ten-frame terrace set on a two-core laptop, with the default
-1.5 MP detection:
+Measured on the ten-frame terrace set, 1.5 MP detection, preview output:
 
-| stage | time |
-|---|---|
-| align (detect, match, solve) | about 1 min 40 s |
-| stitch (warp, seam, blend) | about 3 min |
+| stage | two-core laptop | notes |
+|---|---|---|
+| align (detect, match, solve) | 1 min 15 s – 1 min 40 s | 20 pairs verified including the ring closure |
+| stitch (warp, seam, blend) | 2 min 30 s – 3 min | of which seam finding is a few seconds |
+| full-resolution stitch | tens of minutes | about 112 MP; needs several GB of memory |
 
 Alignment is separate from stitching on purpose: you see whether the cameras
-solved before committing to the slow step, so you can stop early if the cameras did not solve.
+solved before committing to the slow step, so you can stop early if the cameras
+did not solve.
+
+Output size is a choice in **Setup Camera**. Preview composes at about 6 MP and
+is meant for judging the result; Full resolution composes the capture at its
+native size, which is what Save writes.
+
+These figures are re-measured and updated with each release. If they are stale,
+the release was not finished.
 
 ## Installing
 
