@@ -3,6 +3,9 @@ from __future__ import annotations
 import copy
 import dataclasses
 import itertools
+import multiprocessing
+import tempfile
+import shutil
 import math
 import os
 from pathlib import Path
@@ -247,6 +250,110 @@ def pano_probe_shape(warps) -> tuple:
     return (y1 - y0, x1 - x0)
 
 
+# Shared with forked warp workers.  Set in the parent immediately before the
+# pool is created, so children inherit the arrays copy-on-write.
+_WARP_CONTEXT: dict = {}
+
+
+def _physical_cores() -> int:
+    """Count real cores, not hyperthreads.
+
+    Warping is memory-bandwidth-bound, so extra logical CPUs of a hyperthreaded
+    pair add little; using the physical count avoids spawning workers that
+    compete for the same bandwidth and RAM.
+    """
+    try:
+        pairs = set()
+        base = "/sys/devices/system/cpu"
+        for entry in os.listdir(base):
+            if not entry.startswith("cpu") or not entry[3:].isdigit():
+                continue
+            topo = os.path.join(base, entry, "topology")
+            try:
+                with open(os.path.join(topo, "physical_package_id")) as handle:
+                    package = handle.read().strip()
+                with open(os.path.join(topo, "core_id")) as handle:
+                    core = handle.read().strip()
+            except OSError:
+                continue
+            pairs.add((package, core))
+        return max(1, len(pairs))
+    except OSError:
+        return max(1, os.cpu_count() or 1)
+
+
+def _warp_task(idx: int):
+    context = _WARP_CONTEXT
+    img = context["images"][idx]
+    cameras = context["cameras"]
+    cfg = context["cfg"]
+    scale_full = context["scale_full"]
+    theta_c = context["theta_c"]
+    offsets = context["pole_offsets"]
+    mask_arrays = context["mask_arrays"]
+
+    h, w = img.shape[:2]
+    factor = 1.0
+    if cfg.compose_megapix > 0:
+        factor = min(1.0, math.sqrt(cfg.compose_megapix * 1e6 / (w * h)))
+    big = (cv2.resize(img, None, fx=factor, fy=factor,
+                      interpolation=cv2.INTER_AREA) if factor < 1 else img)
+    camera = scaled_camera(cameras[idx], big.shape[1] / w)
+    offset = offsets.get(idx, (0.0, 0.0))
+    warped = warp_image(
+        big, camera, scale_full * factor, cfg.surface, theta_c[idx],
+        source_mask=(resize_mask(mask_arrays[idx],
+                                 (big.shape[1], big.shape[0]))
+                     if idx in mask_arrays else None),
+        shift=(offset[0] * factor, offset[1] * factor))
+    folder = context["folder"]
+    np.save(os.path.join(folder, f"image_{idx}.npy"), warped.image)
+    np.save(os.path.join(folder, f"mask_{idx}.npy"), warped.mask)
+    return idx, factor, tuple(warped.corner)
+
+
+def _warp_in_processes(indices, images, cameras, cfg, scale_full, theta_c,
+                       pole_offsets, mask_arrays, workers):
+    """Warp frames in parallel using forked workers.
+
+    Each worker writes its result into /dev/shm and the parent maps it back, so
+    no large array is ever pickled.  Returns the same (factor, WarpedImage)
+    pairs the serial path produces, or an empty list if parallelism is not
+    available on this platform.
+    """
+    global _WARP_CONTEXT
+    try:
+        context = multiprocessing.get_context("fork")
+    except ValueError:
+        return []
+    folder = tempfile.mkdtemp(prefix="panostitch-warps-", dir="/dev/shm")
+    _WARP_CONTEXT = {
+        "images": images, "cameras": cameras, "cfg": cfg,
+        "scale_full": scale_full, "theta_c": theta_c,
+        "pole_offsets": pole_offsets, "mask_arrays": mask_arrays,
+        "folder": folder,
+    }
+    try:
+        with context.Pool(processes=workers) as pool:
+            done = pool.map(_warp_task, list(indices))
+        results = []
+        for idx, factor, corner in done:
+            image = np.load(os.path.join(folder, f"image_{idx}.npy"),
+                            mmap_mode="r")
+            mask = np.load(os.path.join(folder, f"mask_{idx}.npy"),
+                           mmap_mode="r")
+            results.append((factor, WarpedImage(index=idx, corner=corner,
+                                                image=image, mask=mask)))
+        return results
+    except Exception as exc:  # pragma: no cover - diagnostic path
+        import sys as _sys
+        print(f"[warp] parallel path unavailable: {exc}", file=_sys.stderr)
+        return []
+    finally:
+        _WARP_CONTEXT = {}
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 class PanoStitcher:
     def __init__(self, cfg: Optional[StitchConfig] = None):
         self.cfg = (cfg or StitchConfig()).validate()
@@ -481,7 +588,8 @@ class PanoStitcher:
             raw_comp_warps: List[WarpedImage] = []
             compose_factor = 1.0
             ordered_cameras = sorted(cameras)
-            for position, idx in enumerate(ordered_cameras, 1):
+
+            def compose_one(idx: int):
                 img = images[idx]
                 h, w = img.shape[:2]
                 cf = 1.0
@@ -489,8 +597,6 @@ class PanoStitcher:
                     cf = min(1.0, math.sqrt(cfg.compose_megapix * 1e6 / (w * h)))
                 big = cv2.resize(img, None, fx=cf, fy=cf,
                                  interpolation=cv2.INTER_AREA) if cf < 1 else img
-                if not comp_warps:
-                    compose_factor = cf
                 cam_c = scaled_camera(cameras[idx], big.shape[1] / w)
                 offset = pole_offsets.get(idx, (0.0, 0.0))
                 wi = warp_image(
@@ -499,6 +605,28 @@ class PanoStitcher:
                         mask_arrays[idx], (big.shape[1], big.shape[0]))
                         if idx in mask_arrays else None),
                     shift=(offset[0] * cf, offset[1] * cf))
+                return cf, wi
+
+            # Warps are independent, but thread-level parallelism does not
+            # help: the map arithmetic holds the interpreter lock, and two
+            # workers measured slightly slower than one.  Separate processes do
+            # help, because the frame data is inherited through fork and the
+            # result comes back through a RAM-backed file rather than a pickle.
+            requested = int(getattr(cfg, "cpu_threads", 0) or 0)
+            physical = _physical_cores()
+            # Only worth doing when there are real cores to spare and the
+            # machine was not asked to stay within a small thread budget.
+            workers = min(requested or physical, physical)
+            results = []
+            if workers >= 3:
+                results = _warp_in_processes(
+                    ordered_cameras, images, cameras, cfg, scale_full,
+                    theta_c, pole_offsets, mask_arrays, workers)
+            if not results:
+                results = [compose_one(idx) for idx in ordered_cameras]
+            for position, (cf, wi) in enumerate(results, 1):
+                if not comp_warps:
+                    compose_factor = cf
                 raw_comp_warps.append(dataclasses.replace(
                     wi, image=wi.image.copy(), mask=wi.mask.copy()))
                 wi.image = apply_gain(wi.image, gains[wi.index])
