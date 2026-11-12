@@ -15,5 +15,6 @@ venv/
 /*.jpg
 /*.png
 .cache/
-dist/
+dist/*
+!dist/panostitch_*_all.deb
 build/
