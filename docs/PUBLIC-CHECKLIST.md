@@ -62,8 +62,11 @@ from the maintainer.
       `stitching-good-20261110`). They point at private development states and
       are harmless, but they are not meaningful to a visitor.
 - [ ] **Repository description, topics and a short About line** on GitHub.
-- [ ] **Decide whether the repository is public or private.** It is currently
-      public.
+- [x] **Repository is private** (decided 12 November 2026). Cloning and
+      downloading the package need an authenticated account, so the screenshots
+      of the property and the commit history are not exposed. Revisit before
+      announcing the project, and settle the property question first if that
+      day comes.
 
 ## Behaviour worth stating publicly
 
