@@ -120,4 +120,16 @@ chmod 0644 "$PKG/usr/share/doc/$NAME/README.md.gz"
 
 mkdir -p "$OUT"
 dpkg-deb --root-owner-group --build "$PKG" "$OUT/${NAME}_${VERSION}_all.deb" >/dev/null
+
+# The repository carries the current release and the one before it, so a bad
+# build can be undone with a single install.  Anything older is removed here
+# rather than left to be tidied up later: a rule that depends on someone
+# remembering it is not a rule.  Read line by line: the checkout path contains
+# a space, so word splitting on ls output would be a bug.
+ls -1 "$OUT"/${NAME}_*_all.deb 2>/dev/null | sort -V | head -n -2 \
+    | while IFS= read -r stale; do
+        echo "Removed old package: $(basename "$stale") (the last two are kept)"
+        rm -f "$stale"
+      done
+
 echo "$OUT/${NAME}_${VERSION}_all.deb"
