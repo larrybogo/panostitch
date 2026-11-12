@@ -8,6 +8,7 @@ look idle for half a minute without saying what it is doing.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -16,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from uiserver import open_page, post, running_app  # noqa: E402
 
-FOLDER = "/home/des/Downloads/Sample Pano /10 opencv_merged"
+FOLDER = os.environ.get("PANOSTITCH_SAMPLE", "")
 
 
 def wait_idle(url: str, limit: float) -> dict:

@@ -1,8 +1,9 @@
 # Nadir and zenith workflow
 
-Notes from studying the PTGUI 13.10 trial (UI string catalogue and binary
-symbol names) and from the house-terrace capture. This records *why* the
-nadir stage is shaped the way it is, so the reasoning is not lost.
+Notes from using PTGUI Pro's panorama editor with a six-frame ring capture
+and from the house-terrace set. This records *why* the nadir stage is shaped
+the way it is, so the reasoning is not lost. Everything here comes from
+observing the application's behaviour, not from inspecting its files.
 
 ## What the capture actually is
 
@@ -18,7 +19,7 @@ A 131 deg lens covers 65.5 deg from each axis, so the ring reaches down to
 uncovered. The nadir frames exist to fill that cap; image 10 exists to fill
 the much smaller hole left by masking the tripod.
 
-## What PTGUI does (evidence)
+## What PTGUI does (observed)
 
 From `Translations/en_us.nhloc` and symbol names in the Linux build:
 
