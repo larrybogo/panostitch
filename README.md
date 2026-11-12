@@ -117,7 +117,8 @@ Full instructions, dependencies and uninstall steps are in
 
 ## Roadmap
 
-What is planned and why: [docs/ROADMAP.md](docs/ROADMAP.md).
+What is planned and why: [docs/ROADMAP.md](docs/ROADMAP.md), or as a
+finished document: [Panostitch-improvement-plan.pdf](docs/Panostitch-improvement-plan.pdf).
 
 ## Licence
 
