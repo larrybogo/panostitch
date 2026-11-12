@@ -380,6 +380,7 @@ td:first-child { color:var(--muted); width:42%; }
         <label>Patch editor<select id="patchEditor"><option value="">Detecting…</option></select></label>
         <label>360 viewer<select id="viewerSelect"><option value="">Detecting…</option></select></label>
         <p class="settings-note">Which program opens a patch for retouching. The desktop default is usually an image viewer, so the list only offers editors that are installed.</p>
+        <label>Output size<select id="outputRes"><option value="preview">Preview — fast, about 6 MP</option><option value="full">Full resolution — about 112 MP, slow</option></select></label>
         <label>CPU threads<select id="cpuThreads"><option value="0">Automatic — all cores</option><option value="1">1</option><option value="2">2</option><option value="4">4</option><option value="6">6</option><option value="8">8</option></select></label>
         <label>Detection resolution<select id="detectRes"><option value="0.8">Fast — 0.8 MP</option><option value="1.5" selected>Balanced — 1.5 MP</option><option value="2.0">Precision — 2 MP</option></select></label>
         <p class="settings-note">Higher settings fit the ring more tightly and take proportionally longer. The rafter and ceiling fixes do not depend on this.</p>
@@ -939,6 +940,7 @@ function projectSnapshot() {
       capture_layout: resolvedCaptureLayout(),
       work_megapix: Number($("detectRes").value) || 1.5,
       cpu_threads: Number($("cpuThreads") ? $("cpuThreads").value : 0),
+      output_full: $("outputRes") ? $("outputRes").value === "full" : false,
       patch_editor: $("patchEditor").value || "photocraft",
       viewer: $("viewerSelect") ? $("viewerSelect").value : "",
       ratio: projectNumber("ratio", 0.75),
@@ -1025,6 +1027,7 @@ function setProjectSettings(settings) {
   $("captureLayout").value = values.capture_layout || "auto";
   $("detectRes").value = String(values.work_megapix ?? 1.5);
   if ($("cpuThreads")) $("cpuThreads").value = String(values.cpu_threads ?? 0);
+  if ($("outputRes")) $("outputRes").value = values.output_full ? "full" : "preview";
   if (values.patch_editor && $("patchEditor")) {
     $("patchEditor").value = values.patch_editor;
   }
@@ -3329,6 +3332,42 @@ def _apply_threads(value: Any) -> int:
     return count
 
 
+def _available_memory_bytes() -> int:
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    return 0
+
+
+def _safe_compose_megapix(image_count: int, wanted: float) -> tuple[float, str]:
+    """Largest composition scale that plausibly fits in memory.
+
+    A full-resolution stitch of ten frames is about 112 MP, and the blending
+    holds several full-frame buffers at once.  Rather than letting a machine
+    with less memory die part-way through, the scale is reduced to something
+    that should fit and the caller is told so.
+    """
+    if wanted <= 0:
+        return wanted, ""
+    available = _available_memory_bytes()
+    if not available:
+        return wanted, ""
+    budget = available * 0.55
+    # Roughly: panorama area ~ image_count * scale, and about six bytes per
+    # panorama pixel across warps, pyramids and the result.
+    bytes_per_frame_mp = 6 * 1e6 * max(1, image_count) * 0.55
+    limit = budget / bytes_per_frame_mp
+    if wanted <= limit:
+        return wanted, ""
+    capped = max(0.6, round(limit, 1))
+    return capped, (f"Full resolution needs more memory than is free; "
+                    f"rendering at {capped:g} MP per frame instead.")
+
+
 def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
     return StitchConfig(
         cpu_threads=_resolve_threads(settings.get("cpu_threads", 0)),
@@ -3348,7 +3387,7 @@ def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
         # broad geometry-only cuts.  The direct six-image comparison showed
         # that 0.20 MP changes ownership paths substantially while preserving
         # the solved camera geometry and RMS.
-        seam_megapix=0.20,
+        seam_megapix=0.60,
         exposure_compensation=_flag(settings, "exposure_compensation", True),
         find_optimum_seams=_flag(settings, "find_optimum_seams", True),
         blend_bands=max(1, min(int(_number(settings, "blend_bands", 4)), 10)),
@@ -4549,10 +4588,24 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                 progress_start=2, progress_end=10, cancel=cancel)
         cfg = _build_config(settings, out_dir)
         _apply_threads(getattr(cfg, "cpu_threads", 0))
-        # This button is for interactive inspection. Match the sharp,
-        # responsive initial panorama; reserve full-resolution composition
-        # for an explicit export path rather than blocking the GUI here.
-        cfg.compose_megapix = 1.0
+        # Preview by default, because it is for inspection.  When the output
+        # size is set to full, compose at native resolution instead: the file
+        # Save writes is this render, so the setting is what decides whether an
+        # export is 6 MP or 112 MP.
+        if settings.get("output_full"):
+            native_mp = max(1.0, float(np.prod(images[0].shape[:2])) / 1e6)
+            cfg.compose_megapix, memory_note = _safe_compose_megapix(
+                len(images), native_mp)
+            if memory_note:
+                _set_progress(state, lock, 12, memory_note,
+                              "Stitching at reduced resolution")
+        else:
+            cfg.compose_megapix = 1.0
+        if settings.get("output_full") and cfg.compose_megapix > 0:
+            _set_progress(state, lock, 12,
+                          "Rendering at full resolution. This takes a long time "
+                          "and several gigabytes of memory…",
+                          "Stitching at full resolution")
         normalized_manual = _normalize_manual_points(manual_points)
         _set_progress(state, lock, 12,
                       ("Applying live colour settings…"
