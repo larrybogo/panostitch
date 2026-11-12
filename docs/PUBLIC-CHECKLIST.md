@@ -40,8 +40,10 @@ from the maintainer.
       (`Copyright (c) 2026 Adarsh Ranjan`). The licence requires keeping it.
 - [ ] **Attribute the upstream project** in the README, since this is derived
       work: state plainly that it builds on the original Panostitch.
-- [x] **Third-party sample photographs removed.** Nothing borrowed remains in
-      the repository; users bring their own captures.
+- [x] **Third-party sample photographs removed from the tree *and* history.**
+      The history was rewritten to drop them, so a clone no longer downloads
+      them: 24 MB became 1.9 MB. A pre-rewrite bundle is kept locally for
+      reference.
 - [x] **No proprietary material referenced.** Every mention of commercial
       panorama software was removed from the code comments, the documentation
       and the README. The notes describe this project's own decisions only.
