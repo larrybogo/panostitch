@@ -40,11 +40,12 @@ are not, so they are a checklist item rather than an assumption.
 
 1. **Bump the version** in `panostitch2/__init__.py` and
    `desktop/start-panostitch2.sh`, and in the README's "Current version" line.
-2. **Run the checks**: `pytest`, `ruff check`, and the page check
-   (`tools/ui_check.py`).
-3. **Build**: `./packaging/build-deb.sh`. This writes
+2. **Build**: `./packaging/build-deb.sh`. This writes
    `dist/panostitch_<version>_all.deb` and removes any package older than the
    previous release.
+3. **Run the checks**: `pytest`, `ruff check`, and the page check
+   (`tools/ui_check.py`). The documentation tests assert that the install guide
+   names a package that exists, so the build must come *before* the tests.
 4. **Verify the package** rather than trusting the build:
    ```sh
    dpkg-deb -f dist/panostitch_<version>_all.deb Package Version Depends Recommends
