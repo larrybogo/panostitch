@@ -2960,12 +2960,14 @@ def _load_images_with_progress(image_dir: str, state: Dict[str, Any],
                                image_order: List[str] | None = None,
                                progress_start: int = 0,
                                progress_end: int = 100,
-                               cancel: threading.Event | None = None
+                               cancel: threading.Event | None = None,
+                               skipped: List[str] | None = None
                                ) -> Tuple[List[Path], List[np.ndarray]]:
     files = _ordered_image_files(image_dir, image_order, excluded_names)
     if not files:
         raise ValueError(f"No images found in {image_dir!r}")
     images: List[np.ndarray] = []
+    usable: List[Path] = []
     for index, path in enumerate(files, 1):
         _raise_if_cancelled(cancel)
         with lock:
@@ -2976,10 +2978,21 @@ def _load_images_with_progress(image_dir: str, state: Dict[str, Any],
                          message=f"Loading image {index}/{len(files)}: {path.name}")
         image = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if image is None:
-            raise ValueError(f"Failed to read {path.name!r}")
+            # One unreadable file used to abandon the whole folder, so a
+            # leftover zero-byte JPEG looked like a broken program.  Skipping
+            # is opt-in: the stitching paths must still refuse to silently
+            # drop a frame the layout expects.
+            if skipped is None:
+                raise ValueError(f"Failed to read {path.name!r}")
+            skipped.append(path.name)
+            continue
+        usable.append(path)
         images.append(image)
     _raise_if_cancelled(cancel)
-    return files, images
+    if not images:
+        names = ", ".join(skipped or [path.name for path in files[:5]])
+        raise ValueError(f"No image in this folder could be read: {names}")
+    return usable, images
 
 
 def _load_selected_pair_with_progress(
@@ -3056,18 +3069,28 @@ def _load_job(image_dir: str, state: Dict[str, Any],
         project["image_folder"] = image_dir
         excluded_images = [str(name) for name in (project.get("excluded_images") or [])]
         image_order = [str(name) for name in (project.get("image_order") or [])]
+        unreadable: List[str] = []
         files, images = _load_images_with_progress(
             image_dir, state, lock, set(excluded_images), image_order,
-            progress_start=0, progress_end=100, cancel=cancel)
+            progress_start=0, progress_end=100, cancel=cancel,
+            skipped=unreadable)
         project["image_order"] = [path.name for path in files]
         project["excluded_images"] = excluded_images
         source_images = _save_source_previews(files, images, out_dir)
         with lock:
             state.clear()
+            message = f"Loaded {len(images)} images from {image_dir}."
+            if unreadable:
+                shown = ", ".join(unreadable[:3])
+                if len(unreadable) > 3:
+                    shown += "…"
+                message += (f" Skipped {len(unreadable)} unreadable "
+                            f"{'file' if len(unreadable) == 1 else 'files'}: {shown}.")
             state.update(
                 status="loaded",
                 progress=100,
-                message=f"Loaded {len(images)} images from {image_dir}.",
+                message=message,
+                unreadable=unreadable,
                 images=len(images),
                 source_images=source_images,
                 artifact_dir=str(out_dir),
@@ -5104,7 +5127,7 @@ def _reap_older_instances(host: str, first: int, last: int) -> int:
             continue
         if info.get("name") != "panostitch2":
             continue
-        if info.get("version") == __version__:
+        if info.get("version") == __version__ and info.get("build") == _BUILD:
             continue
         pid = info.get("pid")
         if not isinstance(pid, int) or pid == os.getpid():
@@ -5591,7 +5614,8 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
     existing = _running_instance()
     if existing and not allow_multiple:
         where = f"http://{existing.get('host', host)}:{existing['port']}/"
-        if existing.get("version") == __version__:
+        if (existing.get("version") == __version__
+                and existing.get("build") == _BUILD):
             print(f"Panostitch {__version__} is already running at {where}", flush=True)
             if open_browser:
                 webbrowser.open(where)
