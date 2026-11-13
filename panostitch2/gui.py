@@ -1210,6 +1210,13 @@ function renderSourceCards() {
   $("sourceStatus").textContent = sourceEntries.length
     ? `${sources.length} selected of ${sourceEntries.length} loaded. Drag the thumbnails to set the capture order.`
     : "No images loaded.";
+  // Number the images that are still in the project, 1..N.  Removing one
+  // used to leave a gap, so deleting the first of eleven left a set labelled
+  // 2..11, which then disagreed with the pair labels the server reports.
+  let nextNumber = 0;
+  sourceEntries.forEach(item => {
+    if (!removedSources.has(item.name)) item.index = ++nextNumber;
+  });
   const grid = $("sourceImages"); grid.innerHTML = "";
   if (!sources.length) {
     grid.innerHTML = '<div class="viewer empty">All loaded images have been removed from this project.</div>';
