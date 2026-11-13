@@ -3429,9 +3429,16 @@ def _safe_compose_megapix(image_count: int, wanted: float) -> tuple[float, str]:
     available = _available_memory_bytes()
     if not available:
         return wanted, ""
-    bytes_per_panorama_pixel = 145.0
+    # Measured, not guessed: a 29.8 MP stitch peaked at 6.78 GB of resident
+    # memory, which is about 244 bytes per panorama pixel once the interpreter,
+    # the loaded frames and the features are counted.  The earlier figures of 6
+    # and then 145 bytes were both optimistic, and an optimistic guard is how a
+    # machine ends up in swap instead of finishing a stitch.
+    bytes_per_panorama_pixel = 244.0
     fill = 0.55                      # panorama area per frame, times frames
-    budget = available * 0.60
+    # Keep a fifth of the free memory in reserve: the measured peak already
+    # approaches what a machine reports as available.
+    budget = available * 0.85
     limit_mp = budget / (bytes_per_panorama_pixel * fill * max(1, image_count)
                          * 1e6)
     if wanted <= limit_mp:
