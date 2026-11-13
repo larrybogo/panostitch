@@ -1153,8 +1153,17 @@ async function openProject() {
   setStatus(`Project opened. Loading images from ${$("path").value}…`);
   loadCurrentFolder();
 }
+async function paintedMaskCount() {
+  try {
+    const data = await (await fetch("/api/masks")).json();
+    return (data.masked || []).length;
+  } catch (error) { return 0; }
+}
 async function newProject() {
-  if (!window.confirm("Start a new project? Unsaved project settings and alignment results will be cleared, but image files will not be deleted.")) return;
+  const painted = await paintedMaskCount();
+  if (painted) {
+    if (!window.confirm(`You have painted masks on ${painted} image(s). They are only kept if you save the project first. Start a new project and lose them?`)) return;
+  } else if (!window.confirm("Start a new project? Unsaved project settings and alignment results will be cleared, but image files will not be deleted.")) return;
   const response = await fetch("/api/new-project", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
   const data = await response.json();
   if (!response.ok) { setStatus(data.error || "Finish or cancel the current operation first."); return; }
@@ -2702,6 +2711,38 @@ def _new_session_dir(prefix: str) -> Path:
     target = root / f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{time.time_ns()}"
     target.mkdir(parents=True, exist_ok=True)
     return target
+
+
+def _project_masks_payload() -> Dict[str, str]:
+    """Every painted mask, encoded for a project file."""
+    masks: Dict[str, str] = {}
+    for path in sorted(_mask_dir().glob("mask_*.png")):
+        try:
+            index = int(path.stem.split("_")[1])
+        except (IndexError, ValueError):
+            continue
+        try:
+            masks[str(index)] = base64.b64encode(path.read_bytes()).decode()
+        except OSError:
+            continue
+    return masks
+
+
+def _restore_project_masks(masks: Dict[str, str]) -> None:
+    """Replace the working masks with the ones a project carries."""
+    root = _mask_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    for name in root.glob("mask_*.png"):
+        try:
+            name.unlink()
+        except OSError:
+            pass
+    for key, data in masks.items():
+        try:
+            index = int(key)
+            (root / f"mask_{index}.png").write_bytes(base64.b64decode(data))
+        except (OSError, ValueError, TypeError):
+            continue
 
 
 _mask_folder: Dict[str, str] = {"key": "default"}
@@ -4583,6 +4624,7 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                  cancel: threading.Event | None = None,
                  live: bool = False,
                  live_mode: str = "render") -> None:
+    started_at = time.time()
     try:
         with lock:
             spec = dict(state.get("run_spec") or {})
@@ -4693,8 +4735,16 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                 f"Coverage warning: image(s) {labels} have limited seam "
                 "coverage in this preview."
             )
+        height, width = result.panorama.shape[:2]
+        size_note = f" Rendered at {width} × {height}."
+        if settings.get("output_full") and cfg.compose_megapix > 0:
+            # The guard reduced the scale, so say so where the result is
+            # announced rather than only during the run.
+            size_note += (" Full resolution was reduced to fit this machine's "
+                          "memory.")
         message = ("Panorama preview completed. Optimizer RMS: "
                    f"{report.rms_before:.2f}px → {report.rms_after:.2f}px."
+                   + size_note
                    + _coverage_message(result.coverage_pixels)
                    + (" " + " ".join(warning_parts) if warning_parts else ""))
         with lock:
@@ -4702,6 +4752,10 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                          operation="Preview complete", message=message,
                          panorama=panorama, panorama_overlay=panorama_overlay,
                          panorama_stage="optimized", can_preview=True,
+                         timings=(None if live else _record_timing(
+                             started_at, settings, len(images),
+                             int(state.get("verified") or 0),
+                             dict(result.timer.durations or {}))),
                          quality_ok=quality_ok and not coverage_warnings,
                          alignment_warning=(" ".join(warning_parts) or None),
                          coverage_warnings=coverage_warnings,
@@ -5263,6 +5317,11 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     self._send(json.dumps({"error": f"Could not open project: {exc}"}).encode(),
                                "application/json", 400)
                     return
+                masks = project.pop("masks", None)
+                if isinstance(masks, dict):
+                    _restore_project_masks(masks)
+                with lock:
+                    state["masks_from_project"] = isinstance(masks, dict)
                 self._send(json.dumps({"project": project}).encode(),
                            "application/json")
                 return
@@ -5279,6 +5338,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     with lock:
                         project = dict(project)
                         project["alignment"] = _project_alignment_snapshot(state)
+                        # Masks belong to the work, not to whichever folder
+                        # holds the frames, so they travel in the project file.
+                        project["masks"] = _project_masks_payload()
                     target = _write_project_file(str(payload.get("path", "")), project)
                 except (OSError, TypeError, ValueError) as exc:
                     self._send(json.dumps({"error": f"Could not save project: {exc}"}).encode(),
@@ -5321,6 +5383,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                         return
                     state.clear()
                     state.update(status="idle", message="New project ready.")
+                # Masks are keyed by source folder and deliberately survive a
+                # new project: the nadir masks hide the panohead and tripod,
+                # and repainting them for every attempt would be absurd.
                 _clear_recovery()
                 cancel_event.clear()
                 self._send(b'{"ok":true}', "application/json")
@@ -5491,9 +5556,17 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             image_order = [str(name) for name in (payload.get("image_order") or [])]
             cancel_event.clear()
             with lock:
+                # Masks are owned by the project.  Loading a folder fresh must
+                # start unmasked: the images could be anything, and inheriting
+                # the last session's paint would silently drop scene content.
+                carried_masks = bool(state.get("masks_from_project"))
+            if not carried_masks:
+                _clear_masks()
+            with lock:
                 state.clear()
                 state.update(status="running", progress=0,
                              operation="Aligning images", message="Starting…")
+                state["masks_from_project"] = True
             threading.Thread(target=_run_job,
                              args=(image_dir, settings, manual_points, excluded_images, image_order,
                                    state, lock, cancel_event, project),

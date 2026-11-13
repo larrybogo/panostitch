@@ -5,7 +5,7 @@ DSLR or mirrorless body with a fisheye or wide-angle lens on a panohead,
 rather than a one-shot 360 camera. It is aimed at real-estate work and 360°
 virtual tours, where the quality of the result is the point.
 
-Current version: **1.0.59**.
+Current version: **1.0.60**.
 
 ![The workflow, with ten fisheye frames loaded](assets/workflow.jpg)
 
@@ -109,7 +109,7 @@ The repository carries the built package:
 ```sh
 git clone https://github.com/larrybogo/Panostitch.git
 cd Panostitch
-sudo apt install ./dist/panostitch_1.0.59_all.deb
+sudo apt install ./dist/panostitch_1.0.60_all.deb
 ```
 
 Full instructions, dependencies and uninstall steps are in
