@@ -497,8 +497,8 @@ td:first-child { color:var(--muted); width:42%; }
           <label class="check-label"><input id="panoShowMap" type="checkbox" disabled> Show red stitch map</label>
           <p class="settings-note">The map is diagnostic only. It does not alter the clean saved panorama.</p>
         </div></details>
-        <p class="settings-note">Seam finding and exposure compensation are tuned
-            during stitching; they are not exposed here because changing them
+        <p class="settings-note">Seam finding and blend width are tuned
+            during stitching and are not exposed here, because changing them
             mid-session breaks an alignment that has already been solved.</p>
         <details><summary>Tone mapping</summary><div class="pano-settings-body">
           <label class="check-label"><input id="panoToneMapping" type="checkbox"> Apply tone mapping</label>
@@ -1054,7 +1054,9 @@ function setProjectSettings(settings) {
   $("ratio").value = values.ratio ?? 0.75;
   $("ransac").value = values.ransac_thresh_px ?? 3.0;
   $("minInliers").value = values.min_inliers ?? 30;
-  $("exposureCompensation").checked = values.exposure_compensation ?? false;
+  // The code default is on, so the interface must agree; defaulting it off here
+  // silently disabled the gain solve for new projects.
+  $("exposureCompensation").checked = values.exposure_compensation ?? true;
   $("findOptimumSeams").checked = values.find_optimum_seams ?? true;
   $("blendBands").value = values.blend_bands ?? 4;
   $("toneMapping").checked = values.tone_mapping ?? false;
