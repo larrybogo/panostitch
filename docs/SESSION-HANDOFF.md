@@ -38,10 +38,10 @@ The work order they set, and which has held for the whole project:
 | fact | value |
 |---|---|
 | working copy | `/home/des/Downloads/deeepseek Projects/panostitch2` |
-| branch | `panostitch2`, **2 commits ahead of `origin/panostitch2`** |
-| HEAD | `a6e342a` Release the seam warps and composed copies once their work is done |
-| `__version__` | **1.0.60** |
-| installed package | `panostitch 1.0.60` (deb) — so the *installed* app is 1.0.60 |
+| branch | `panostitch2`, `main` and `master` all at `f779783`, pushed |
+| HEAD | `f779783` Blend the panorama a band at a time, and release 1.0.61 |
+| `__version__` | **1.0.61** |
+| installed package | `panostitch 1.0.60` — 1.0.61 is built and pushed, awaiting the user's install |
 | working tree | clean |
 | tests | **74 passed** |
 | `main` | at `548f298` (renumber commit is on main, not on `panostitch2`'s remote) |
@@ -56,7 +56,9 @@ verified:
 - `686ad12` — cheaper tone mapping and vignetting; per-stage peak RSS recorded
 - `a6e342a` — release the seam warps and gain-applied compose warps at end of
   life. Measured at 4.0 MP: peak 2370 → 2323 MB, retained 1482 → 1435 MB,
-  bit-identical, 74 tests pass. Worth ~350 MB at 30 MP, ~1.3 GB at 112 MP.
+  bit-identical, 74 tests pass.
+- `f779783` — **1.0.61**: the blend works in horizontal bands. At 29.8 MP,
+  peak 6499 → 4196 MB, total 374 → 336 s, max 2/255 on 0.011 % of pixels.
 
 **Nothing needs pushing unless the user asks.**
 
