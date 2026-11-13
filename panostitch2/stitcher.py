@@ -255,6 +255,18 @@ def pano_probe_shape(warps) -> tuple:
 _WARP_CONTEXT: dict = {}
 
 
+def _peak_memory_mb() -> float:
+    """Peak resident memory of this process, in MB."""
+    try:
+        with open("/proc/self/status", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1]) / 1024.0
+    except OSError:
+        pass
+    return 0.0
+
+
 def _physical_cores() -> int:
     """Count real cores, not hyperthreads.
 
@@ -798,6 +810,7 @@ class PanoStitcher:
             timer.save(os.path.join(cfg.diag_dir, "timings.json"))
 
         notify(100, "Panorama preview ready")
+        timer.durations["peak rss (MB)"] = _peak_memory_mb()
         return StitchResult(
             panorama=pano, corner=corner, label_map=label,
             cameras=cameras, cameras_init=cameras_init,
