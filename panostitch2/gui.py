@@ -497,6 +497,11 @@ td:first-child { color:var(--muted); width:42%; }
           <label class="check-label"><input id="panoShowMap" type="checkbox" disabled> Show red stitch map</label>
           <p class="settings-note">The map is diagnostic only. It does not alter the clean saved panorama.</p>
         </div></details>
+        <details open><summary>Blending</summary><div class="pano-settings-body">
+          <label class="check-label"><input id="panoExposureCompensation" type="checkbox" checked> Exposure compensation</label>
+          <p class="settings-note">Evens out brightness between frames when it
+            re-renders. Leave it on unless one side of a join looks brighter.</p>
+        </div></details>
         <p class="settings-note">Seam finding and blend width are tuned
             during stitching and are not exposed here, because changing them
             mid-session breaks an alignment that has already been solved.</p>
