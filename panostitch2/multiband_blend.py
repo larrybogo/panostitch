@@ -7,6 +7,13 @@ import numpy as np
 
 from .project import WarpedImage
 
+# The panorama is accumulated one horizontal slice at a time, so the float
+# buffers never grow with the output size.  This is the budget for the
+# full-resolution accumulator of one slice; the collapse buffers add roughly
+# another three quarters of it, and the finished panorama is one uint8 image
+# plus its ownership map.
+REGION_BYTES = 96 * 1024 * 1024
+
 
 def _pull_push_fill(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
     w = valid.astype(np.float32)[..., None]
@@ -26,39 +33,37 @@ def _pull_push_fill(img: np.ndarray, valid: np.ndarray) -> np.ndarray:
     return fill
 
 
-def blend(warped: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
-          num_bands: int, collect_bands: bool = False,
-          y_bounds: Tuple[int, int] | None = None
-          ) -> Tuple[np.ndarray, Tuple[int, int], np.ndarray,
-                     Optional[List[np.ndarray]]]:
-    x0 = min(w.corner[0] for w in warped)
-    x1 = max(w.corner[0] + w.image.shape[1] for w in warped)
-    if y_bounds is None:
-        y0 = min(w.corner[1] for w in warped)
-        y1 = max(w.corner[1] + w.image.shape[0] for w in warped)
-    else:
-        y0, y1 = map(int, y_bounds)
-        if y1 <= y0:
-            raise ValueError("invalid blend y bounds")
+def _blend_region(warped: List[WarpedImage],
+                  seam_masks: Dict[int, np.ndarray],
+                  bands: int, step: int, width: int, x0: int,
+                  y_base: int, ry0: int, ry1: int,
+                  collect_bands: bool = False
+                  ) -> Tuple[np.ndarray, np.ndarray, np.ndarray,
+                             Optional[List[np.ndarray]]]:
+    """Blend rows ``ry0:ry1`` of the panorama.
 
-    bands = max(1, min(num_bands, int(np.log2(max(8, min(x1 - x0, y1 - y0)))) - 2))
-    step = 1 << bands
-    W = (x1 - x0 + step - 1) // step * step
-    H = (y1 - y0 + step - 1) // step * step
-
-    acc = [np.zeros((H >> l, W >> l, 3), np.float32) for l in range(bands + 1)]
-    wacc = [np.zeros((H >> l, W >> l, 1), np.float32) for l in range(bands + 1)]
-    label = np.full((H, W), -1, np.int32)
-    union = np.zeros((H, W), bool)
+    ``ry0`` and ``ry1`` are rows relative to the canvas origin, which sits at
+    global ``(x0, y_base)``.  Both are multiples of ``step``, so every pyramid
+    level keeps the same sample grid it would have in a whole-canvas blend.
+    """
+    height = ry1 - ry0
+    acc = [np.zeros((height >> l, width >> l, 3), np.float32)
+           for l in range(bands + 1)]
+    wacc = [np.zeros((height >> l, width >> l, 1), np.float32)
+            for l in range(bands + 1)]
+    label = np.full((height, width), -1, np.int32)
+    union = np.zeros((height, width), bool)
 
     for wimg in warped:
-        gx0, gy0 = wimg.corner[0] - x0, wimg.corner[1] - y0
+        gx0, gy0 = wimg.corner[0] - x0, wimg.corner[1] - y_base - ry0
         ih, iw = wimg.image.shape[:2]
+        if gy0 + ih <= 0 or gy0 >= height or gx0 + iw <= 0 or gx0 >= width:
+            continue
 
         ax0 = max(0, (gx0 // step) * step - step)
         ay0 = max(0, (gy0 // step) * step - step)
-        ax1 = min(W, -(-(gx0 + iw) // step) * step + step)
-        ay1 = min(H, -(-(gy0 + ih) // step) * step + step)
+        ax1 = min(width, -(-(gx0 + iw) // step) * step + step)
+        ay1 = min(height, -(-(gy0 + ih) // step) * step + step)
 
         tile = np.zeros((ay1 - ay0, ax1 - ax0, 3), np.float32)
         smask = np.zeros((ay1 - ay0, ax1 - ax0), np.float32)
@@ -98,10 +103,12 @@ def blend(warped: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
             acc[l][oy:oy + lp[l].shape[0], ox:ox + lp[l].shape[1]] += lp[l] * wl
             wacc[l][oy:oy + lp[l].shape[0], ox:ox + lp[l].shape[1]] += wl
 
-    band_viz: Optional[List[np.ndarray]] = [] if collect_bands else None
     for l in range(bands + 1):
         acc[l] /= np.maximum(wacc[l], 1e-5)
-        if collect_bands:
+
+    band_viz: Optional[List[np.ndarray]] = [] if collect_bands else None
+    if collect_bands:
+        for l in range(bands + 1):
             viz = acc[l] if l == bands else acc[l] + 128.0
             band_viz.append(np.clip(viz, 0, 255).astype(np.uint8))
 
@@ -109,7 +116,62 @@ def blend(warped: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
     for l in range(bands - 1, -1, -1):
         out = cv2.pyrUp(out, dstsize=(acc[l].shape[1], acc[l].shape[0])) + acc[l]
 
-    pano = np.clip(out, 0, 255).astype(np.uint8)
-    pano[~union] = 0
+    region = np.clip(out, 0, 255).astype(np.uint8)
+    region[~union] = 0
     label[~union] = -1
+    return region, label, union, band_viz
+
+
+def blend(warped: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
+          num_bands: int, collect_bands: bool = False,
+          y_bounds: Tuple[int, int] | None = None,
+          region_bytes: int | None = None
+          ) -> Tuple[np.ndarray, Tuple[int, int], np.ndarray,
+                     Optional[List[np.ndarray]]]:
+    x0 = min(w.corner[0] for w in warped)
+    x1 = max(w.corner[0] + w.image.shape[1] for w in warped)
+    if y_bounds is None:
+        y0 = min(w.corner[1] for w in warped)
+        y1 = max(w.corner[1] + w.image.shape[0] for w in warped)
+    else:
+        y0, y1 = map(int, y_bounds)
+        if y1 <= y0:
+            raise ValueError("invalid blend y bounds")
+
+    bands = max(1, min(num_bands, int(np.log2(max(8, min(x1 - x0, y1 - y0)))) - 2))
+    step = 1 << bands
+    W = (x1 - x0 + step - 1) // step * step
+    H = (y1 - y0 + step - 1) // step * step
+
+    # Band visualisation needs every level of the whole canvas at once, which is
+    # the diagnostic path only; it is not worth paying for on a large render.
+    single_pass = collect_bands
+    if not single_pass:
+        budget = int(region_bytes if region_bytes is not None else REGION_BYTES)
+        rows = max(step, budget // max(1, W * 12) // step * step)
+        single_pass = rows >= H
+
+    pano = np.zeros((H, W, 3), np.uint8)
+    label = np.full((H, W), -1, np.int32)
+    band_viz: Optional[List[np.ndarray]] = [] if collect_bands else None
+
+    if single_pass:
+        pano[:, :], label[:, :], _, band_viz = _blend_region(
+            warped, seam_masks, bands, step, W, x0, y0, 0, H,
+            collect_bands=collect_bands)
+        return pano, (x0, y0), label, band_viz
+
+    # A slice needs context for the pyramid filters to behave as they do on the
+    # whole canvas: two samples per level, plus the block the coarse levels are
+    # built from.
+    margin = 4 * step
+    for sy in range(0, H, rows):
+        sy1 = min(H, sy + rows)
+        cy0 = max(0, ((sy - margin) // step) * step)
+        cy1 = min(H, -(-(sy1 + margin) // step) * step)
+        region, region_label, _, _ = _blend_region(
+            warped, seam_masks, bands, step, W, x0, y0, cy0, cy1)
+        pano[sy:sy1] = region[sy - cy0:sy1 - cy0]
+        label[sy:sy1] = region_label[sy - cy0:sy1 - cy0]
+
     return pano, (x0, y0), label, band_viz

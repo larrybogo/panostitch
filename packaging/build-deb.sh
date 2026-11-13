@@ -74,7 +74,20 @@ cp "$ROOT/LICENSE" "$PKG/usr/share/doc/$NAME/copyright" 2>/dev/null || true
   echo "$NAME ($VERSION) unstable; urgency=medium"
   echo
   if git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
-    git -C "$ROOT" log -12 --pretty='  * %s' | sed 's/^/ /'
+    # Debian policy wants changelog lines at 80 columns or less, and commit
+    # subjects are written for humans rather than for policy.  Wrap them.
+    git -C "$ROOT" log -12 --pretty='%s' | awk '
+      {
+        line = "   * " $0
+        while (length(line) > 78) {
+          cut = 0
+          for (i = 79; i > 0; i--) if (substr(line, i, 1) == " ") { cut = i; break }
+          if (cut == 0) break
+          print substr(line, 1, cut - 1)
+          line = "     " substr(line, cut + 1)
+        }
+        print line
+      }'
   fi
   echo
   echo " -- Panostitch <panostitch@users.noreply.github.com>  $(date -R)"

@@ -5,7 +5,7 @@ DSLR or mirrorless body with a fisheye or wide-angle lens on a panohead,
 rather than a one-shot 360 camera. It is aimed at real-estate work and 360°
 virtual tours, where the quality of the result is the point.
 
-Current version: **1.0.60**.
+Current version: **1.0.61**.
 
 ![The workflow, with ten fisheye frames loaded](assets/workflow.jpg)
 
@@ -87,9 +87,15 @@ Measured on the ten-frame terrace set, 1.5 MP detection, preview output:
 
 | stage | two-core laptop | notes |
 |---|---|---|
-| align (detect, match, solve) | 1 min 15 s – 1 min 40 s | 20 pairs verified including the ring closure |
-| stitch (warp, seam, blend) | 2 min 30 s – 3 min | of which seam finding is a few seconds |
-| full-resolution stitch | tens of minutes | about 112 MP; needs several GB of memory |
+| align (detect, match, solve) | about 50 s | 20 pairs verified including the ring closure |
+| stitch, 6 MP preview | about 2 min | warp, vignetting, seam finding, blend |
+| stitch, 30 MP | 5 min 36 s, 4.2 GB peak | measured on this build |
+| stitch, full resolution | not yet measured | about 112 MP; memory no longer grows with the output |
+
+The blend now works through the panorama a horizontal band at a time instead of
+holding the whole canvas in floating point. On a 30 MP stitch that took the peak
+from 6.5 GB to 4.2 GB and brought the total from 6 min 15 s to 5 min 36 s, with
+0.011 % of pixels differing by at most 2 levels out of 255.
 
 Alignment is separate from stitching on purpose: you see whether the cameras
 solved before committing to the slow step, so you can stop early if the cameras
@@ -109,7 +115,7 @@ The repository carries the built package:
 ```sh
 git clone https://github.com/larrybogo/Panostitch.git
 cd Panostitch
-sudo apt install ./dist/panostitch_1.0.60_all.deb
+sudo apt install ./dist/panostitch_1.0.61_all.deb
 ```
 
 Full instructions, dependencies and uninstall steps are in
