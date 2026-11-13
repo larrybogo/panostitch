@@ -594,6 +594,12 @@ class PanoStitcher:
                 }
             _assign_patches(seam_warps, seam_masks_small, patch_start)
 
+        # Gain and seam ownership are settled, and the untouched copies for the
+        # render cache were taken before the gains were applied.  These warps are
+        # therefore dead; holding them through the compose warp and the blend
+        # keeps an extra set of warped pixels alive beside the ones being blended.
+        del seam_warps, mains
+
         with timer.stage("10 warp (compose)"):
             notify(86, "Warping images for preview")
             comp_warps: List[WarpedImage] = []
@@ -788,6 +794,12 @@ class PanoStitcher:
                                      f"scale {scale_full * compose_factor}\n")
                 except Exception as exc:
                     print("label dump failed:", type(exc).__name__, exc)
+            # The cache keeps the untouched warps, so the gain-applied copies are
+            # only needed for the optional diagnostic dump.  Dropping them frees
+            # a second full set of compose-resolution pixels while the panorama
+            # stays open in the app.
+            if not diag:
+                del comp_warps
             base_panorama = pano.copy()
             base_label = label.copy()
             base_corner = tuple(corner)
