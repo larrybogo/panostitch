@@ -6,8 +6,8 @@ import numpy as np
 from .config import StitchConfig
 
 
-def apply_tone_mapping(image: np.ndarray, cfg: StitchConfig,
-                       valid_mask: np.ndarray | None = None) -> np.ndarray:
+def _transform(band: np.ndarray, cfg: StitchConfig,
+               post_exposure: float, post_saturation: float) -> np.ndarray:
     """Apply a restrained, photographer-controlled display tone transform.
 
     The panorama is an 8-bit render rather than an HDR bracket, so this does
@@ -15,16 +15,7 @@ def apply_tone_mapping(image: np.ndarray, cfg: StitchConfig,
     gently protects bright sky and white walls, and keeps invalid polar-cap
     pixels exactly black.
     """
-    post_exposure = float(cfg.post_exposure_ev) if cfg.post_process else 0.0
-    post_saturation = float(cfg.post_saturation) if cfg.post_process else 1.0
-    needs_transform = (
-        cfg.tone_mapping
-        or abs(post_exposure) > 1e-9
-        or abs(post_saturation - 1.0) > 1e-9)
-    if not needs_transform:
-        return image
-
-    rgb = image.astype(np.float32) / 255.0
+    rgb = band.astype(np.float32) / 255.0
     if abs(post_exposure) > 1e-9:
         rgb *= float(2.0 ** post_exposure)
 
@@ -55,7 +46,38 @@ def apply_tone_mapping(image: np.ndarray, cfg: StitchConfig,
         gray = cv2.cvtColor(np.clip(rgb, 0.0, 1.0), cv2.COLOR_BGR2GRAY)
         rgb = gray[..., None] + (rgb - gray[..., None]) * saturation
 
-    output = np.rint(np.clip(rgb, 0.0, 1.0) * 255.0).astype(np.uint8)
+    return np.rint(np.clip(rgb, 0.0, 1.0) * 255.0).astype(np.uint8)
+
+
+def apply_tone_mapping(image: np.ndarray, cfg: StitchConfig,
+                       valid_mask: np.ndarray | None = None,
+                       band_rows: int = 768) -> np.ndarray:
+    """Apply the display transform a horizontal band at a time.
+
+    The transform needs several full-precision temporaries per pixel, and doing
+    them for a whole panorama at once was costing about 0.8 GB at 30 MP -- more
+    than the blend, for a stage that finished in a fraction of a second.  A band
+    fits in cache, so the peak is a band's worth instead of the panorama's.
+    """
+    post_exposure = float(cfg.post_exposure_ev) if cfg.post_process else 0.0
+    post_saturation = float(cfg.post_saturation) if cfg.post_process else 1.0
+    needs_transform = (
+        cfg.tone_mapping
+        or abs(post_exposure) > 1e-9
+        or abs(post_saturation - 1.0) > 1e-9
+    )
+    if not needs_transform:
+        return image
+
+    height = image.shape[0]
+    if not band_rows or height <= band_rows * 2:
+        output = _transform(image, cfg, post_exposure, post_saturation)
+    else:
+        output = np.empty_like(image)
+        for top in range(0, height, band_rows):
+            bottom = min(height, top + band_rows)
+            output[top:bottom] = _transform(
+                image[top:bottom], cfg, post_exposure, post_saturation)
     if valid_mask is not None:
         output[~valid_mask.astype(bool)] = 0
     return output

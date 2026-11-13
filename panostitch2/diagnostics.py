@@ -35,6 +35,18 @@ class StageTimer:
                 timer.durations[name] = timer.durations.get(name, 0.0) + (
                     time.perf_counter() - self.t0
                 )
+                # Resident memory after each stage.  Knowing which stage owns
+                # the peak is the difference between diagnosing a stitch's
+                # memory and guessing at it.
+                try:
+                    with open("/proc/self/status", encoding="utf-8") as handle:
+                        for line in handle:
+                            if line.startswith("VmHWM:"):
+                                peak = int(line.split()[1]) / 1024.0
+                                timer.durations[f"mem@{name}"] = round(peak)
+                                break
+                except OSError:
+                    pass
                 return False
 
         return _Ctx()

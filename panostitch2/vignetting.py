@@ -156,5 +156,10 @@ def apply_vignetting(image: np.ndarray, coefficients: np.ndarray, size,
     if gain_small.size == 1:
         return image
     gain = cv2.resize(gain_small, (width, height), interpolation=cv2.INTER_LINEAR)
-    merged = cv2.merge([gain, gain, gain])
-    return cv2.multiply(image, merged, dtype=cv2.CV_8U)
+    # The gain varies slowly, so 7-bit fixed point is far finer than the
+    # correction needs, and an 8-bit map is a quarter of the memory of a
+    # three-channel float one -- which was 240 MB per frame at 20 MP.
+    quantised = np.clip(gain * 128.0 + 0.5, 0, 255).astype(np.uint8)
+    merged = cv2.merge([quantised, quantised, quantised])
+    del gain
+    return cv2.multiply(image, merged, scale=1.0 / 128.0, dtype=cv2.CV_8U)
