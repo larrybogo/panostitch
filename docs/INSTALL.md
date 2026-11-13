@@ -7,10 +7,10 @@ The repository ships a prebuilt package, so no build step is needed.
 ```sh
 git clone https://github.com/larrybogo/Panostitch.git
 cd Panostitch
-sudo apt install ./dist/panostitch_1.0.57_all.deb
+sudo apt install ./dist/panostitch_1.0.58_all.deb
 ```
 
-If you do not want to clone, download `dist/panostitch_1.0.57_all.deb` from
+If you do not want to clone, download `dist/panostitch_1.0.58_all.deb` from
 the repository page and install that file instead. `apt` resolves the
 dependencies; `dpkg -i` does not.
 

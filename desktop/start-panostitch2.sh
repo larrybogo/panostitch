@@ -5,7 +5,7 @@
 set -eu
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="1.0.57"
+VERSION="1.0.58"
 PYTHON="$PROJECT_ROOT/.venv/bin/python"
 PORT="${PANOSTITCH2_PORT:-8766}"
 

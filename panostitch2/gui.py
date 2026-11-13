@@ -42,7 +42,7 @@ HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Panostitch — 360º image stitching</title>
+<title>Panostitch — 360º image stitching — v__APP_VERSION__</title>
 <style>
 :root { color-scheme: dark; --bg:#101318; --panel:#191e26; --line:#303846;
         --muted:#9aa6b5; --text:#edf2f7; --good:#45d483; --bad:#ff7272;
@@ -58,6 +58,9 @@ h1 { margin:0 0 5px; font-size:21px; }
 p { color:var(--muted); margin:5px 0; }
 .menu-bar { display:flex; gap:2px; margin:-6px -8px 14px; }
 .menu { position:relative; }
+.app-version { color:var(--muted); font-size:12px; font-weight:600;
+                padding:4px 8px; border:1px solid var(--line); border-radius:5px;
+                margin-right:8px; white-space:nowrap; }
 .menu > button { color:var(--text); background:transparent; padding:5px 9px; font-weight:500; }
 .menu > button:hover { background:#293241; }
 .dropdown { display:none; position:absolute; z-index:5; min-width:170px; padding:5px;
@@ -355,6 +358,7 @@ td:first-child { color:var(--muted); width:42%; }
 </dialog>
 <header>
   <nav class="menu-bar">
+    <span id="appVersion" class="app-version" title="Installed version">v__APP_VERSION__</span>
     <div class="menu"><button>File</button><div class="dropdown"><button onclick="newProject()">New project</button><button onclick="openProject()">Open project…</button><button onclick="saveProject()">Save project…</button><button onclick="resetView()">Reset view</button></div></div>
     <div class="menu"><button>View</button><div class="dropdown"><button onclick="viewMode='points';showSelected()">Control points</button><button onclick="viewMode='matches';showSelected()">Match lines</button><button onclick="viewMode='warp';showSelected()">Warped blend</button></div></div>
     <div class="menu"><button>Help</button><div class="dropdown"><button onclick="setStatus('Enter the lens projection, focal length and crop factor before alignment.')">Lens setup help</button><button onclick="showAbout()">About</button></div></div>
