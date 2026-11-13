@@ -36,6 +36,37 @@ timings is worse than no README, because it describes a program that no longer
 exists. The version and package references are enforced by tests; the timings
 are not, so they are a checklist item rather than an assumption.
 
+## When a version number changes
+
+A new version costs a reinstall on every machine, so it is earned, not automatic.
+
+**Bump the version only when the program behaves differently:**
+
+- anything that changes the stitched panorama, its resolution, its colour or its
+  timing
+- performance or memory work
+- new or changed controls that affect the result
+- dependencies, packaging, or anything a user must accept
+- bug fixes that change output
+
+**Do not bump, and do not publish a package, for:**
+
+- wording, labels, tooltips, layout, colours
+- the README, the docs, code comments
+- anything a screenshot would show but a stitch would not
+
+Those changes accumulate in the repository and ship with the next functional
+release. Nothing is lost; they simply wait for a reason to travel.
+
+**Testing a cosmetic change without a package:** run from the source tree with
+`./desktop/start-panostitch2.sh`, which serves the working copy on port 8766 and
+is always current after `git pull`. The installed program stays at its version
+until there is something functional to install.
+
+**Never publish two different packages under one version number.** That was the
+rule before this one, and it still holds: if a package is rebuilt, the version
+moves. What changes here is that cosmetic edits are not packaged at all.
+
 ## Cutting a release
 
 1. **Bump the version** in `panostitch2/__init__.py` and
