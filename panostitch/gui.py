@@ -159,8 +159,11 @@ button:disabled { cursor:default; opacity:.5; }
   pointer-events:none; }
 .patch-panel { margin-bottom:8px; }
 .patch-panel .patch-body { padding:8px 10px 10px; }
-.patch-panel img { width:100%; max-height:18vh; object-fit:contain; background:#000;
-  border-radius:6px; margin:0 0 7px; display:block; }
+.patch-canvas { display:block; margin:0 auto 7px; max-width:100%; max-height:18vh;
+  background:#000; border-radius:6px; touch-action:none; cursor:crosshair; }
+.patch-brush { display:flex; align-items:center; gap:8px; margin:0 0 7px; }
+.patch-brush label { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--muted); }
+.patch-brush input[type=range] { width:84px; }
 .patch-panel p { margin:7px 0 0; font-size:11px; line-height:1.4; }
 .patch-actions { display:flex; gap:6px; flex-wrap:wrap; }
 .patch-actions button { flex:1 1 46%; }
@@ -511,7 +514,11 @@ td:first-child { color:var(--muted); width:42%; }
         <details id="patchPanel" class="patch-panel" open hidden>
           <summary>Nadir Patch Editor</summary>
           <div class="patch-body">
-            <img id="patchPreview" alt="patch">
+            <canvas id="patchCanvas" class="patch-canvas"></canvas>
+            <div class="patch-brush">
+              <label>Brush <input type="range" id="patchBrush" min="8" max="90" value="34"></label>
+              <button id="patchUndo" type="button">Undo edits</button>
+            </div>
             <div class="patch-actions">
               <button id="patchOpen" type="button">Open in editor</button>
               <button id="patchApply" type="button">Apply patch</button>
@@ -1013,6 +1020,85 @@ function patchBoxShow(a, b) {
   box.style.height = `${Math.abs(a.y - b.y)}px`;
 }
 
+const patchMaskCanvas = () => {
+  if (!patchState.mask) {
+    patchState.mask = document.createElement("canvas");
+  }
+  return patchState.mask;
+};
+
+function patchCtx() {
+  return $("patchCanvas").getContext("2d");
+}
+
+function patchShowPreview(url) {
+  const image = new Image();
+  image.onload = () => {
+    const canvas = $("patchCanvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const mask = patchMaskCanvas();
+    mask.width = canvas.width;
+    mask.height = canvas.height;
+    mask.getContext("2d").clearRect(0, 0, mask.width, mask.height);
+    patchCtx().drawImage(image, 0, 0);
+  };
+  image.src = url;
+}
+
+function patchEventPoint(event) {
+  const canvas = $("patchCanvas");
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (event.clientX - rect.left) * (canvas.width / Math.max(1, rect.width)),
+    y: (event.clientY - rect.top) * (canvas.height / Math.max(1, rect.height)),
+    scale: canvas.width / Math.max(1, rect.width),
+  };
+}
+
+function patchStroke(from, to, radius) {
+  const canvas = $("patchCanvas");
+  const mask = patchMaskCanvas();
+  for (const [ctx, colour] of [[patchCtx(), "rgba(255,70,70,0.55)"],
+                               [mask.getContext("2d"), "#fff"]]) {
+    ctx.save();
+    ctx.strokeStyle = colour;
+    ctx.fillStyle = colour;
+    ctx.lineWidth = radius * 2;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(to.x, to.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+async function patchApplyBrush() {
+  const entry = patchState.entry;
+  const mask = patchState.mask;
+  if (!entry || !mask) return;
+  const data = mask.getContext("2d").getImageData(0, 0, mask.width, mask.height).data;
+  let painted = false;
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] > 0) { painted = true; break; }
+  }
+  if (!painted) return;
+  setStatus("Filling from the surrounding floor…");
+  const response = await fetch("/api/patch/paint", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id: entry.id, mask: mask.toDataURL("image/png") }),
+  });
+  const result = await response.json();
+  if (!response.ok) { setStatus(result.error || "The brush could not fill that."); return; }
+  patchShowPreview("/artifact/" + encodeURIComponent(entry.url) + "?t=" + Date.now());
+  setStatus("Filled from the surrounding floor. Apply patch when you are happy.");
+}
+
 function patchInfoUpdate() {
   const entry = patchState.entry;
   if (!entry) return;
@@ -1040,7 +1126,7 @@ async function patchReextract() {
     body: JSON.stringify({ id: previous }),
   });
   patchState.entry = data;
-  $("patchPreview").src = "/artifact/" + encodeURIComponent(data.url) + "?t=" + Date.now();
+  patchShowPreview("/artifact/" + encodeURIComponent(data.url) + "?t=" + Date.now());
   patchInfoUpdate();
   sphereDraw();
   setStatus("Patch updated.");
@@ -1079,7 +1165,7 @@ async function patchExtract(a, b) {
   const data = await response.json();
   if (!response.ok) { setStatus(data.error || "Could not cut a patch."); patchClose(); return; }
   patchState.entry = data;
-  $("patchPreview").src = "/artifact/" + encodeURIComponent(data.url) + "?t=" + Date.now();
+  patchShowPreview("/artifact/" + encodeURIComponent(data.url) + "?t=" + Date.now());
   patchInfoUpdate();
   $("patchHint").textContent = "Edit it in the editor, save there, then Apply patch. " +
     "Or use Discard to remove it.";
@@ -1179,6 +1265,32 @@ if ($("nadirPatch")) {
     img.addEventListener("load", () => { sphere.source = null; sphereDraw(); }, {once: true});
     setStatus("Patch applied. Look at the nadir to check it.");
   };
+  const patchCanvasEl = $("patchCanvas");
+  let brushDown = false, brushLast = null;
+  const brushRadius = point => (Number($("patchBrush").value) || 34) / 2 * point.scale;
+  patchCanvasEl.addEventListener("pointerdown", event => {
+    if (!patchState.entry) return;
+    event.preventDefault();
+    brushDown = true;
+    brushLast = patchEventPoint(event);
+    patchStroke(brushLast, brushLast, brushRadius(brushLast));
+    patchCanvasEl.setPointerCapture(event.pointerId);
+  });
+  patchCanvasEl.addEventListener("pointermove", event => {
+    if (!brushDown) return;
+    const point = patchEventPoint(event);
+    patchStroke(brushLast, point, brushRadius(point));
+    brushLast = point;
+  });
+  const endBrush = async () => {
+    if (!brushDown) return;
+    brushDown = false;
+    await patchApplyBrush();
+  };
+  patchCanvasEl.addEventListener("pointerup", endBrush);
+  patchCanvasEl.addEventListener("pointercancel", endBrush);
+  $("patchUndo").onclick = () => patchReextract();
+
   $("patchOpen").onclick = async () => {
     const editor = $("patchEditor") ? $("patchEditor").value : "";
     const response = await fetch("/api/patch/open", {
@@ -5678,7 +5790,8 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                                 "/api/save-project", "/api/new-project",
                                 "/api/cancel", "/api/cancel-save", "/api/ui-log",
                                 "/api/patch/extract", "/api/patch/apply",
-                                "/api/patch/open", "/api/patch/discard"):
+                                "/api/patch/open", "/api/patch/discard",
+                                "/api/patch/paint"):
                 self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
                 return
             length = int(self.headers.get("Content-Length", "0"))
@@ -6044,6 +6157,41 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     self._send(json.dumps({"error": f"Could not open the editor: {exc}"}).encode(),
                                "application/json", 400)
                     return
+                self._send(b'{"ok":true}', "application/json")
+                return
+            if endpoint == "/api/patch/paint":
+                with lock:
+                    items = list(state.get("patch_list") or [])
+                wanted = str(payload.get("id") or "")
+                item = next((entry for entry in items if entry["id"] == wanted), None)
+                if item is None:
+                    self._send(b'{"error":"unknown patch"}', "application/json", 400)
+                    return
+                data = str(payload.get("mask") or "")
+                if "," in data:
+                    data = data.split(",", 1)[1]
+                try:
+                    raw = base64.b64decode(data)
+                    mask = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_GRAYSCALE)
+                except Exception:
+                    mask = None
+                if mask is None:
+                    self._send(b'{"error":"the brush mask was not readable"}',
+                               "application/json", 400)
+                    return
+                picture = cv2.imread(str(item["file"]))
+                if picture is None:
+                    self._send(b'{"error":"the patch is not readable"}',
+                               "application/json", 400)
+                    return
+                if mask.shape[:2] != picture.shape[:2]:
+                    mask = cv2.resize(mask, (picture.shape[1], picture.shape[0]),
+                                      interpolation=cv2.INTER_NEAREST)
+                # Grow the stroke slightly so the edge of what was painted is
+                # covered too, then fill from the pixels around it.
+                mask = cv2.dilate(mask, np.ones((5, 5), np.uint8), iterations=1)
+                filled = cv2.inpaint(picture, mask, 4, cv2.INPAINT_TELEA)
+                cv2.imwrite(str(item["file"]), filled)
                 self._send(b'{"ok":true}', "application/json")
                 return
             if endpoint == "/api/patch/discard":
