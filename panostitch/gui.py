@@ -851,6 +851,7 @@ function sphereDraw() {
     }
   }
   ctx.putImageData(image, 0, 0);
+  patchDrawOutline(ctx, w, h);
 }
 function sphereSetVisible(on) {
   $("sphereWrap").hidden = !on;
@@ -917,6 +918,94 @@ function sphereRayAt(clientX, clientY) {
   return { lat: Math.asin(dy / len), lon: Math.atan2(dx, dz) };
 }
 
+function patchBasis(lat, lon) {
+  const c = [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)];
+  const up = [-Math.sin(lat) * Math.sin(lon), Math.cos(lat), -Math.sin(lat) * Math.cos(lon)];
+  let right = [up[1] * c[2] - up[2] * c[1], up[2] * c[0] - up[0] * c[2],
+               up[0] * c[1] - up[1] * c[0]];
+  const rl = Math.hypot(...right) || 1;
+  right = right.map(v => v / rl);
+  const ul = Math.hypot(...up) || 1;
+  return { c, right, up: up.map(v => v / ul) };
+}
+
+function patchProject(d) {
+  const canvas = $("sphereCanvas");
+  const cy = Math.cos(sphere.yaw), sy = Math.sin(sphere.yaw);
+  let dx = d[0] * cy - d[2] * sy;
+  let dz = d[0] * sy + d[2] * cy;
+  const cp = Math.cos(sphere.pitch), sp = Math.sin(sphere.pitch);
+  const dy = d[1] * cp + dz * sp;
+  const dz2 = -d[1] * sp + dz * cp;
+  if (dz2 <= 1e-4) return null;
+  const focal = (canvas.height / 2) / Math.tan(sphere.fov / 2);
+  return [canvas.width / 2 + (dx / dz2) * focal,
+          canvas.height / 2 + (dy / dz2) * focal];
+}
+
+function patchCorners() {
+  const entry = patchState.entry;
+  if (!entry) return null;
+  const { c, right, up } = patchBasis(entry.lat, entry.lon);
+  const t = Math.tan(entry.half);
+  const out = [];
+  for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const d = [c[0] + right[0] * su * t + up[0] * sv * t,
+               c[1] + right[1] * su * t + up[1] * sv * t,
+               c[2] + right[2] * su * t + up[2] * sv * t];
+    const len = Math.hypot(...d) || 1;
+    out.push(patchProject(d.map(v => v / len)));
+  }
+  return out;
+}
+
+function patchDrawOutline(ctx, w, h) {
+  if (!patchState.entry || !ctx) return;
+  const corners = patchCorners();
+  if (!corners || corners.some(point => !point)) return;
+  ctx.save();
+  ctx.strokeStyle = "#7fd1ff";
+  ctx.lineWidth = Math.max(2, w / 500);
+  ctx.setLineDash([9, 7]);
+  ctx.beginPath();
+  corners.forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.closePath();
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#7fd1ff";
+  corners.forEach(([x, y]) => {
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(6, w / 160), 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.restore();
+}
+
+function patchCanvasPoint(event) {
+  const canvas = $("sphereCanvas");
+  const rect = canvas.getBoundingClientRect();
+  const dpr = canvas.width / Math.max(1, rect.width);
+  return { x: (event.clientX - rect.left) * dpr, y: (event.clientY - rect.top) * dpr, dpr };
+}
+
+function patchHit(event) {
+  const corners = patchCorners();
+  if (!corners || corners.some(point => !point)) return "";
+  const { x, y, dpr } = patchCanvasPoint(event);
+  for (let i = 0; i < 4; i++) {
+    const [cx, cy] = corners[i];
+    if (Math.hypot(cx - x, cy - y) <= 16 * dpr) return `corner:${i}`;
+  }
+  const inside = corners.every((_, i) => {
+    const a = corners[i], b = corners[(i + 1) % 4];
+    return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) >= 0;
+  }) || corners.every((_, i) => {
+    const a = corners[i], b = corners[(i + 1) % 4];
+    return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) <= 0;
+  });
+  return inside ? "move" : "";
+}
+
 function patchBoxShow(a, b) {
   const box = $("patchBox");
   const wrap = $("sphereWrap").getBoundingClientRect();
@@ -925,6 +1014,39 @@ function patchBoxShow(a, b) {
   box.style.top = `${Math.min(a.y, b.y) - wrap.top}px`;
   box.style.width = `${Math.abs(a.x - b.x)}px`;
   box.style.height = `${Math.abs(a.y - b.y)}px`;
+}
+
+function patchInfoUpdate() {
+  const entry = patchState.entry;
+  if (!entry) return;
+  const pan = ((entry.lon * 180 / Math.PI) + 360) % 360;
+  const tilt = entry.lat * 180 / Math.PI;
+  const fov = entry.half * 2 * 180 / Math.PI;
+  $("patchInfo").textContent =
+    `Pan ${pan.toFixed(1)}°  ·  Tilt ${tilt.toFixed(1)}°  ·  FOV ${fov.toFixed(1)}°  ·  ` +
+    `drag a corner to resize, the middle to move`;
+}
+
+async function patchReextract() {
+  const entry = patchState.entry;
+  if (!entry) return;
+  const previous = entry.id;
+  setStatus("Re-cutting the patch…");
+  const response = await fetch("/api/patch/extract", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ lat: entry.lat, lon: entry.lon, half: entry.half }),
+  });
+  const data = await response.json();
+  if (!response.ok) { setStatus(data.error || "Could not re-cut the patch."); return; }
+  await fetch("/api/patch/discard", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ id: previous }),
+  });
+  patchState.entry = data;
+  $("patchPreview").src = "/artifact/" + encodeURIComponent(data.url) + "?t=" + Date.now();
+  patchInfoUpdate();
+  sphereDraw();
+  setStatus("Patch updated.");
 }
 
 function patchClose() {
@@ -961,8 +1083,7 @@ async function patchExtract(a, b) {
   if (!response.ok) { setStatus(data.error || "Could not cut a patch."); patchClose(); return; }
   patchState.entry = data;
   $("patchPreview").src = "/artifact/" + encodeURIComponent(data.url) + "?t=" + Date.now();
-  $("patchInfo").textContent = "Patch covers " + Math.round(half * 180 / Math.PI * 2) +
-    "° across, taken from the full-resolution panorama.";
+  patchInfoUpdate();
   $("patchHint").textContent = "Edit it in the editor, save there, then Apply patch. " +
     "Or use Discard to remove it.";
   $("patchModal").classList.add("visible");
@@ -995,6 +1116,45 @@ if ($("nadirPatch")) {
     patchExtract(start, { x: event.clientX, y: event.clientY });
   };
   canvas.addEventListener("pointerup", finish, true);
+
+  // Moving and resizing the patch, the way a patch tool should behave: grab a
+  // corner to resize, grab the middle to move it, release to re-cut.
+  let patchDrag = null;
+  canvas.addEventListener("pointerdown", event => {
+    if (patchState.armed || !patchState.entry) return;
+    const hit = patchHit(event);
+    if (!hit) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    patchDrag = { mode: hit };
+    canvas.setPointerCapture(event.pointerId);
+  }, true);
+  canvas.addEventListener("pointermove", event => {
+    if (!patchDrag || !patchState.entry) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const ray = sphereRayAt(event.clientX, event.clientY);
+    if (patchDrag.mode === "move") {
+      patchState.entry.lat = ray.lat;
+      patchState.entry.lon = ray.lon;
+    } else {
+      const c = patchBasis(patchState.entry.lat, patchState.entry.lon).c;
+      const v = [Math.cos(ray.lat) * Math.sin(ray.lon), Math.sin(ray.lat),
+                 Math.cos(ray.lat) * Math.cos(ray.lon)];
+      const dot = c[0] * v[0] + c[1] * v[1] + c[2] * v[2];
+      patchState.entry.half = Math.max(0.14, Math.min(1.45, Math.acos(Math.max(-1, Math.min(1, dot)))));
+    }
+    patchInfoUpdate();
+    sphereDraw();
+  }, true);
+  canvas.addEventListener("pointerup", async event => {
+    if (!patchDrag) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    patchDrag = null;
+    await patchReextract();
+  }, true);
+
   $("patchClose").onclick = patchClose;
   $("patchDiscard").onclick = async () => {
     if (patchState.entry) {
