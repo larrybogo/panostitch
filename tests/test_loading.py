@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 import pytest
 
-from panostitch2.gui import _load_images_with_progress
+from panostitch.gui import _load_images_with_progress
 
 
 def _write_frame(path, value=0):

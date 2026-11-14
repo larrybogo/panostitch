@@ -70,7 +70,7 @@ def _config_from(args, default_diag: str) -> StitchConfig:
 
 
 def main(argv=None) -> None:
-    ap = argparse.ArgumentParser(prog="panostitch2")
+    ap = argparse.ArgumentParser(prog="panostitch")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     g = sub.add_parser("generate", help="write a synthetic test dataset")

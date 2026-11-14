@@ -7,14 +7,14 @@ The repository ships a prebuilt package, so no build step is needed.
 ```sh
 git clone https://github.com/larrybogo/Panostitch.git
 cd Panostitch
-sudo apt install ./dist/panostitch_1.0.62_all.deb
+sudo apt install ./dist/panostitch_1.0.63_all.deb
 ```
 
-If you do not want to clone, download `dist/panostitch_1.0.62_all.deb` from
+If you do not want to clone, download `dist/panostitch_1.0.63_all.deb` from
 the repository page and install that file instead. `apt` resolves the
 dependencies; `dpkg -i` does not.
 
-The previous release, `dist/panostitch_1.0.61_all.deb`, is kept in the
+The previous release, `dist/panostitch_1.0.62_all.deb`, is kept in the
 repository as a fallback and installs in the same way; `1.0.49` is pinned
 alongside it as the long-standing return point.
 
@@ -47,7 +47,7 @@ reuses the existing instance rather than opening a second server. Use
 `panostitch --port 9000` to choose a port yourself, or `--allow-multiple` to
 run a second instance deliberately.
 
-State, including sessions and masks, lives under `~/.local/state/panostitch2`.
+State, including sessions and masks, lives under `~/.local/state/panostitch`.
 Removing that directory resets the application.
 
 ## Uninstalling

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from panostitch2.geometry import (angular_distance_deg, exp_so3, log_so3,
+from panostitch.geometry import (angular_distance_deg, exp_so3, log_so3,
                                  make_K, project_to_so3, skew)
 
 

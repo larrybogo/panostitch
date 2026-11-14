@@ -5,9 +5,9 @@ decide which pairs get attempted and which images are treated as a known
 ring.  Losing either one is silent -- the panorama still renders, it just
 stops being self-consistent.
 """
-from panostitch2.camera import known_ring_layout
-from panostitch2.config import StitchConfig
-from panostitch2.matcher import candidate_pairs
+from panostitch.camera import known_ring_layout
+from panostitch.config import StitchConfig
+from panostitch.matcher import candidate_pairs
 
 
 def test_known_ring_layout_accepts_every_polar_variant():

@@ -1,19 +1,19 @@
 #!/bin/sh
-# Launcher for the panostitch2 fork.  Kept separate from the original
+# Launcher for the panostitch fork.  Kept separate from the original
 # an older install (different venv, port and state directory) so
 # both builds can be run side by side.
 set -eu
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="1.0.62"
+VERSION="1.0.63"
 PYTHON="$PROJECT_ROOT/.venv/bin/python"
-PORT="${PANOSTITCH2_PORT:-8766}"
+PORT="${PANOSTITCH_PORT:-8766}"
 
 export PYTHONPATH="$PROJECT_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 export MPLCONFIGDIR="${MPLCONFIGDIR:-$PROJECT_ROOT/.cache/mpl}"
 
 if [ ! -x "$PYTHON" ]; then
-    echo "panostitch2: no interpreter at $PYTHON" >&2
+    echo "panostitch: no interpreter at $PYTHON" >&2
     echo "create it with: python3 -m venv \"$PROJECT_ROOT/.venv\" && \"$PROJECT_ROOT/.venv/bin/pip\" install -r \"$PROJECT_ROOT/requirements.txt\"" >&2
     exit 1
 fi
@@ -58,7 +58,7 @@ done
 
 URL="http://127.0.0.1:$port/"
 
-"$PYTHON" -m panostitch2 gui --no-browser --host 127.0.0.1 --port "$port" &
+"$PYTHON" -m panostitch gui --no-browser --host 127.0.0.1 --port "$port" &
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' INT TERM EXIT
 
@@ -79,7 +79,7 @@ while [ "$attempt" -lt 300 ]; do
     if port_serving_something "$port"; then
         # Answering, but its build stamp did not match.  Do not kill it out
         # from under the user: open it and say so.
-        echo "panostitch2: server on port $port is up but reports a different build" >&2
+        echo "panostitch: server on port $port is up but reports a different build" >&2
         xdg-open "$URL" >/dev/null 2>&1 &
         wait "$server_pid"
         exit $?

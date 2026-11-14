@@ -22,14 +22,14 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from panostitch2.bundle_adjust import (  # noqa: E402
+from panostitch.bundle_adjust import (  # noqa: E402
     _fisheye_observations, _fisheye_residuals, bundle_adjust,
 )
-from panostitch2.camera import initialize_cameras  # noqa: E402
-from panostitch2.detector import detect_features  # noqa: E402
-from panostitch2.gui import _build_config  # noqa: E402
-from panostitch2.match_graph import build_topology  # noqa: E402
-from panostitch2.matcher import candidate_pairs, match_all_pairs  # noqa: E402
+from panostitch.camera import initialize_cameras  # noqa: E402
+from panostitch.detector import detect_features  # noqa: E402
+from panostitch.gui import _build_config  # noqa: E402
+from panostitch.match_graph import build_topology  # noqa: E402
+from panostitch.matcher import candidate_pairs, match_all_pairs  # noqa: E402
 
 # Angular residual to pixels: the capture's focal length in pixels.
 PIXELS_PER_RADIAN = 2380.6

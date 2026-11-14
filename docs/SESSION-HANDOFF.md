@@ -1,4 +1,4 @@
-# Session handoff — Panostitch2
+# Session handoff — Panostitch
 
 **Written:** 13 November 2026, after the long-running session died on a transport
 error at turn 271.
@@ -37,15 +37,15 @@ The work order they set, and which has held for the whole project:
 
 | fact | value |
 |---|---|
-| working copy | `/home/des/Downloads/deeepseek Projects/panostitch2` |
-| branch | `panostitch2`, `main` and `master` all at `f779783`, pushed |
+| working copy | `/home/des/Downloads/deeepseek Projects/panostitch` |
+| branch | `panostitch`, `main` and `master` all at `f779783`, pushed |
 | HEAD | `f779783` Blend the panorama a band at a time, and release 1.0.61 |
 | `__version__` | **1.0.61** |
 | installed package | `panostitch 1.0.60` — 1.0.61 is built and pushed, awaiting the user's install |
 | working tree | clean |
 | tests | **74 passed** |
-| `main` | at `548f298` (renumber commit is on main, not on `panostitch2`'s remote) |
-| last stitch | 273.8 s, 10 images, peak RSS **6938 MB** (`~/.local/state/panostitch2/timings.jsonl`) |
+| `main` | at `548f298` (renumber commit is on main, not on `panostitch`'s remote) |
+| last stitch | 273.8 s, 10 images, peak RSS **6938 MB** (`~/.local/state/panostitch/timings.jsonl`) |
 
 Three commits are in the tree but **not in the installed app**, and the user's
 rule is that nothing gets built or reinstalled until a functional change is
@@ -142,7 +142,7 @@ Expected saving: ~400–700 MB at 8 MP, several GB at 112 MP.
 
 ### (b) Band the blend — the real lever
 
-`panostitch2/multiband_blend.py:29` currently allocates full-panorama
+`panostitch/multiband_blend.py:29` currently allocates full-panorama
 accumulators:
 
 ```python
@@ -216,9 +216,9 @@ Then: bump the version (a number is never reused for changed content — use
 - **Sample frames**: `/home/des/Downloads/Sample Pano /10 opencv_merged/pano_bracket_01..10.jpg`
   — 1–6 ring at 60°, 7 zenith, 8–9 nadir pair 180° apart, 10 hand-held floor
   patch. The folder also collects finished panoramas; `_image_files` excludes
-  `panostitch2-panorama*`, but a stray file has broken a run before.
-- **Artifacts**: `~/.local/state/panostitch2/sessions/run-*/`, masks under
-  `~/.local/state/panostitch2/masks/`, timings in `timings.jsonl`.
+  `panostitch-panorama*`, but a stray file has broken a run before.
+- **Artifacts**: `~/.local/state/panostitch/sessions/run-*/`, masks under
+  `~/.local/state/panostitch/masks/`, timings in `timings.jsonl`.
 - **Machine**: 15.5 GB RAM, **2 cores**, Debian, `DISPLAY=:0`.
   `strace`, `xdotool`, `gdb`, `perf` are available; there is no `rea` CLI and no
   registered REA server.

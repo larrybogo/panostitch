@@ -2651,8 +2651,27 @@ $("save").onclick = async () => {
 </html>"""
 
 
+def _state_root() -> Path:
+    """Where masks, sessions and timings live.
+
+    The program used to write under a differently named directory.  On the
+    first run after the rename that directory is adopted as-is, so masks,
+    saved projects and session artifacts are not orphaned.  If the rename
+    fails the old path keeps being used, which is better than starting empty.
+    """
+    base = Path.home() / ".local" / "state"
+    current = base / "panostitch"
+    previous = base / "panostitch2"
+    if not current.exists() and previous.exists():
+        try:
+            previous.rename(current)
+        except OSError:
+            return previous
+    return current
+
+
 def _session_root() -> Path:
-    return Path.home() / ".local" / "state" / "panostitch2" / "sessions"
+    return _state_root() / "sessions"
 
 
 def _instance_file() -> Path:
@@ -2913,7 +2932,11 @@ def _clear_recovery() -> None:
 # Names Panostitch itself writes.  Saving a panorama into the folder it was
 # built from is easy to do, and the next load must not treat that result as an
 # eleventh source image -- the matcher would happily try to align it.
-_OUTPUT_PREFIXES = ("panostitch2-panorama", "panostitch2_panorama")
+# Panoramas written by earlier builds are still excluded from the source
+# list: a finished panorama in the frames folder is not an input, whatever
+# the program was called when it wrote it.
+_OUTPUT_PREFIXES = ("panostitch-panorama", "panostitch_panorama",
+                    "panostitch2-panorama", "panostitch2_panorama")
 
 
 def _looks_like_output(path: Path) -> bool:
@@ -4572,7 +4595,7 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
             initial_panorama = "initial_panorama.jpg"
             # Keep the image suffix on the temporary file so OpenCV can
             # select the JPEG writer before the file is atomically renamed.
-            initial_tmp = out_dir / ".initial_panorama.panostitch2-tmp.jpg"
+            initial_tmp = out_dir / ".initial_panorama.panostitch-tmp.jpg"
             if not cv2.imwrite(str(initial_tmp), initial_result.panorama,
                                [cv2.IMWRITE_JPEG_QUALITY, 100]):
                 initial_panorama = None
@@ -4764,7 +4787,7 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
         # OpenCV chooses the encoder from the filename extension.  A trailing
         # `.tmp` makes cv2.imwrite fail with "could not find a writer", even
         # though the final artifact is a JPEG.
-        panorama_tmp = out_dir / ".panorama.panostitch2-tmp.jpg"
+        panorama_tmp = out_dir / ".panorama.panostitch-tmp.jpg"
         if not cv2.imwrite(str(panorama_tmp), result.panorama,
                            [cv2.IMWRITE_JPEG_QUALITY, 100]):
             raise ValueError("Could not write panorama preview")
@@ -5140,7 +5163,7 @@ def _reap_older_instances(host: str, first: int, last: int) -> int:
                 info = json.loads(reply.read())
         except Exception:
             continue
-        if info.get("name") != "panostitch2":
+        if info.get("name") not in ("panostitch", "panostitch2"):
             continue
         if info.get("version") == __version__ and info.get("build") == _BUILD:
             continue
@@ -5178,7 +5201,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
         json.dumps(initial_path or ""),
     ).replace("__APP_VERSION__", __version__).replace(
       "__DEFAULT_SAVE__",
-      str(Path.home() / "Pictures" / "panostitch2-panorama.jpg"))
+      str(Path.home() / "Pictures" / "panostitch-panorama.jpg"))
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
@@ -5230,7 +5253,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 return
             if parsed.path == "/api/version":
                 self._send(json.dumps({
-                    "name": "panostitch2",
+                    "name": "panostitch",
                     "version": __version__,
                     "build": _BUILD,
                     "pid": os.getpid(),

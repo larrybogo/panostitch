@@ -18,13 +18,13 @@ from the maintainer.
 
 ## Personal information
 
-- [x] **No personal filesystem paths in tracked files.** `desktop/panostitch2.desktop`
+- [x] **No personal filesystem paths in tracked files.** `desktop/panostitch.desktop`
       and `desktop/panostitch.dockitem` were removed; they held
       `/home/des/...` paths. Tool scripts now read `PANOSTITCH_SAMPLE` instead
       of naming a local folder.
 - [x] **No e-mail addresses in tracked files.**
 - [x] **No state, sessions, masks or recovery files tracked.** These live under
-      `~/.local/state/panostitch2` and are ignored.
+      `~/.local/state/panostitch` and are ignored.
 - [ ] **Screenshots show a private house.** The README images show the terrace
       and the interior. Publishing them identifies the property. Confirm you
       are content with that, or use a neutral location for the public images.
@@ -73,7 +73,7 @@ from the maintainer.
 - [ ] **The application runs a local web server.** It binds to `127.0.0.1`
       only, so it is not reachable from the network, but a reader should know
       that it opens a port and that the browser is the interface.
-- [ ] **State is written under `~/.local/state/panostitch2`**, including
+- [ ] **State is written under `~/.local/state/panostitch`**, including
       masks and session checkpoints, and is not encrypted. Anyone with access
       to the account can read it.
 
@@ -84,4 +84,4 @@ from the maintainer.
    them shows a filesystem path, browser chrome or personal data.
 2. Decide on the third-party sample sets and the rollback tags.
 3. Confirm the property in the screenshots is acceptable to publish.
-4. Tag the release with the version in `panostitch2/__init__.py`.
+4. Tag the release with the version in `panostitch/__init__.py`.

@@ -20,12 +20,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from panostitch2.bundle_adjust import bundle_adjust                     # noqa: E402
-from panostitch2.camera import initialize_cameras                      # noqa: E402
-from panostitch2.gain_compensate import compute_gains      # noqa: E402
-from panostitch2.gui import _build_config                              # noqa: E402
-from panostitch2.match_graph import build_topology                     # noqa: E402
-from panostitch2.project import scaled_camera, unwrap_longitudes, warp_image  # noqa: E402
+from panostitch.bundle_adjust import bundle_adjust                     # noqa: E402
+from panostitch.camera import initialize_cameras                      # noqa: E402
+from panostitch.gain_compensate import compute_gains      # noqa: E402
+from panostitch.gui import _build_config                              # noqa: E402
+from panostitch.match_graph import build_topology                     # noqa: E402
+from panostitch.project import scaled_camera, unwrap_longitudes, warp_image  # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -41,7 +41,7 @@ def main(argv=None) -> int:
         project = json.load(handle)
     folder = project["image_folder"]
     files = [Path(folder) / name for name in project["image_order"]]
-    cfg = _build_config(project.get("settings", {}), Path("/tmp/panostitch2-exp"))
+    cfg = _build_config(project.get("settings", {}), Path("/tmp/panostitch-exp"))
     cfg.exposure_compensation = True
     cfg.save_diagnostics = False
 

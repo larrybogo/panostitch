@@ -4,7 +4,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from panostitch2 import gui
+from panostitch import gui
 
 
 def _write(path, values):

@@ -25,8 +25,8 @@ The plan is therefore:
 
 | | |
 |---|---|
-| working copy | `/home/des/Downloads/deeepseek Projects/panostitch2` |
-| branch | `panostitch2` |
+| working copy | `/home/des/Downloads/deeepseek Projects/panostitch` |
+| branch | `panostitch` |
 | version | 1.0.60 installed; 1.0.61 is the first release of this plan |
 | tests | 74 passing |
 | calibration set | ten frames: 1–6 ring at 60°, 7 zenith, 8–9 nadir at 180°, 10 hand-held floor patch |

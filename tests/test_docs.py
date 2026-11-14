@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def version() -> str:
-    text = (ROOT / "panostitch2" / "__init__.py").read_text(encoding="utf-8")
+    text = (ROOT / "panostitch" / "__init__.py").read_text(encoding="utf-8")
     match = re.search(r'__version__\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', text)
-    assert match, "no __version__ in panostitch2/__init__.py"
+    assert match, "no __version__ in panostitch/__init__.py"
     return match.group(1)
 
 

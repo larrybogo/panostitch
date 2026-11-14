@@ -25,13 +25,13 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from panostitch2.bundle_adjust import bundle_adjust          # noqa: E402
-from panostitch2.camera import Camera, initialize_cameras     # noqa: E402
-from panostitch2.config import StitchConfig                   # noqa: E402
-from panostitch2.detector import detect_features  # noqa: E402
-from panostitch2.gui import _build_config                     # noqa: E402
-from panostitch2.match_graph import PanoramaTopology, build_topology  # noqa: E402
-from panostitch2.matcher import match_all_pairs               # noqa: E402
+from panostitch.bundle_adjust import bundle_adjust          # noqa: E402
+from panostitch.camera import Camera, initialize_cameras     # noqa: E402
+from panostitch.config import StitchConfig                   # noqa: E402
+from panostitch.detector import detect_features  # noqa: E402
+from panostitch.gui import _build_config                     # noqa: E402
+from panostitch.match_graph import PanoramaTopology, build_topology  # noqa: E402
+from panostitch.matcher import match_all_pairs               # noqa: E402
 
 
 def load_project(path: str):
@@ -70,7 +70,7 @@ def main(argv=None) -> int:
 
     project, files = load_project(args.project)
     cfg: StitchConfig = _build_config(project.get("settings", {}),
-                                      Path("/tmp/panostitch2-diag"))
+                                      Path("/tmp/panostitch-diag"))
     if args.max_features:
         cfg.max_features = args.max_features
     if args.work_megapix:
@@ -148,8 +148,8 @@ def main(argv=None) -> int:
 
     # Pixel-space residuals, bucketed by radius.  A pose error shifts the
     # overlap uniformly; a focal or distortion error grows with radius.
-    from panostitch2.fisheye import crop_radius as _crop_radius
-    from panostitch2.fisheye import pixels_to_rays, rays_to_pixels
+    from panostitch.fisheye import crop_radius as _crop_radius
+    from panostitch.fisheye import pixels_to_rays, rays_to_pixels
 
     buckets = [[] for _ in range(5)]
     for pm in sorted(pairs, key=lambda p: (p.i, p.j)):
@@ -198,7 +198,7 @@ def main(argv=None) -> int:
 
 
 def _rays(points: np.ndarray, camera: Camera):
-    from panostitch2.fisheye import pixels_to_rays
+    from panostitch.fisheye import pixels_to_rays
     return pixels_to_rays(points, camera.size, camera.focal, camera.center,
                           camera.fisheye_factor, camera.fisheye_distortion,
                           camera.fisheye_crop_radius)

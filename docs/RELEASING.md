@@ -59,7 +59,7 @@ Those changes accumulate in the repository and ship with the next functional
 release. Nothing is lost; they simply wait for a reason to travel.
 
 **Testing a cosmetic change without a package:** run from the source tree with
-`./desktop/start-panostitch2.sh`, which serves the working copy on port 8766 and
+`./desktop/start-panostitch.sh`, which serves the working copy on port 8766 and
 is always current after `git pull`. The installed program stays at its version
 until there is something functional to install.
 
@@ -69,8 +69,8 @@ moves. What changes here is that cosmetic edits are not packaged at all.
 
 ## Cutting a release
 
-1. **Bump the version** in `panostitch2/__init__.py` and
-   `desktop/start-panostitch2.sh`, and in the README's "Current version" line.
+1. **Bump the version** in `panostitch/__init__.py` and
+   `desktop/start-panostitch.sh`, and in the README's "Current version" line.
 2. **Build**: `./packaging/build-deb.sh`. This writes
    `dist/panostitch_<version>_all.deb` and removes any package older than the
    previous release.
@@ -84,7 +84,7 @@ moves. What changes here is that cosmetic edits are not packaged at all.
    ```
 5. **Commit both packages** — the new one and the previous one — with the
    version bump and any code changes.
-6. **Push** to `main`, `panostitch2` and `master`.
+6. **Push** to `main`, `panostitch` and `master`.
 7. **Update the README speed table** with measurements from this build.
 8. **Verify from a clone**: the repository should contain the package, and its
    checksum should match the one just built.

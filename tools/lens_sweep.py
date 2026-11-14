@@ -18,10 +18,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from panostitch2.config import StitchConfig                    # noqa: E402
-from panostitch2.fisheye import (crop_radius, focal_pixels, lens_center,  # noqa: E402
+from panostitch.config import StitchConfig                    # noqa: E402
+from panostitch.fisheye import (crop_radius, focal_pixels, lens_center,  # noqa: E402
                                  kabsch_rotation, pixels_to_rays)
-from panostitch2.gui import _build_config                      # noqa: E402
+from panostitch.gui import _build_config                      # noqa: E402
 
 
 def evaluate(pairs, sizes, cfg: StitchConfig, fov_deg: float, factor: float,
@@ -63,7 +63,7 @@ def main(argv=None) -> int:
     import json
     with open(args.project) as handle:
         project = json.load(handle)
-    cfg = _build_config(project.get("settings", {}), Path("/tmp/panostitch2-sweep"))
+    cfg = _build_config(project.get("settings", {}), Path("/tmp/panostitch-sweep"))
     with open(args.cache, "rb") as handle:
         cached = pickle.load(handle)
     pairs = cached["pairs"]

@@ -58,7 +58,7 @@ def running_app(folder: str = ""):
     port = free_port()
     env = dict(os.environ, HOME=str(SCRATCH_HOME), PYTHONPATH=str(ROOT))
     server = subprocess.Popen(
-        [sys.executable, "-m", "panostitch2", "gui", "--no-browser",
+        [sys.executable, "-m", "panostitch", "gui", "--no-browser",
          "--host", "127.0.0.1", "--port", str(port), "--allow-multiple"],
         env=env, cwd=str(ROOT),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

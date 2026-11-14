@@ -19,12 +19,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from panostitch2.bundle_adjust import bundle_adjust                     # noqa: E402
-from panostitch2.camera import initialize_cameras                      # noqa: E402
-from panostitch2.fisheye import (crop_radius, pixels_to_rays,          # noqa: E402
+from panostitch.bundle_adjust import bundle_adjust                     # noqa: E402
+from panostitch.camera import initialize_cameras                      # noqa: E402
+from panostitch.fisheye import (crop_radius, pixels_to_rays,          # noqa: E402
                                  rays_to_pixels)
-from panostitch2.gui import _build_config                              # noqa: E402
-from panostitch2.match_graph import build_topology                     # noqa: E402
+from panostitch.gui import _build_config                              # noqa: E402
+from panostitch.match_graph import build_topology                     # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -36,7 +36,7 @@ def main(argv=None) -> int:
 
     with open(args.project) as handle:
         project = json.load(handle)
-    cfg = _build_config(project.get("settings", {}), Path("/tmp/panostitch2-field"))
+    cfg = _build_config(project.get("settings", {}), Path("/tmp/panostitch-field"))
     if args.variant == "generic":
         cfg.capture_layout = "auto"
     with open(args.cache, "rb") as handle:

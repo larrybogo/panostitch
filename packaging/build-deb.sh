@@ -9,7 +9,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$ROOT/panostitch2/__init__.py")
+VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$ROOT/panostitch/__init__.py")
 OUT=${1:-$ROOT/dist}
 NAME=panostitch
 STAGE=$(mktemp -d)
@@ -24,8 +24,8 @@ mkdir -p "$PKG/DEBIAN" \
          "$PKG/usr/share/doc/$NAME"
 
 
-cp -r "$ROOT/panostitch2" "$PKG/usr/lib/panostitch/"
-rm -rf "$PKG/usr/lib/panostitch/panostitch2/__pycache__"
+cp -r "$ROOT/panostitch" "$PKG/usr/lib/panostitch/"
+rm -rf "$PKG/usr/lib/panostitch/panostitch/__pycache__"
 find "$PKG/usr/lib/panostitch" -name '*.pyc' -delete
 
 cp "$ROOT/assets/panostitch.png" "$PKG/usr/share/icons/hicolor/512x512/apps/$NAME.png"
@@ -34,7 +34,7 @@ cat > "$PKG/usr/bin/$NAME" <<'WRAPPER'
 #!/bin/sh
 # Start the local Panostitch server and open it in the default browser.
 export PYTHONPATH="/usr/lib/panostitch${PYTHONPATH:+:$PYTHONPATH}"
-exec /usr/bin/python3 -m panostitch2 gui "$@"
+exec /usr/bin/python3 -m panostitch gui "$@"
 WRAPPER
 chmod 0755 "$PKG/usr/bin/$NAME"
 
@@ -50,6 +50,17 @@ StartupNotify=true
 Categories=Graphics;Photography;
 DESKTOP
 chmod 0644 "$PKG/usr/share/applications/$NAME.desktop"
+
+# Earlier packages installed the Python modules under a directory named after
+# the program's former name.  Remove it, or an upgrade leaves two copies on
+# disk and a stale one can shadow the new package.
+cat > "$PKG/DEBIAN/postinst" <<'POSTINST'
+#!/bin/sh
+set -e
+rm -rf /usr/lib/panostitch/panostitch2
+exit 0
+POSTINST
+chmod 0755 "$PKG/DEBIAN/postinst"
 
 SIZE=$(du -sk "$PKG/usr" | cut -f1)
 cat > "$PKG/DEBIAN/control" <<CONTROL
@@ -117,7 +128,7 @@ Port to listen on (default 8766).
 .B \-\-no-browser
 Do not open a browser window.
 .SH FILES
-.I ~/.local/state/panostitch2
+.I ~/.local/state/panostitch
 holds sessions, masks and the timing history.
 .SH AUTHOR
 Panostitch contributors.
@@ -128,6 +139,9 @@ gzip -9n "$PKG/usr/share/man/man1/$NAME.1"
 find "$PKG" -type d -exec chmod 0755 {} +
 find "$PKG" -type f -exec chmod 0644 {} +
 chmod 0755 "$PKG/usr/bin/$NAME"
+# The sweep above makes every file 0644; maintainer scripts have to stay
+# executable or dpkg-deb refuses to build the package.
+[ -f "$PKG/DEBIAN/postinst" ] && chmod 0755 "$PKG/DEBIAN/postinst"
 gzip -9n -c "$ROOT/README.md" > "$PKG/usr/share/doc/$NAME/README.md.gz" 2>/dev/null || true
 chmod 0644 "$PKG/usr/share/doc/$NAME/README.md.gz"
 

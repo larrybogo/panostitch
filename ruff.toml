@@ -12,4 +12,4 @@ ignore = ["E501", "F841"]
 
 [lint.per-file-ignores]
 # The interface is one large HTML string; keep style noise out of it.
-"panostitch2/gui.py" = ["F401"]
+"panostitch/gui.py" = ["F401"]
