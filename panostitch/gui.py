@@ -4972,6 +4972,22 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                            [cv2.IMWRITE_JPEG_QUALITY, 100]):
             raise ValueError("Could not write panorama preview")
         os.replace(panorama_tmp, out_dir / panorama)
+        # A new panorama makes the old unpatched copy and the patches cut from
+        # it meaningless: applying them later would paste the previous render
+        # over this one.  Start the patch slate clean.
+        stale_base = out_dir / "panorama_base.jpg"
+        if stale_base.exists():
+            try:
+                stale_base.unlink()
+            except OSError:
+                pass
+        with lock:
+            for entry in list(state.get("patch_list") or []):
+                try:
+                    Path(entry["file"]).unlink()
+                except (OSError, KeyError):
+                    pass
+            state["patch_list"] = []
         panorama_overlay = "panorama_editor.jpg"
         _save_panorama_editor_overlay(
             result.panorama, result.label_map, out_dir / panorama_overlay)
