@@ -157,16 +157,13 @@ button:disabled { cursor:default; opacity:.5; }
 #sphereWrap { position:relative; width:100%; height:62vh; background:#000; }
 .patch-box { position:absolute; border:2px dashed #7fd1ff; background:rgba(127,209,255,.16);
   pointer-events:none; }
-.patch-modal { display:none; position:fixed; inset:0; z-index:30; background:#000a;
-  align-items:center; justify-content:center; }
-.patch-modal.visible { display:flex; }
-.patch-card { width:min(720px, calc(100vw - 32px)); max-height:calc(100vh - 40px);
-  overflow:auto; background:var(--panel); border:1px solid var(--line);
-  border-radius:10px; padding:16px; }
-.patch-card h3 { margin:0 0 6px; }
-.patch-card img { width:100%; max-height:52vh; object-fit:contain; background:#000;
-  border-radius:6px; margin:10px 0; }
-.patch-actions { display:flex; gap:8px; flex-wrap:wrap; }
+.patch-panel { margin-bottom:8px; }
+.patch-panel .patch-body { padding:8px 10px 10px; }
+.patch-panel img { width:100%; max-height:18vh; object-fit:contain; background:#000;
+  border-radius:6px; margin:0 0 7px; display:block; }
+.patch-panel p { margin:7px 0 0; font-size:11px; line-height:1.4; }
+.patch-actions { display:flex; gap:6px; flex-wrap:wrap; }
+.patch-actions button { flex:1 1 46%; }
 #sphereCanvas { width:100%; height:100%; display:block; cursor:grab; }
 #sphereWrap .sphere-hint { position:absolute; left:10px; bottom:8px; font-size:11px;
   color:#cfd8e3; background:rgba(0,0,0,0.45); padding:3px 7px; border-radius:5px; pointer-events:none; }
@@ -355,20 +352,6 @@ td:first-child { color:var(--muted); width:42%; }
 </style>
 </head>
 <body>
-<div id="patchModal" class="patch-modal">
-  <div class="patch-card">
-    <h3>Nadir Patch Editor</h3>
-    <p class="muted" id="patchHint">Drag a box over the area to edit, then work on the flat picture.</p>
-    <img id="patchPreview" alt="patch">
-    <p class="muted" id="patchInfo"></p>
-    <div class="patch-actions">
-      <button id="patchOpen" type="button">Open in editor</button>
-      <button id="patchApply" type="button">Apply patch</button>
-      <button id="patchDiscard" type="button">Discard</button>
-      <button id="patchClose" type="button">Close</button>
-    </div>
-  </div>
-</div>
 <div id="progressModal" role="status" aria-live="polite">
   <div class="progress-card">
     <h3 id="progressTitle">Working…</h3>
@@ -525,6 +508,20 @@ td:first-child { color:var(--muted); width:42%; }
         </div>
       </div>
       <div class="pano-editor-sidebar">
+        <details id="patchPanel" class="patch-panel" open hidden>
+          <summary>Nadir Patch Editor</summary>
+          <div class="patch-body">
+            <img id="patchPreview" alt="patch">
+            <div class="patch-actions">
+              <button id="patchOpen" type="button">Open in editor</button>
+              <button id="patchApply" type="button">Apply patch</button>
+              <button id="patchDiscard" type="button">Discard</button>
+              <button id="patchClose" type="button">Close</button>
+            </div>
+            <p class="muted" id="patchInfo"></p>
+            <p class="muted" id="patchHint">Drag a corner to resize, the middle to move.</p>
+          </div>
+        </details>
         <details open><summary>Display</summary><div class="pano-settings-body">
           <label class="check-label"><input id="panoShowMap" type="checkbox" disabled> Show red stitch map</label>
           <p class="settings-note">The map is diagnostic only. It does not alter the clean saved panorama.</p>
@@ -1050,7 +1047,7 @@ async function patchReextract() {
 }
 
 function patchClose() {
-  $("patchModal").classList.remove("visible");
+  $("patchPanel").hidden = true;
   $("patchBox").hidden = true;
   patchState.drag = null;
 }
@@ -1086,7 +1083,8 @@ async function patchExtract(a, b) {
   patchInfoUpdate();
   $("patchHint").textContent = "Edit it in the editor, save there, then Apply patch. " +
     "Or use Discard to remove it.";
-  $("patchModal").classList.add("visible");
+  $("patchPanel").hidden = false;
+  $("patchPanel").open = true;
   setStatus("Patch ready to edit.");
 }
 
