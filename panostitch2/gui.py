@@ -1319,10 +1319,14 @@ function renderPairSelectors() {
   const makeStrip = (containerId, side) => {
     const strip = $(containerId); if (!strip) return;
     strip.innerHTML = "";
-    sourceEntries.forEach((source, index) => {
+    sourceEntries.forEach(source => {
       if (removedSources.has(source.name)) return;
+      // Image numbers, not list positions.  Removing a frame leaves a gap in
+      // the list, and the alignment results are keyed by image number, so the
+      // two stop agreeing the moment anything is deleted.
+      const imageIndex = source.index - 1;
       const button = document.createElement("button");
-      button.className = "image-choice" + ((side === "left" ? editorLeftIndex : editorRightIndex) === index ? " active" : "");
+      button.className = "image-choice" + ((side === "left" ? editorLeftIndex : editorRightIndex) === imageIndex ? " active" : "");
       button.title = source.name;
       const image = document.createElement("img");
       image.src = "/artifact/" + encodeURIComponent(source.thumbnail) + "?t=" + Date.now();
@@ -1331,8 +1335,8 @@ function renderPairSelectors() {
       number.textContent = source.index;
       button.append(image, number);
       button.onclick = () => {
-        if (side === "left") editorLeftIndex = index;
-        else editorRightIndex = index;
+        if (side === "left") editorLeftIndex = imageIndex;
+        else editorRightIndex = imageIndex;
         pendingPoint = null;
         showEditor();
       };
@@ -1552,7 +1556,9 @@ function commitPendingEditorPoint(rightPoint) {
   });
   renderEditorPoints();
   setStatus("Manual control point added. Click Refine Image after finishing your edits."); markStep(6);
-  $("editorStatus").textContent = `Saved M${manualNumber}; ${manualPoints[key].length} manual point pair${manualPoints[key].length === 1 ? "" : "s"} for image pair ${a + 1}–${b + 1}. Click another left-image feature to add more.`;
+  const total = Object.values(manualPoints).reduce(
+    (count, list) => count + (list ? list.length : 0), 0);
+  $("editorStatus").textContent = `${total} control point${total === 1 ? "" : "s"} added — M${manualNumber} on pair ${a + 1}–${b + 1} (${manualPoints[key].length} on this pair). Click Refine Image when you have enough, or click another feature to add more.`;
   return true;
 }
 function startPendingDrag(side, event) {
@@ -1732,8 +1738,10 @@ function showEditor() {
     return;
   }
   const r = reports[pairIndex];
-  const leftSource = sourceEntries[editorLeftIndex];
-  const rightSource = sourceEntries[editorRightIndex];
+  const sourceByImageIndex = index => sourceEntries.find(
+    source => !removedSources.has(source.name) && source.index - 1 === index);
+  const leftSource = sourceByImageIndex(editorLeftIndex);
+  const rightSource = sourceByImageIndex(editorRightIndex);
   if (!r || !leftSource || !rightSource) return;
   const pairKey = `${editorLeftIndex}-${editorRightIndex}`;
   if (pairKey !== lastEditorPair) { lastEditorPair = pairKey; editorZoom = 0.14; editorFit = false; }
@@ -1814,6 +1822,13 @@ function selectPair(index) {
   if (!$("controlEditor").hidden) showEditor();
 }
 function render(data) {
+  const manualTotal = Object.values(data.manual_points || {}).reduce(
+    (count, list) => count + (list ? list.length : 0), 0);
+  if (manualTotal > 0) {
+    markStep(6);
+    const badge = document.getElementById("done6");
+    if (badge) badge.textContent = `- done (${manualTotal})`;
+  }
   const previousReports = reports;
   if (Array.isArray(data.pairs)) reports = data.pairs;
   // A new run replaces the pair list.  Keep the selection inside it and
