@@ -26,6 +26,7 @@ import numpy as np
 import copy
 
 from .cli import IMG_EXTS
+from . import patches as patch_tools
 from . import __version__
 from .config import StitchConfig
 from .detector import descriptor_norm, detect_features
@@ -150,7 +151,22 @@ button { cursor:pointer; color:#07120b; background:var(--good); border:0; border
 button:disabled { cursor:default; opacity:.5; }
 #run { margin:0; }
 #status { margin-top:10px; padding:6px 0; border:0; color:var(--muted); white-space:pre-wrap; }
-#sphereWrap { position:relative; width:100%; height:100%; background:#000; }
+/* The flat panorama image gives the panel its height.  When the 360 view
+   replaces it there is nothing left to size the box, so the canvas used to
+   collapse to the 160px minimum.  Give the sphere its own height. */
+#sphereWrap { position:relative; width:100%; height:62vh; background:#000; }
+.patch-box { position:absolute; border:2px dashed #7fd1ff; background:rgba(127,209,255,.16);
+  pointer-events:none; }
+.patch-modal { display:none; position:fixed; inset:0; z-index:30; background:#000a;
+  align-items:center; justify-content:center; }
+.patch-modal.visible { display:flex; }
+.patch-card { width:min(720px, calc(100vw - 32px)); max-height:calc(100vh - 40px);
+  overflow:auto; background:var(--panel); border:1px solid var(--line);
+  border-radius:10px; padding:16px; }
+.patch-card h3 { margin:0 0 6px; }
+.patch-card img { width:100%; max-height:52vh; object-fit:contain; background:#000;
+  border-radius:6px; margin:10px 0; }
+.patch-actions { display:flex; gap:8px; flex-wrap:wrap; }
 #sphereCanvas { width:100%; height:100%; display:block; cursor:grab; }
 #sphereWrap .sphere-hint { position:absolute; left:10px; bottom:8px; font-size:11px;
   color:#cfd8e3; background:rgba(0,0,0,0.45); padding:3px 7px; border-radius:5px; pointer-events:none; }
@@ -339,6 +355,20 @@ td:first-child { color:var(--muted); width:42%; }
 </style>
 </head>
 <body>
+<div id="patchModal" class="patch-modal">
+  <div class="patch-card">
+    <h3>Nadir Patch Editor</h3>
+    <p class="muted" id="patchHint">Drag a box over the area to edit, then work on the flat picture.</p>
+    <img id="patchPreview" alt="patch">
+    <p class="muted" id="patchInfo"></p>
+    <div class="patch-actions">
+      <button id="patchOpen" type="button">Open in editor</button>
+      <button id="patchApply" type="button">Apply patch</button>
+      <button id="patchDiscard" type="button">Discard</button>
+      <button id="patchClose" type="button">Close</button>
+    </div>
+  </div>
+</div>
 <div id="progressModal" role="status" aria-live="polite">
   <div class="progress-card">
     <h3 id="progressTitle">Working…</h3>
@@ -482,6 +512,7 @@ td:first-child { color:var(--muted); width:42%; }
   </div>
   <div id="panoPanel" class="result-panel">
     <div class="toolbar"><strong>Panorama</strong><button id="sphereToggle" disabled>360 view</button>
+    <button id="nadirPatch" disabled>Nadir Patch Editor</button>
     <button id="panoMapToggle" disabled>Show stitch map</button><span class="muted">red lines = seam ownership · labels = source image numbers</span></div>
     <div class="pano-editor-shell">
       <div class="viewer">
@@ -489,6 +520,7 @@ td:first-child { color:var(--muted); width:42%; }
         <img id="panoImg" hidden>
         <div id="sphereWrap" hidden>
           <canvas id="sphereCanvas"></canvas>
+          <div id="patchBox" class="patch-box" hidden></div>
           <div class="sphere-hint">drag to look around · wheel to zoom · double-click to reset</div>
         </div>
       </div>
@@ -752,7 +784,11 @@ function enableProgressDrag() {
 // no external viewer, and the same code will serve the patch tool because it
 // already knows how a screen point maps to a longitude and latitude.
 const sphere = {
-  yaw: 0, pitch: 0, fov: 75 * Math.PI / 180,
+  // Look straight down at the nadir to begin with: that is the part of the
+  // sphere this view exists to show, and it is where patches are placed.
+  // Positive pitch is downward here: the ray's y becomes -dz after the pitch
+  // rotation, and a negative latitude is the floor.
+  yaw: 0, pitch: Math.PI / 2, fov: 75 * Math.PI / 180,
   source: null, w: 0, h: 0, data: null, box: null, drag: null, ready: false,
 };
 function sphereEnsureSource() {
@@ -849,9 +885,152 @@ if ($("sphereToggle")) {
     sphereDraw();
   }, { passive: false });
   canvas.addEventListener("dblclick", () => {
-    sphere.yaw = 0; sphere.pitch = 0; sphere.fov = 75 * Math.PI / 180; sphereDraw();
+    sphere.yaw = 0; sphere.pitch = Math.PI / 2; sphere.fov = 75 * Math.PI / 180;
+    sphereDraw();
   });
   window.addEventListener("resize", () => { if (!$("sphereWrap").hidden) sphereDraw(); });
+}
+
+// ---- Nadir Patch Editor ---------------------------------------------------
+// The same projection the viewer draws with, used backwards: a point on the
+// canvas is a ray, and the ray is a latitude and longitude.  A drag selects a
+// direction and a width; the server cuts that square out of the full-resolution
+// panorama so the patch is not limited by what is on screen.
+const patchState = { armed: false, drag: null, entry: null };
+
+function sphereRayAt(clientX, clientY) {
+  const canvas = $("sphereCanvas");
+  const rect = canvas.getBoundingClientRect();
+  const dpr = canvas.width / Math.max(1, rect.width);
+  const x = (clientX - rect.left) * dpr;
+  const y = (clientY - rect.top) * dpr;
+  const w = canvas.width, h = canvas.height;
+  const focal = (h / 2) / Math.tan(sphere.fov / 2);
+  let dx = (x - w / 2) / focal, dy = (y - h / 2) / focal, dz = 1.0;
+  const cp = Math.cos(sphere.pitch), sp = Math.sin(sphere.pitch);
+  const ny = dy * cp - dz * sp, nz = dy * sp + dz * cp;
+  dy = ny; dz = nz;
+  const cy = Math.cos(sphere.yaw), sy = Math.sin(sphere.yaw);
+  const nx = dx * cy + dz * sy, nz2 = -dx * sy + dz * cy;
+  dx = nx; dz = nz2;
+  const len = Math.hypot(dx, dy, dz);
+  return { lat: Math.asin(dy / len), lon: Math.atan2(dx, dz) };
+}
+
+function patchBoxShow(a, b) {
+  const box = $("patchBox");
+  const wrap = $("sphereWrap").getBoundingClientRect();
+  box.hidden = false;
+  box.style.left = `${Math.min(a.x, b.x) - wrap.left}px`;
+  box.style.top = `${Math.min(a.y, b.y) - wrap.top}px`;
+  box.style.width = `${Math.abs(a.x - b.x)}px`;
+  box.style.height = `${Math.abs(a.y - b.y)}px`;
+}
+
+function patchClose() {
+  $("patchModal").classList.remove("visible");
+  $("patchBox").hidden = true;
+  patchState.drag = null;
+}
+
+async function patchExtract(a, b) {
+  const canvas = $("sphereCanvas");
+  const rect = canvas.getBoundingClientRect();
+  if (Math.abs(a.x - b.x) < 12 || Math.abs(a.y - b.y) < 12) {
+    patchClose();
+    setStatus("Drag a bigger box to select a patch area.");
+    return;
+  }
+  const centre = sphereRayAt((a.x + b.x) / 2, (a.y + b.y) / 2);
+  const corners = [[a.x, a.y], [b.x, a.y], [a.x, b.y], [b.x, b.y]]
+    .map(([x, y]) => sphereRayAt(x, y));
+  const toVector = ({ lat, lon }) => [
+    Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)];
+  const c = toVector(centre);
+  const half = Math.max(...corners.map(corner => {
+    const v = toVector(corner);
+    const dot = c[0] * v[0] + c[1] * v[1] + c[2] * v[2];
+    return Math.acos(Math.max(-1, Math.min(1, dot)));
+  }));
+  setStatus("Cutting the patch out of the panorama…");
+  const response = await fetch("/api/patch/extract", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({ lat: centre.lat, lon: centre.lon, half }),
+  });
+  const data = await response.json();
+  if (!response.ok) { setStatus(data.error || "Could not cut a patch."); patchClose(); return; }
+  patchState.entry = data;
+  $("patchPreview").src = "/artifact/" + encodeURIComponent(data.url) + "?t=" + Date.now();
+  $("patchInfo").textContent = "Patch covers " + Math.round(half * 180 / Math.PI * 2) +
+    "° across, taken from the full-resolution panorama.";
+  $("patchHint").textContent = "Edit it in the editor, save there, then Apply patch. " +
+    "Or use Discard to remove it.";
+  $("patchModal").classList.add("visible");
+  setStatus("Patch ready to edit.");
+}
+
+if ($("nadirPatch")) {
+  $("nadirPatch").onclick = () => {
+    if ($("sphereWrap").hidden) sphereSetVisible(true);
+    sphere.yaw = 0; sphere.pitch = Math.PI / 2; sphereDraw();
+    patchState.armed = true;
+    setStatus("Drag a box over the floor area to edit.");
+  };
+  const canvas = $("sphereCanvas");
+  canvas.addEventListener("pointerdown", event => {
+    if (!patchState.armed) return;
+    event.preventDefault();
+    patchState.drag = { x: event.clientX, y: event.clientY };
+    patchBoxShow(patchState.drag, patchState.drag);
+  }, true);
+  canvas.addEventListener("pointermove", event => {
+    if (!patchState.armed || !patchState.drag) return;
+    patchBoxShow(patchState.drag, { x: event.clientX, y: event.clientY });
+  }, true);
+  const finish = event => {
+    if (!patchState.armed || !patchState.drag) return;
+    const start = patchState.drag;
+    patchState.drag = null;
+    patchState.armed = false;
+    patchExtract(start, { x: event.clientX, y: event.clientY });
+  };
+  canvas.addEventListener("pointerup", finish, true);
+  $("patchClose").onclick = patchClose;
+  $("patchDiscard").onclick = async () => {
+    if (patchState.entry) {
+      await fetch("/api/patch/discard", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ id: patchState.entry.id }),
+      });
+    }
+    patchClose();
+    setStatus("Patch discarded.");
+  };
+  $("patchApply").onclick = async () => {
+    setStatus("Putting the patch back into the panorama…");
+    const response = await fetch("/api/patch/apply", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({}),
+    });
+    const data = await response.json();
+    if (!response.ok) { setStatus(data.error || "Could not apply the patch."); return; }
+    patchClose();
+    sphere.source = null;
+    const img = $("panoImg");
+    img.src = img.src.split("?")[0] + "?t=" + Date.now();
+    img.addEventListener("load", () => { sphere.source = null; sphereDraw(); }, {once: true});
+    setStatus("Patch applied. Look at the nadir to check it.");
+  };
+  $("patchOpen").onclick = async () => {
+    const editor = $("patchEditor") ? $("patchEditor").value : "";
+    const response = await fetch("/api/patch/open", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ id: patchState.entry ? patchState.entry.id : "", editor }),
+    });
+    const data = await response.json();
+    setStatus(response.ok ? "Patch opened in the editor. Save there, then click Apply patch."
+                          : (data.error || "Could not open the editor."));
+  };
 }
 
 function showProgress(title, detail, percent = 0, cancellable = false) {
@@ -1888,6 +2067,7 @@ function render(data) {
   if (panoramaOverlay && !panoramaDisplayChosen) showPanoramaOverlay = true;
   $("panoMapToggle").disabled = !panoramaOverlay;
   if ($("sphereToggle")) $("sphereToggle").disabled = !data.panorama;
+  if ($("nadirPatch")) $("nadirPatch").disabled = !data.panorama;
   $("panoShowMap").disabled = !panoramaOverlay;
   syncPanoControlsFromMain();
   if (data.panorama_stage === "stale") {
@@ -5322,7 +5502,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                                 "/api/choose-folder", "/api/choose-save-path",
                                 "/api/choose-project-path", "/api/open-project", "/api/mask",
                                 "/api/save-project", "/api/new-project",
-                                "/api/cancel", "/api/cancel-save", "/api/ui-log"):
+                                "/api/cancel", "/api/cancel-save", "/api/ui-log",
+                                "/api/patch/extract", "/api/patch/apply",
+                                "/api/patch/open", "/api/patch/discard"):
                 self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
                 return
             length = int(self.headers.get("Content-Length", "0"))
@@ -5578,6 +5760,130 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 threading.Thread(target=_merge_job,
                                  args=(state, lock, updated_manual_points, cancel_event),
                                  daemon=True).start()
+                self._send(b'{"ok":true}', "application/json")
+                return
+            if endpoint == "/api/patch/extract":
+                with lock:
+                    root = state.get("artifact_dir")
+                    panorama = state.get("panorama")
+                if not root or not panorama:
+                    self._send(json.dumps(
+                        {"error": "Stitch a panorama before editing a patch."}).encode(),
+                        "application/json", 400)
+                    return
+                try:
+                    lat = float(payload.get("lat", 0.0))
+                    lon = float(payload.get("lon", 0.0))
+                    half = float(payload.get("half", np.radians(60)))
+                except (TypeError, ValueError):
+                    self._send(b'{"error":"bad patch geometry"}', "application/json", 400)
+                    return
+                half = max(np.radians(8), min(np.radians(85), half))
+                root_path = Path(root)
+                pano_path = root_path / panorama
+                base_path = root_path / "panorama_base.jpg"
+                if not base_path.exists():
+                    shutil.copy2(pano_path, base_path)
+                pano_image = cv2.imread(str(base_path))
+                if pano_image is None:
+                    self._send(b'{"error":"the panorama is not readable"}',
+                               "application/json", 400)
+                    return
+                size = int(payload.get("size") or 0)
+                if size <= 0:
+                    size = max(768, min(3072, pano_image.shape[1] // 3))
+                patch_image = patch_tools.extract(pano_image, lat, lon, half, size)
+                patch_id = hashlib.sha1(
+                    f"{time.time()}".encode()).hexdigest()[:8]
+                name = f"patch_{patch_id}.png"
+                cv2.imwrite(str(root_path / name), patch_image)
+                entry = {"id": patch_id, "lat": lat, "lon": lon, "half": half,
+                         "file": str(root_path / name),
+                         "url": name}
+                with lock:
+                    state.setdefault("patch_list", []).append(entry)
+                    state["panorama_stage"] = "patched"
+                self._send(json.dumps({"ok": True, **entry}).encode(),
+                           "application/json")
+                return
+            if endpoint == "/api/patch/apply":
+                with lock:
+                    root = state.get("artifact_dir")
+                    panorama = state.get("panorama")
+                    items = list(state.get("patch_list") or [])
+                if not root or not panorama or not items:
+                    self._send(b'{"error":"no patch has been made yet"}',
+                               "application/json", 400)
+                    return
+                root_path = Path(root)
+                base_path = root_path / "panorama_base.jpg"
+                if not base_path.exists():
+                    self._send(b'{"error":"the unpatched panorama is missing"}',
+                               "application/json", 400)
+                    return
+                result = cv2.imread(str(base_path))
+                if result is None:
+                    self._send(b'{"error":"the unpatched panorama is not readable"}',
+                               "application/json", 400)
+                    return
+                applied = 0
+                for item in items:
+                    picture = cv2.imread(str(item["file"]))
+                    if picture is None:
+                        continue
+                    result = patch_tools.apply(result, picture,
+                                               float(item["lat"]), float(item["lon"]),
+                                               float(item["half"]))
+                    applied += 1
+                cv2.imwrite(str(root_path / panorama), result,
+                            [cv2.IMWRITE_JPEG_QUALITY, 100])
+                with lock:
+                    state["panorama_stage"] = "patched"
+                self._send(json.dumps({"ok": True, "applied": applied}).encode(),
+                           "application/json")
+                return
+            if endpoint == "/api/patch/open":
+                with lock:
+                    items = list(state.get("patch_list") or [])
+                wanted = str(payload.get("id") or "")
+                item = next((entry for entry in items if entry["id"] == wanted), None)
+                if item is None:
+                    self._send(b'{"error":"unknown patch"}', "application/json", 400)
+                    return
+                editor = str(payload.get("editor") or "").strip()
+                command = None
+                for entry in _detect_editors():
+                    if entry["id"] == editor:
+                        command = entry["command"]
+                        break
+                if command is None:
+                    self._send(json.dumps(
+                        {"error": "No image editor is available. Install one, "
+                                  "or edit the patch in the program."}).encode(),
+                        "application/json", 400)
+                    return
+                try:
+                    subprocess.Popen([command, item["file"]],
+                                     stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+                except OSError as exc:
+                    self._send(json.dumps({"error": f"Could not open the editor: {exc}"}).encode(),
+                               "application/json", 400)
+                    return
+                self._send(b'{"ok":true}', "application/json")
+                return
+            if endpoint == "/api/patch/discard":
+                wanted = str(payload.get("id") or "")
+                with lock:
+                    items = list(state.get("patch_list") or [])
+                    kept = [entry for entry in items if entry["id"] != wanted]
+                    state["patch_list"] = kept
+                for entry in items:
+                    if entry["id"] == wanted:
+                        try:
+                            Path(entry["file"]).unlink()
+                        except OSError:
+                            pass
                 self._send(b'{"ok":true}', "application/json")
                 return
             if endpoint == "/api/optimize":
