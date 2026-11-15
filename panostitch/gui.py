@@ -536,7 +536,7 @@ td:first-child { color:var(--muted); width:42%; }
             </div>
             <div class="patch-actions">
               <button id="patchOpen" type="button">Open in editor</button>
-              <button id="patchApply" type="button">Apply patch</button>
+              <button id="patchSave" type="button">Save patch</button>
               <button id="patchDiscard" type="button">Discard</button>
               <button id="patchClose" type="button">Close</button>
             </div>
@@ -916,7 +916,7 @@ if ($("sphereToggle")) {
 // canvas is a ray, and the ray is a latitude and longitude.  A drag selects a
 // direction and a width; the server cuts that square out of the full-resolution
 // panorama so the patch is not limited by what is on screen.
-const patchState = { armed: false, drag: null, entry: null };
+const patchState = { armed: false, drag: null, entry: null, saved: false };
 
 function sphereRayAt(clientX, clientY) {
   const canvas = $("sphereCanvas");
@@ -1148,9 +1148,21 @@ async function patchReextract() {
 }
 
 function patchClose() {
+  // Closing without saving must leave the panorama exactly as it was: opening
+  // the editor to look at it, then adding control points instead, is a normal
+  // thing to do and must not leave an edit behind.
+  if (patchState.entry && !patchState.saved) {
+    fetch("/api/patch/discard", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ id: patchState.entry.id }),
+    }).catch(() => {});
+  }
+  patchState.entry = null;
+  patchState.saved = false;
   $("patchPanel").hidden = true;
   $("patchBox").hidden = true;
   patchState.drag = null;
+  sphereDraw();
 }
 
 async function patchExtract(a, b) {
@@ -1297,14 +1309,15 @@ if ($("nadirPatch")) {
     patchClose();
     setStatus("Patch discarded.");
   };
-  $("patchApply").onclick = async () => {
+  $("patchSave").onclick = async () => {
     setStatus("Putting the patch back into the panorama…");
-    const response = await fetch("/api/patch/apply", {
+    const response = await fetch("/api/patch/save", {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({}),
     });
     const data = await response.json();
     if (!response.ok) { setStatus(data.error || "Could not apply the patch."); return; }
+    patchState.saved = true;
     patchClose();
     sphere.source = null;
     const img = $("panoImg");
@@ -5850,7 +5863,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                                 "/api/cancel", "/api/cancel-save", "/api/ui-log",
                                 "/api/patch/extract", "/api/patch/apply",
                                 "/api/patch/open", "/api/patch/discard",
-                                "/api/patch/paint"):
+                                "/api/patch/paint", "/api/patch/save"):
                 self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
                 return
             length = int(self.headers.get("Content-Length", "0"))
@@ -6127,10 +6140,12 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 half = max(np.radians(8), min(np.radians(85), half))
                 root_path = Path(root)
                 pano_path = root_path / panorama
+                # Cut from the unpatched panorama so a patch never contains an
+                # earlier patch.  Only a saved patch leaves that copy behind:
+                # opening the editor to look at it must leave no trace.
                 base_path = root_path / "panorama_base.jpg"
-                if not base_path.exists():
-                    shutil.copy2(pano_path, base_path)
-                pano_image = cv2.imread(str(base_path))
+                source = base_path if base_path.exists() else pano_path
+                pano_image = cv2.imread(str(source))
                 if pano_image is None:
                     self._send(b'{"error":"the panorama is not readable"}',
                                "application/json", 400)
@@ -6147,15 +6162,24 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                          "file": str(root_path / name),
                          "url": name}
                 with lock:
-                    state.setdefault("patch_list", []).append(entry)
+                    previous = state.get("patch_draft")
+                    state["patch_draft"] = entry
+                    if previous and previous.get("id") != entry["id"]:
+                        try:
+                            Path(previous["file"]).unlink()
+                        except (OSError, KeyError):
+                            pass
                 self._send(json.dumps({"ok": True, **entry}).encode(),
                            "application/json")
                 return
-            if endpoint == "/api/patch/apply":
+            if endpoint == "/api/patch/save":
                 with lock:
                     root = state.get("artifact_dir")
                     panorama = state.get("panorama")
+                    draft = state.get("patch_draft")
                     items = list(state.get("patch_list") or [])
+                    if draft:
+                        items = items + [draft]
                 if not root or not panorama or not items:
                     self._send(b'{"error":"no patch has been made yet"}',
                                "application/json", 400)
@@ -6163,9 +6187,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 root_path = Path(root)
                 base_path = root_path / "panorama_base.jpg"
                 if not base_path.exists():
-                    self._send(b'{"error":"the unpatched panorama is missing"}',
-                               "application/json", 400)
-                    return
+                    # First saved patch: keep the clean panorama underneath so
+                    # patches are reapplied rather than stacked.
+                    shutil.copy2(root_path / panorama, base_path)
                 result = cv2.imread(str(base_path))
                 if result is None:
                     self._send(b'{"error":"the unpatched panorama is not readable"}',
@@ -6182,12 +6206,18 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     applied += 1
                 cv2.imwrite(str(root_path / panorama), result,
                             [cv2.IMWRITE_JPEG_QUALITY, 100])
+                with lock:
+                    state["patch_list"] = items
+                    state["patch_draft"] = None
                 self._send(json.dumps({"ok": True, "applied": applied}).encode(),
                            "application/json")
                 return
             if endpoint == "/api/patch/open":
                 with lock:
                     items = list(state.get("patch_list") or [])
+                    draft = state.get("patch_draft")
+                if draft:
+                    items = [draft]
                 wanted = str(payload.get("id") or "")
                 item = next((entry for entry in items if entry["id"] == wanted), None)
                 if item is None:
@@ -6218,6 +6248,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             if endpoint == "/api/patch/paint":
                 with lock:
                     items = list(state.get("patch_list") or [])
+                    draft = state.get("patch_draft")
+                if draft:
+                    items = [draft]
                 wanted = str(payload.get("id") or "")
                 item = next((entry for entry in items if entry["id"] == wanted), None)
                 if item is None:
@@ -6253,15 +6286,35 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             if endpoint == "/api/patch/discard":
                 wanted = str(payload.get("id") or "")
                 with lock:
+                    draft = state.get("patch_draft")
                     items = list(state.get("patch_list") or [])
                     kept = [entry for entry in items if entry["id"] != wanted]
+                    removed_saved = len(kept) != len(items)
                     state["patch_list"] = kept
-                for entry in items:
+                    if draft and draft.get("id") == wanted:
+                        state["patch_draft"] = None
+                    root = state.get("artifact_dir")
+                    panorama = state.get("panorama")
+                for entry in items + ([draft] if draft else []):
                     if entry["id"] == wanted:
                         try:
                             Path(entry["file"]).unlink()
                         except OSError:
                             pass
+                if removed_saved and root and panorama:
+                    base_path = Path(root) / "panorama_base.jpg"
+                    if base_path.exists():
+                        # Rebuild from the clean copy so a removed patch stops
+                        # showing instead of staying baked into the panorama.
+                        rebuilt = cv2.imread(str(base_path))
+                        for entry in kept:
+                            picture = cv2.imread(str(entry["file"]))
+                            if picture is not None:
+                                rebuilt = patch_tools.apply(
+                                    rebuilt, picture, float(entry["lat"]),
+                                    float(entry["lon"]), float(entry["half"]))
+                        cv2.imwrite(str(Path(root) / panorama), rebuilt,
+                                    [cv2.IMWRITE_JPEG_QUALITY, 100])
                 self._send(b'{"ok":true}', "application/json")
                 return
             if endpoint == "/api/optimize":
