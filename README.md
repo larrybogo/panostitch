@@ -5,7 +5,7 @@ DSLR or mirrorless body with a fisheye or wide-angle lens on a panohead,
 rather than a one-shot 360 camera. It is aimed at real-estate work and 360°
 virtual tours, where the quality of the result is the point.
 
-Current version: **1.0.69**.
+Current version: **1.0.70**.
 
 ![The workflow, with ten fisheye frames loaded](assets/workflow.jpg)
 
@@ -75,8 +75,9 @@ a hand in frame, a shadow across the floor. Drag a box in the 360 view and the
 program cuts that direction out as a flat picture — undistorted, because it is
 looked at straight on — from the full-resolution panorama. Paint over what
 should not be there and the brush fills it from the surrounding floor; or send
-it to your own editor, save there, and press Apply. Either way it goes back into
-the sphere with a feathered edge.
+it to your own editor. Nothing changes until you press **Save patch**: opening
+the editor to look, and then deciding to add control points instead, leaves the
+panorama exactly as it was.
 
 ![Match lines and numbered control points for a verified pair](assets/pair-overlay.jpg)
 
@@ -123,7 +124,7 @@ The repository carries the built package:
 ```sh
 git clone https://github.com/larrybogo/Panostitch.git
 cd Panostitch
-sudo apt install ./dist/panostitch_1.0.69_all.deb
+sudo apt install ./dist/panostitch_1.0.70_all.deb
 ```
 
 Full instructions, dependencies and uninstall steps are in
