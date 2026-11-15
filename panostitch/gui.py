@@ -536,7 +536,8 @@ td:first-child { color:var(--muted); width:42%; }
             </div>
             <div class="patch-actions">
               <button id="patchOpen" type="button">Open in editor</button>
-              <button id="patchSave" type="button">Save patch</button>
+              <button id="patchUseFile" type="button">Use edited file…</button>
+              <button id="patchSave" type="button">Apply patch</button>
               <button id="patchDiscard" type="button">Discard</button>
               <button id="patchClose" type="button">Close</button>
             </div>
@@ -1150,7 +1151,7 @@ async function patchReextract() {
 
 function patchButtons() {
   const ready = Boolean(patchState.entry);
-  ["patchOpen", "patchSave", "patchDiscard"].forEach(id => {
+  ["patchOpen", "patchUseFile", "patchSave", "patchDiscard"].forEach(id => {
     const button = $(id);
     if (button) button.disabled = !ready;
   });
@@ -1343,7 +1344,7 @@ if ($("nadirPatch")) {
     const img = $("panoImg");
     img.src = img.src.split("?")[0] + "?t=" + Date.now();
     img.addEventListener("load", () => { sphere.source = null; sphereDraw(); }, {once: true});
-    setStatus("Patch applied. Look at the nadir to check it.");
+    setStatus("Patch applied to the panorama. Look at the nadir to check it.");
   };
   const patchCanvasEl = $("patchCanvas");
   let brushDown = false, brushLast = null;
@@ -1371,6 +1372,25 @@ if ($("nadirPatch")) {
   patchCanvasEl.addEventListener("pointercancel", endBrush);
   $("patchUndo").onclick = () => patchReextract();
 
+  $("patchUseFile").onclick = async () => {
+    const entry = patchState.entry;
+    if (!entry) return;
+    setStatus("Choose the file your editor saved…");
+    const chooser = await fetch("/api/choose-file", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ path: "" }),
+    });
+    const picked = await chooser.json();
+    if (!chooser.ok) { setStatus(picked.error || "No file was chosen."); return; }
+    const response = await fetch("/api/patch/replace", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ id: entry.id, path: picked.path }),
+    });
+    const result = await response.json();
+    if (!response.ok) { setStatus(result.error || "That file could not be used."); return; }
+    patchShowPreview("/artifact/" + encodeURIComponent(entry.url) + "?t=" + Date.now());
+    setStatus("Edited patch loaded. Press Apply patch to put it into the panorama.");
+  };
   $("patchOpen").onclick = async () => {
     const editor = $("patchEditor") ? $("patchEditor").value : "";
     const response = await fetch("/api/patch/open", {
@@ -4349,6 +4369,33 @@ def _choose_folder(initial_path: str = "") -> Tuple[str | None, str | None]:
     return None, "No native folder chooser was found. Paste the path or drag the folder here."
 
 
+def _choose_image_file(initial_path: str = "") -> Tuple[str | None, str | None]:
+    """Open a native file chooser for an edited picture."""
+    initial = Path(os.path.expanduser(initial_path))
+    start = initial if initial.is_dir() else initial.parent
+    choices = (
+        ("zenity", ["--file-selection", "--title=Choose the edited patch",
+                    f"--filename={start}{os.sep}", "--modal"]),
+        ("kdialog", ["--getopenfilename", str(start), "image/*"]),
+        ("yad", ["--file-selection", "--title=Choose the edited patch",
+                 f"--filename={start}{os.sep}"]),
+    )
+    for name, arguments in choices:
+        executable = shutil.which(name)
+        if not executable:
+            continue
+        try:
+            result = subprocess.run([executable, *arguments], check=False,
+                                    capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return None, f"File chooser failed: {exc}"
+        if result.returncode == 0:
+            selected = result.stdout.strip()
+            return (selected, None) if selected else (None, "No file was selected.")
+        return None, "No file was selected."
+    return None, "No native file chooser was found."
+
+
 def _choose_save_path(initial_path: str = "") -> Tuple[str | None, str | None]:
     """Open a visible native save dialog and return the chosen file path."""
     initial = Path(os.path.expanduser(initial_path))
@@ -5903,7 +5950,8 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                                 "/api/cancel", "/api/cancel-save", "/api/ui-log",
                                 "/api/patch/extract", "/api/patch/apply",
                                 "/api/patch/open", "/api/patch/discard",
-                                "/api/patch/paint", "/api/patch/save"):
+                                "/api/patch/paint", "/api/patch/save",
+                                "/api/choose-file", "/api/patch/replace"):
                 self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
                 return
             length = int(self.headers.get("Content-Length", "0"))
@@ -6210,6 +6258,37 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 self._send(json.dumps({"ok": True, **entry}).encode(),
                            "application/json")
                 return
+            if endpoint == "/api/choose-file":
+                path, error = _choose_image_file(str(payload.get("path", "")))
+                if not path:
+                    self._send(json.dumps({"error": error}).encode(),
+                               "application/json", 400)
+                    return
+                self._send(json.dumps({"path": path}).encode(), "application/json")
+                return
+            if endpoint == "/api/patch/replace":
+                with lock:
+                    draft = state.get("patch_draft")
+                    items = list(state.get("patch_list") or [])
+                if draft:
+                    items = [draft]
+                wanted = str(payload.get("id") or "")
+                item = next((entry for entry in items if entry["id"] == wanted), None)
+                if item is None:
+                    self._send(b'{"error":"unknown patch"}', "application/json", 400)
+                    return
+                source = str(payload.get("path") or "")
+                picture = cv2.imread(source) if source else None
+                if picture is None:
+                    self._send(json.dumps(
+                        {"error": "That file is not an image the editor could read."}).encode(),
+                        "application/json", 400)
+                    return
+                # An editor that saves a copy elsewhere leaves the patch on disk
+                # untouched; this is what brings the edited picture back.
+                cv2.imwrite(str(item["file"]), picture)
+                self._send(b'{"ok":true}', "application/json")
+                return
             if endpoint == "/api/patch/save":
                 with lock:
                     root = state.get("artifact_dir")
@@ -6388,10 +6467,15 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 if not isinstance(project, dict):
                     project = None
                 with lock:
+                    carried_masks = bool(state.get("masks_from_project"))
                     state.clear()
                     state.update(status="running", progress=0,
                                  operation="Loading images",
                                  message="Opening the image folder…")
+                    # Opening a project restores its masks just before this, and
+                    # clearing the state here used to forget that they came from
+                    # the project, so the next Align deleted them.
+                    state["masks_from_project"] = carried_masks
                 threading.Thread(target=_load_job,
                                  args=(image_dir, state, lock, cancel_event, project),
                                  daemon=True).start()
@@ -6406,12 +6490,11 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             image_order = [str(name) for name in (payload.get("image_order") or [])]
             cancel_event.clear()
             with lock:
-                # Masks are owned by the project.  Loading a folder fresh must
-                # start unmasked: the images could be anything, and inheriting
-                # the last session's paint would silently drop scene content.
+                # Masks are keyed by source folder, so another folder's paint
+                # can never leak into this one.  Aligning used to delete them
+                # outright when they had not come from a project file, which is
+                # how a carefully painted set vanished between two runs.
                 carried_masks = bool(state.get("masks_from_project"))
-            if not carried_masks:
-                _clear_masks()
             with lock:
                 state.clear()
                 state.update(status="running", progress=0,
