@@ -535,6 +535,7 @@ td:first-child { color:var(--muted); width:42%; }
               <button id="patchUndo" type="button">Undo edits</button>
             </div>
             <div class="patch-actions">
+              <button id="patchNew" type="button">＋ New patch</button>
               <button id="patchOpen" type="button">Open in editor</button>
               <button id="patchUseFile" type="button">Use edited file…</button>
               <button id="patchSave" type="button">Apply patch</button>
@@ -1155,6 +1156,8 @@ function patchButtons() {
     const button = $(id);
     if (button) button.disabled = !ready;
   });
+  const start = $("patchNew");
+  if (start) start.disabled = false;
   const hint = $("patchHint");
   if (hint) {
     hint.textContent = ready
@@ -1264,19 +1267,28 @@ if ($("nadirPatch")) {
   const canvas = $("sphereCanvas");
   canvas.addEventListener("pointerdown", event => {
     if (!patchState.armed) return;
+    // Without this the viewer also starts its look-around, so the sphere spins
+    // under the box and the drag never becomes a patch.
     event.preventDefault();
+    event.stopImmediatePropagation();
     patchState.drag = { x: event.clientX, y: event.clientY };
     patchBoxShow(patchState.drag, patchState.drag);
+    canvas.style.cursor = "crosshair";
   }, true);
   canvas.addEventListener("pointermove", event => {
     if (!patchState.armed || !patchState.drag) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
     patchBoxShow(patchState.drag, { x: event.clientX, y: event.clientY });
   }, true);
   const finish = event => {
     if (!patchState.armed || !patchState.drag) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
     const start = patchState.drag;
     patchState.drag = null;
     patchState.armed = false;
+    canvas.style.cursor = "grab";
     patchExtract(start, { x: event.clientX, y: event.clientY });
   };
   canvas.addEventListener("pointerup", finish, true);
@@ -1372,6 +1384,13 @@ if ($("nadirPatch")) {
   patchCanvasEl.addEventListener("pointercancel", endBrush);
   $("patchUndo").onclick = () => patchReextract();
 
+  $("patchNew").onclick = () => {
+    if ($("sphereWrap").hidden) sphereSetVisible(true);
+    sphere.yaw = 0; sphere.pitch = Math.PI / 2; sphereDraw();
+    patchState.armed = true;
+    $("sphereCanvas").style.cursor = "crosshair";
+    setStatus("Drag a box over the floor to cut a new patch.");
+  };
   $("patchUseFile").onclick = async () => {
     const entry = patchState.entry;
     if (!entry) return;
