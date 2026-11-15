@@ -166,6 +166,20 @@ button:disabled { cursor:default; opacity:.5; }
 .patch-brush input[type=range] { width:84px; }
 .patch-panel p { margin:7px 0 0; font-size:11px; line-height:1.4; }
 .patch-actions { display:flex; gap:6px; flex-wrap:wrap; }
+/* Fullscreen editing: the sphere takes the window and the controls float over
+   it, fading out of the way while the floor is being worked on. */
+#panoPanel.patch-fullscreen { position:fixed; inset:0; z-index:40; margin:0; border:0;
+  border-radius:0; background:#0b0d10; padding:6px 10px; overflow:hidden; }
+#panoPanel.patch-fullscreen .toolbar { margin-bottom:6px; }
+#panoPanel.patch-fullscreen .pano-editor-shell { grid-template-columns:minmax(0,1fr);
+  height:calc(100vh - 58px); }
+#panoPanel.patch-fullscreen .viewer { height:100%; }
+#panoPanel.patch-fullscreen #sphereWrap { height:100%; }
+#panoPanel.patch-fullscreen .pano-editor-sidebar { position:fixed; right:14px; top:56px;
+  width:272px; max-height:calc(100vh - 84px); overflow:auto; z-index:45;
+  background:rgba(18,22,28,.94); box-shadow:0 10px 34px rgba(0,0,0,.6);
+  transition:opacity .3s; }
+#panoPanel.patch-fullscreen .pano-editor-sidebar.idle { opacity:.10; }
 .patch-actions button { flex:1 1 46%; }
 #sphereCanvas { width:100%; height:100%; display:block; cursor:grab; }
 #sphereWrap .sphere-hint { position:absolute; left:10px; bottom:8px; font-size:11px;
@@ -499,6 +513,7 @@ td:first-child { color:var(--muted); width:42%; }
   <div id="panoPanel" class="result-panel">
     <div class="toolbar"><strong>Panorama</strong><button id="sphereToggle" disabled>360 view</button>
     <button id="nadirPatch" disabled>Nadir Patch Editor</button>
+    <button id="panoFullscreen" disabled>Fullscreen</button>
     <button id="panoMapToggle" disabled>Show stitch map</button><span class="muted">red lines = seam ownership · labels = source image numbers</span></div>
     <div class="pano-editor-shell">
       <div class="viewer">
@@ -1174,6 +1189,38 @@ async function patchExtract(a, b) {
   setStatus("Patch ready to edit.");
 }
 
+let panoIdle = null;
+function panoResetIdle() {
+  const side = document.querySelector("#panoPanel .pano-editor-sidebar");
+  if (!side) return;
+  side.classList.remove("idle");
+  clearTimeout(panoIdle);
+  panoIdle = setTimeout(() => {
+    if ($("panoPanel").classList.contains("patch-fullscreen")) side.classList.add("idle");
+  }, 3000);
+}
+
+if ($("panoFullscreen")) {
+  $("panoFullscreen").onclick = () => {
+    const panel = $("panoPanel");
+    const entering = !panel.classList.contains("patch-fullscreen");
+    panel.classList.toggle("patch-fullscreen", entering);
+    $("panoFullscreen").textContent = entering ? "Exit fullscreen" : "Fullscreen";
+    if (entering) {
+      if ($("sphereWrap").hidden) sphereSetVisible(true);
+      if (patchState.entry) { $("patchPanel").hidden = false; $("patchPanel").open = true; }
+    }
+    sphereDraw();
+    panoResetIdle();
+  };
+  document.addEventListener("pointermove", panoResetIdle);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && $("panoPanel").classList.contains("patch-fullscreen")) {
+      $("panoFullscreen").click();
+    }
+  });
+}
+
 if ($("nadirPatch")) {
   $("nadirPatch").onclick = () => {
     if ($("sphereWrap").hidden) sphereSetVisible(true);
@@ -1580,9 +1627,20 @@ function setPanoMapVisible(visible) {
   $("panoShowMap").checked = showPanoramaOverlay;
   $("panoMapToggle").textContent = showPanoramaOverlay ? "Show panorama" : "Show stitch map";
   const stateImage = $("panoImg");
-  if (stateImage && !stateImage.hidden && (panoramaBase || panoramaOverlay)) {
+  if (stateImage && (panoramaBase || panoramaOverlay)) {
     const name = showPanoramaOverlay ? panoramaOverlay : panoramaBase;
+    // The 360 view holds its own decoded copy of whichever image was showing,
+    // so swapping the file is not enough: the sphere has to be told to reload
+    // and redraw, or the red lines stay (or never appear) whichever way the
+    // box is ticked.
+    sphere.source = null;
+    const redraw = () => {
+      sphere.source = null;
+      if (!$("sphereWrap").hidden) sphereDraw();
+    };
+    stateImage.addEventListener("load", redraw, {once: true});
     stateImage.src = "/artifact/" + encodeURIComponent(name) + "?t=" + Date.now();
+    if (!$("sphereWrap").hidden) redraw();
   }
 }
 async function openProject() {
@@ -2338,6 +2396,7 @@ function render(data) {
   $("panoMapToggle").disabled = !panoramaOverlay;
   if ($("sphereToggle")) $("sphereToggle").disabled = !data.panorama;
   if ($("nadirPatch")) $("nadirPatch").disabled = !data.panorama;
+  if ($("panoFullscreen")) $("panoFullscreen").disabled = !data.panorama;
   $("panoShowMap").disabled = !panoramaOverlay;
   syncPanoControlsFromMain();
   if (data.panorama_stage === "stale") {
@@ -6089,7 +6148,6 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                          "url": name}
                 with lock:
                     state.setdefault("patch_list", []).append(entry)
-                    state["panorama_stage"] = "patched"
                 self._send(json.dumps({"ok": True, **entry}).encode(),
                            "application/json")
                 return
@@ -6124,8 +6182,6 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     applied += 1
                 cv2.imwrite(str(root_path / panorama), result,
                             [cv2.IMWRITE_JPEG_QUALITY, 100])
-                with lock:
-                    state["panorama_stage"] = "patched"
                 self._send(json.dumps({"ok": True, "applied": applied}).encode(),
                            "application/json")
                 return
