@@ -37,7 +37,7 @@ The work order they set, and which has held for the whole project:
 
 | fact | value |
 |---|---|
-| working copy | `/home/des/Downloads/deeepseek Projects/panostitch` |
+| working copy | `/home/des/Downloads/deeepseek Projects/Panostitch` |
 | branch | `panostitch`, `main` and `master` all at `f779783`, pushed |
 | HEAD | `f779783` Blend the panorama a band at a time, and release 1.0.61 |
 | `__version__` | **1.0.61** |

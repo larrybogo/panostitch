@@ -25,7 +25,7 @@ The plan is therefore:
 
 | | |
 |---|---|
-| working copy | `/home/des/Downloads/deeepseek Projects/panostitch` |
+| working copy | `/home/des/Downloads/deeepseek Projects/Panostitch` |
 | branch | `panostitch` |
 | version | 1.0.60 installed; 1.0.61 is the first release of this plan |
 | tests | 74 passing |
