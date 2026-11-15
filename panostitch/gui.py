@@ -1141,10 +1141,25 @@ async function patchReextract() {
     body: JSON.stringify({ id: previous }),
   });
   patchState.entry = data;
+  patchButtons();
   patchShowPreview("/artifact/" + encodeURIComponent(data.url) + "?t=" + Date.now());
   patchInfoUpdate();
   sphereDraw();
   setStatus("Patch updated.");
+}
+
+function patchButtons() {
+  const ready = Boolean(patchState.entry);
+  ["patchOpen", "patchSave", "patchDiscard"].forEach(id => {
+    const button = $(id);
+    if (button) button.disabled = !ready;
+  });
+  const hint = $("patchHint");
+  if (hint) {
+    hint.textContent = ready
+      ? "Drag a corner to resize, the middle to move. Paint to remove, then Save patch."
+      : "Drag a box over the floor in the 360 view to start.";
+  }
 }
 
 function patchClose() {
@@ -1159,6 +1174,7 @@ function patchClose() {
   }
   patchState.entry = null;
   patchState.saved = false;
+  patchButtons();
   $("patchPanel").hidden = true;
   $("patchBox").hidden = true;
   patchState.drag = null;
@@ -1192,6 +1208,7 @@ async function patchExtract(a, b) {
   const data = await response.json();
   if (!response.ok) { setStatus(data.error || "Could not cut a patch."); patchClose(); return; }
   patchState.entry = data;
+  patchButtons();
   patchShowPreview("/artifact/" + encodeURIComponent(data.url) + "?t=" + Date.now());
   patchInfoUpdate();
   $("patchHint").textContent = "Edit it in the editor, save there, then Apply patch. " +
@@ -1237,6 +1254,9 @@ if ($("nadirPatch")) {
   $("nadirPatch").onclick = () => {
     if ($("sphereWrap").hidden) sphereSetVisible(true);
     sphere.yaw = 0; sphere.pitch = Math.PI / 2; sphereDraw();
+    $("patchPanel").hidden = false;
+    $("patchPanel").open = true;
+    patchButtons();
     patchState.armed = true;
     setStatus("Drag a box over the floor area to edit.");
   };
@@ -2418,7 +2438,9 @@ function render(data) {
     $("panoImg").hidden = true;
   } else if (data.panorama) {
     $("panoEmpty").hidden = true;
-    $("panoImg").hidden = false;
+    // The state poll re-asserts the flat image; if the 360 view is open the
+    // two were both visible and the panel split in half.
+    $("panoImg").hidden = !$("sphereWrap").hidden;
     const panoName = showPanoramaOverlay && panoramaOverlay ? panoramaOverlay : data.panorama;
     $("panoMapToggle").textContent = showPanoramaOverlay ? "Show panorama" : "Show stitch map";
     $("panoImg").src = "/artifact/" + encodeURIComponent(panoName) + "?t=" + Date.now();
@@ -3274,6 +3296,24 @@ def _new_session_dir(prefix: str) -> Path:
     target = root / f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}-{time.time_ns()}"
     target.mkdir(parents=True, exist_ok=True)
     return target
+
+
+def _adopt_project_masks(project: Dict[str, Any]) -> bool:
+    """Put a project's masks where this source folder will look for them.
+
+    The mask directory is keyed by source folder, and before any images are
+    loaded that key is still "default".  Restoring first meant the masks landed
+    in a directory the folder would never consult, so a project opened with its
+    masking intact on paper and missing on screen.
+    """
+    masks = project.pop("masks", None)
+    if not isinstance(masks, dict):
+        return False
+    folder = str(project.get("image_folder") or "")
+    if folder:
+        _mask_folder["key"] = _mask_key(folder)
+    _restore_project_masks(masks)
+    return True
 
 
 def _project_masks_payload() -> Dict[str, str]:
@@ -5933,11 +5973,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     self._send(json.dumps({"error": f"Could not open project: {exc}"}).encode(),
                                "application/json", 400)
                     return
-                masks = project.pop("masks", None)
-                if isinstance(masks, dict):
-                    _restore_project_masks(masks)
+                has_masks = _adopt_project_masks(project)
                 with lock:
-                    state["masks_from_project"] = isinstance(masks, dict)
+                    state["masks_from_project"] = has_masks
                 self._send(json.dumps({"project": project}).encode(),
                            "application/json")
                 return

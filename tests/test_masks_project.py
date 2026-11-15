@@ -42,3 +42,37 @@ def test_restoring_replaces_previous_masks(tmp_path, monkeypatch):
     gui._restore_project_masks({"1": gui._project_masks_payload()["0"]})
 
     assert sorted(p.name for p in tmp_path.glob("mask_*.png")) == ["mask_1.png"]
+
+
+def test_opening_a_project_puts_masks_under_the_projects_folder(monkeypatch):
+    """Masks must land in the folder the project names, not in "default".
+
+    Opening a project happens before any images are loaded, so the current mask
+    key is a placeholder.  Restoring into it meant the masks existed on disk
+    and were never seen again.
+    """
+    seen = {}
+
+    def fake_restore(masks):
+        seen["key"] = gui._mask_folder["key"]
+        seen["masks"] = dict(masks)
+
+    monkeypatch.setattr(gui, "_restore_project_masks", fake_restore)
+    monkeypatch.setattr(gui, "_mask_folder", {"key": "default"})
+
+    project = {
+        "image_folder": "/home/des/Downloads/Sample Pano /10 opencv_merged",
+        "masks": {"0": "ZmFrZQ=="},
+    }
+    assert gui._adopt_project_masks(project) is True
+    assert seen["key"] == gui._mask_key(project["image_folder"])
+    assert seen["key"] != "default"
+    assert seen["masks"] == {"0": "ZmFrZQ=="}
+    assert "masks" not in project, "the project must not keep the raw payload"
+
+
+def test_a_project_without_masks_is_left_alone(monkeypatch):
+    monkeypatch.setattr(gui, "_mask_folder", {"key": "default"})
+    project = {"image_folder": "/tmp/somewhere"}
+    assert gui._adopt_project_masks(project) is False
+    assert gui._mask_folder["key"] == "default"
