@@ -1373,17 +1373,30 @@ if ($("nadirPatch")) {
     // Redraw from the server's own state: the flat picture and the 360 view
     // each hold a decoded copy, and replacing the file behind their backs left
     // both showing the old pixels.
+    // Reload the panorama itself rather than the whole page state: the 360
+    // view holds a decoded copy, and only a fresh image plus a redraw after it
+    // loads shows the patch.
+    showPanoramaOverlay = false;
+    panoramaDisplayChosen = true;
     try {
-      showPanoramaOverlay = false;
-      panoramaDisplayChosen = true;
       const fresh = await (await fetch("/api/state")).json();
-      render(fresh);
+      const name = fresh.panorama || panoramaBase || "panorama.jpg";
+      panoramaBase = name;
+      panoramaOverlay = fresh.panorama_overlay || "";
+      const image = $("panoImg");
+      const url = "/artifact/" + encodeURIComponent(name) + "?t=" + Date.now();
+      sphere.source = null;
+      image.addEventListener("load", () => {
+        sphere.source = null;
+        if (!$("sphereWrap").hidden) sphereDraw();
+      }, {once: true});
+      image.src = url;
     } catch (error) {
       sphere.source = null;
       sphereDraw();
     }
     if (data.adopted) {
-      setStatus(`Applied — used ${data.adopted} from the patches folder.`);
+      setStatus(`Applied — used ${data.adopted} as the patch.`);
     } else if (data.edited === false) {
       setStatus("Applied, but the patch file was never changed, so the picture "
                 + "is the same. If your editor saved a copy elsewhere, press "
@@ -3389,6 +3402,42 @@ def _project_patches_payload(state: Dict[str, Any]) -> List[Dict[str, Any]]:
             "png": base64.b64encode(data).decode(),
         })
     return payload
+
+
+def _newest_edited_picture(patch_path: Path, since: float) -> Path | None:
+    """The newest picture an editor wrote near the patch, if any.
+
+    Editors save where they please: the patches folder, the session folder it
+    was opened from, or the state directory.  The patch is the oldest thing
+    here, so the newest picture after it is the one that was just saved.
+    """
+    suffixes = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp")
+    skip = ("source_", "panorama", "initial_panorama")
+    roots = [patch_path.parent, patch_path.parent.parent,
+             patch_path.parent.parent.parent]
+    best: Path | None = None
+    best_time = since
+    for root in roots:
+        if not root or not root.is_dir():
+            continue
+        try:
+            candidates = list(root.iterdir())
+        except OSError:
+            continue
+        for item in candidates:
+            try:
+                if not item.is_file() or item == patch_path:
+                    continue
+                if item.suffix.lower() not in suffixes:
+                    continue
+                if item.name.startswith(skip):
+                    continue
+                stamped = item.stat().st_mtime
+                if stamped > best_time:
+                    best, best_time = item, stamped
+            except OSError:
+                continue
+    return best
 
 
 def _apply_pending_patches(out_dir: Path, panorama: str,
@@ -6438,13 +6487,41 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     # First saved patch: keep the clean panorama underneath so
                     # patches are reapplied rather than stacked.
                     shutil.copy2(root_path / panorama, base_path)
+
+                # Adopt the editor's file *before* anything is applied.  Doing
+                # it afterwards copied the edit into the patch but the panorama
+                # had already been built from the old picture, which is exactly
+                # "apply does nothing".
+                edited = True
+                adopted = ""
+                if draft:
+                    patch_path = Path(draft["file"])
+                    try:
+                        unchanged = bool(draft.get("digest")) and (
+                            hashlib.sha256(patch_path.read_bytes()).hexdigest()
+                            == draft["digest"])
+                    except OSError:
+                        unchanged = False
+                    if unchanged:
+                        try:
+                            stamped = patch_path.stat().st_mtime
+                        except OSError:
+                            stamped = 0.0
+                        newest = _newest_edited_picture(patch_path, stamped)
+                        picture = cv2.imread(str(newest)) if newest else None
+                        if picture is not None:
+                            cv2.imwrite(str(patch_path), picture)
+                            adopted = newest.name
+                        else:
+                            edited = False
+
                 result = cv2.imread(str(base_path))
                 if result is None:
                     self._send(b'{"error":"the unpatched panorama is not readable"}',
                                "application/json", 400)
                     return
                 previous = cv2.imread(str(Path(root) / panorama))
-                patch_file = str(draft["file"]) if draft else "" 
+                patch_file = str(draft["file"]) if draft else ""
                 applied = 0
                 for item in items:
                     picture = cv2.imread(str(item["file"]))
@@ -6458,8 +6535,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                             [cv2.IMWRITE_JPEG_QUALITY, 100])
                 # The stitch-map overlay is a separate file drawn at stitch
                 # time; leaving it would keep showing the panorama as it was
-                # before the patch, which looks exactly like a patch that did
-                # not apply.
+                # before the patch.
                 overlay_path = root_path / "panorama_editor.jpg"
                 if overlay_path.exists():
                     try:
@@ -6470,43 +6546,11 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     state["patch_list"] = items
                     state["patch_draft"] = None
                     state["panorama_overlay"] = ""
-                # Saying "applied" when the picture is unchanged is worse than
-                # saying nothing: it is what an editor saving elsewhere looks
-                # like from here.
                 changed = True
                 if previous is not None and previous.shape == result.shape:
                     difference = np.abs(previous.astype(np.int16)
                                         - result.astype(np.int16)).mean()
                     changed = bool(difference > 0.05)
-                edited = True
-                adopted = ""
-                if draft and draft.get("digest"):
-                    patch_path = Path(draft["file"])
-                    try:
-                        now = hashlib.sha256(patch_path.read_bytes()).hexdigest()
-                        edited = now != draft["digest"]
-                    except OSError:
-                        edited = True
-                    if not edited:
-                        # The editor saved a new file instead of overwriting.
-                        # Take the newest picture beside the patch, if any.
-                        try:
-                            stamped = patch_path.stat().st_mtime
-                            candidates = [
-                                item for item in patch_path.parent.iterdir()
-                                if item.is_file() and item != patch_path
-                                and item.suffix.lower() in (".png", ".jpg", ".jpeg",
-                                                            ".tif", ".tiff", ".webp")
-                                and item.stat().st_mtime > stamped]
-                        except OSError:
-                            candidates = []
-                        if candidates:
-                            newest = max(candidates, key=lambda item: item.stat().st_mtime)
-                            picture = cv2.imread(str(newest))
-                            if picture is not None:
-                                cv2.imwrite(str(patch_path), picture)
-                                edited = True
-                                adopted = newest.name
                 self._send(json.dumps({"ok": True, "applied": applied,
                                        "changed": changed, "edited": edited,
                                        "adopted": adopted,
