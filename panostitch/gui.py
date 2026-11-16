@@ -1369,7 +1369,9 @@ if ($("nadirPatch")) {
     const data = await response.json();
     if (!response.ok) { setStatus(data.error || "Could not apply the patch."); return; }
     patchState.saved = true;
-    if (data.edited === false) {
+    if (data.adopted) {
+      setStatus(`Used ${data.adopted} from the patches folder and applied it.`);
+    } else if (data.edited === false) {
       setStatus("That patch file was never changed — your editor most likely "
                 + "saved a copy somewhere else. Press \"Use edited file…\" and "
                 + "choose the file it saved.");
@@ -6033,7 +6035,13 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 name = urllib.parse.unquote(parsed.path[len("/artifact/"):])
                 with lock:
                     root = state.get("artifact_dir")
-                if not root or Path(name).name != name:
+                # Patches live in their own folder so they are findable among
+                # the twenty-odd files a session produces; nothing else may
+                # reach into a subdirectory.
+                allowed = Path(name).name == name or (
+                    name.startswith("patches/") and ".." not in name
+                    and Path(name).name == name.split("/", 1)[1])
+                if not root or not allowed:
                     self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
                     return
                 target = Path(root) / name
@@ -6353,12 +6361,14 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 patch_id = hashlib.sha1(
                     f"{time.time()}".encode()).hexdigest()[:8]
                 name = f"patch_{patch_id}.png"
-                cv2.imwrite(str(root_path / name), patch_image)
+                folder = root_path / "patches"
+                folder.mkdir(parents=True, exist_ok=True)
+                cv2.imwrite(str(folder / name), patch_image)
                 entry = {"id": patch_id, "lat": lat, "lon": lon, "half": half,
-                         "file": str(root_path / name),
-                         "url": name,
+                         "file": str(folder / name),
+                         "url": f"patches/{name}",
                          "digest": hashlib.sha256(
-                             (root_path / name).read_bytes()).hexdigest()}
+                             (folder / name).read_bytes()).hexdigest()}
                 with lock:
                     previous = state.get("patch_draft")
                     state["patch_draft"] = entry
@@ -6449,14 +6459,37 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                                         - result.astype(np.int16)).mean()
                     changed = bool(difference > 0.05)
                 edited = True
+                adopted = ""
                 if draft and draft.get("digest"):
+                    patch_path = Path(draft["file"])
                     try:
-                        now = hashlib.sha256(Path(draft["file"]).read_bytes()).hexdigest()
+                        now = hashlib.sha256(patch_path.read_bytes()).hexdigest()
                         edited = now != draft["digest"]
                     except OSError:
                         edited = True
+                    if not edited:
+                        # The editor saved a new file instead of overwriting.
+                        # Take the newest picture beside the patch, if any.
+                        try:
+                            stamped = patch_path.stat().st_mtime
+                            candidates = [
+                                item for item in patch_path.parent.iterdir()
+                                if item.is_file() and item != patch_path
+                                and item.suffix.lower() in (".png", ".jpg", ".jpeg",
+                                                            ".tif", ".tiff", ".webp")
+                                and item.stat().st_mtime > stamped]
+                        except OSError:
+                            candidates = []
+                        if candidates:
+                            newest = max(candidates, key=lambda item: item.stat().st_mtime)
+                            picture = cv2.imread(str(newest))
+                            if picture is not None:
+                                cv2.imwrite(str(patch_path), picture)
+                                edited = True
+                                adopted = newest.name
                 self._send(json.dumps({"ok": True, "applied": applied,
                                        "changed": changed, "edited": edited,
+                                       "adopted": adopted,
                                        "patch_file": patch_file}).encode(),
                            "application/json")
                 return
