@@ -9,6 +9,7 @@ the patch.
 from __future__ import annotations
 
 import numpy as np
+import cv2
 
 from panostitch.patches import apply, extract, footprint
 
@@ -85,3 +86,30 @@ def test_a_nadir_patch_covers_the_whole_bottom_band():
     edited = apply(pano, patch, lat=-np.pi / 2, lon=0.0, half_angle=np.radians(60))
     last_row = edited[HEIGHT - 1]
     assert np.all(last_row[:, 1] > 200), "the nadir row was not covered"
+
+
+def test_a_projects_patches_are_put_back_after_stitching(tmp_path):
+    """Reopening a project must not lose the nadir work it carries."""
+    import base64
+    import threading
+    from panostitch import gui
+
+    pano = _pano()
+    cv2.imwrite(str(tmp_path / "panorama.jpg"), pano)
+    green = np.zeros((128, 128, 3), np.uint8)
+    green[:] = (0, 255, 0)
+    ok, buffer = cv2.imencode(".png", green)
+    assert ok
+    state = {
+        "pending_patches": [{
+            "lat": -np.pi / 2, "lon": 0.0, "half": np.radians(55),
+            "png": base64.b64encode(buffer.tobytes()).decode(),
+        }]
+    }
+    assert gui._apply_pending_patches(tmp_path, "panorama.jpg", state,
+                                      threading.Lock()) == 1
+    after = cv2.imread(str(tmp_path / "panorama.jpg"))
+    assert after[HEIGHT - 2, WIDTH // 2, 1] > 150, "the patch did not reach the nadir"
+    assert state["pending_patches"] == [], "pending patches must be consumed"
+    assert len(state["patch_list"]) == 1
+    assert (tmp_path / "panorama_base.jpg").exists()

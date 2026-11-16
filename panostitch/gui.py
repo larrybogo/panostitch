@@ -3337,6 +3337,62 @@ def _new_session_dir(prefix: str) -> Path:
     return target
 
 
+def _project_patches_payload(state: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Every saved patch, with its geometry, for a project file."""
+    payload: List[Dict[str, Any]] = []
+    for entry in state.get("patch_list") or []:
+        try:
+            data = Path(entry["file"]).read_bytes()
+        except (OSError, KeyError):
+            continue
+        payload.append({
+            "lat": float(entry["lat"]),
+            "lon": float(entry["lon"]),
+            "half": float(entry["half"]),
+            "png": base64.b64encode(data).decode(),
+        })
+    return payload
+
+
+def _apply_pending_patches(out_dir: Path, panorama: str,
+                           state: Dict[str, Any],
+                           lock: threading.Lock) -> int:
+    """Put a project's patches back after its panorama has been built."""
+    pending = list(state.get("pending_patches") or [])
+    if not pending:
+        return 0
+    state["pending_patches"] = []
+    pano_path = out_dir / panorama
+    image = cv2.imread(str(pano_path))
+    if image is None:
+        return 0
+    # The panorama just written is the unpatched one, so keep it as the base and
+    # apply every restored patch to it in turn.
+    shutil.copy2(pano_path, out_dir / "panorama_base.jpg")
+    entries: List[Dict[str, Any]] = []
+    for index, item in enumerate(pending):
+        try:
+            raw = base64.b64decode(str(item.get("png") or ""))
+            picture = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        except Exception:
+            picture = None
+        if picture is None:
+            continue
+        name = f"patch_restored_{index}.png"
+        cv2.imwrite(str(out_dir / name), picture)
+        entry = {"id": f"restored-{index}", "lat": float(item["lat"]),
+                 "lon": float(item["lon"]), "half": float(item["half"]),
+                 "file": str(out_dir / name), "url": name}
+        entries.append(entry)
+        image = patch_tools.apply(image, picture, entry["lat"], entry["lon"],
+                                  entry["half"])
+    if entries:
+        cv2.imwrite(str(pano_path), image, [cv2.IMWRITE_JPEG_QUALITY, 100])
+        with lock:
+            state["patch_list"] = entries
+    return len(entries)
+
+
 def _adopt_project_masks(project: Dict[str, Any]) -> bool:
     """Put a project's masks where this source folder will look for them.
 
@@ -5436,6 +5492,9 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                 except (OSError, KeyError):
                     pass
             state["patch_list"] = []
+        # A project carries its patches; they are put back onto the panorama
+        # that has just been built, so reopening a project does not lose them.
+        _apply_pending_patches(out_dir, panorama, state, lock)
         panorama_overlay = "panorama_editor.jpg"
         _save_panorama_editor_overlay(
             result.panorama, result.label_map, out_dir / panorama_overlay)
@@ -6040,6 +6099,11 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     self._send(json.dumps({"error": f"Could not open project: {exc}"}).encode(),
                                "application/json", 400)
                     return
+                restored = project.pop("patches", None)
+                if isinstance(restored, list):
+                    with lock:
+                        state["pending_patches"] = [
+                            entry for entry in restored if isinstance(entry, dict)]
                 has_masks = _adopt_project_masks(project)
                 with lock:
                     state["masks_from_project"] = has_masks
@@ -6062,6 +6126,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                         # Masks belong to the work, not to whichever folder
                         # holds the frames, so they travel in the project file.
                         project["masks"] = _project_masks_payload()
+                        project["patches"] = _project_patches_payload(state)
                     target = _write_project_file(str(payload.get("path", "")), project)
                 except (OSError, TypeError, ValueError) as exc:
                     self._send(json.dumps({"error": f"Could not save project: {exc}"}).encode(),
