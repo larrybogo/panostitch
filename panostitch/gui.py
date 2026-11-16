@@ -1162,7 +1162,7 @@ function patchButtons() {
   if (hint) {
     hint.textContent = ready
       ? "Drag a corner to resize, the middle to move. Paint to remove, then Save patch."
-      : "Drag a box over the floor in the 360 view to start.";
+      : "Click the floor to place a patch, or drag a box to size it.";
   }
 }
 
@@ -1204,14 +1204,22 @@ async function patchExtract(a, b) {
     const dot = c[0] * v[0] + c[1] * v[1] + c[2] * v[2];
     return Math.acos(Math.max(-1, Math.min(1, dot)));
   }));
+  await patchCreateAt(centre.lat, centre.lon, half);
+}
+
+async function patchCreateAt(lat, lon, half) {
   setStatus("Cutting the patch out of the panorama…");
   const response = await fetch("/api/patch/extract", {
     method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({ lat: centre.lat, lon: centre.lon, half }),
+    body: JSON.stringify({ lat, lon, half }),
   });
   const data = await response.json();
-  if (!response.ok) { setStatus(data.error || "Could not cut a patch."); patchClose(); return; }
+  if (!response.ok) { setStatus(data.error || "Could not cut a patch."); return; }
   patchState.entry = data;
+  patchState.saved = false;
+  $("patchPanel").hidden = false;
+  $("patchPanel").open = true;
+  patchButtons();
   patchButtons();
   patchShowPreview("/artifact/" + encodeURIComponent(data.url) + "?t=" + Date.now());
   patchInfoUpdate();
@@ -1289,7 +1297,15 @@ if ($("nadirPatch")) {
     patchState.drag = null;
     patchState.armed = false;
     canvas.style.cursor = "grab";
-    patchExtract(start, { x: event.clientX, y: event.clientY });
+    const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+    if (moved < 12) {
+      // A click is how a patch tool is expected to work: put one where the
+      // user pointed, at a sensible size, and let the corners adjust it.
+      const ray = sphereRayAt(event.clientX, event.clientY);
+      patchCreateAt(ray.lat, ray.lon, 0.52);
+    } else {
+      patchExtract(start, { x: event.clientX, y: event.clientY });
+    }
   };
   canvas.addEventListener("pointerup", finish, true);
 
@@ -1389,7 +1405,7 @@ if ($("nadirPatch")) {
     sphere.yaw = 0; sphere.pitch = Math.PI / 2; sphereDraw();
     patchState.armed = true;
     $("sphereCanvas").style.cursor = "crosshair";
-    setStatus("Drag a box over the floor to cut a new patch.");
+    setStatus("Click the floor to place a patch, or drag to size it.");
   };
   $("patchUseFile").onclick = async () => {
     const entry = patchState.entry;
