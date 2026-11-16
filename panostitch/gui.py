@@ -1369,19 +1369,28 @@ if ($("nadirPatch")) {
     const data = await response.json();
     if (!response.ok) { setStatus(data.error || "Could not apply the patch."); return; }
     patchState.saved = true;
-    if (data.adopted) {
-      setStatus(`Used ${data.adopted} from the patches folder and applied it.`);
-    } else if (data.edited === false) {
-      setStatus("That patch file was never changed — your editor most likely "
-                + "saved a copy somewhere else. Press \"Use edited file…\" and "
-                + "choose the file it saved.");
-    }
     patchClose();
-    sphere.source = null;
-    const img = $("panoImg");
-    img.src = img.src.split("?")[0] + "?t=" + Date.now();
-    img.addEventListener("load", () => { sphere.source = null; sphereDraw(); }, {once: true});
-    setStatus("Patch applied to the panorama. Look at the nadir to check it.");
+    // Redraw from the server's own state: the flat picture and the 360 view
+    // each hold a decoded copy, and replacing the file behind their backs left
+    // both showing the old pixels.
+    try {
+      showPanoramaOverlay = false;
+      panoramaDisplayChosen = true;
+      const fresh = await (await fetch("/api/state")).json();
+      render(fresh);
+    } catch (error) {
+      sphere.source = null;
+      sphereDraw();
+    }
+    if (data.adopted) {
+      setStatus(`Applied — used ${data.adopted} from the patches folder.`);
+    } else if (data.edited === false) {
+      setStatus("Applied, but the patch file was never changed, so the picture "
+                + "is the same. If your editor saved a copy elsewhere, press "
+                + "\"Use edited file…\" and choose it.");
+    } else {
+      setStatus("Patch applied to the panorama. Look at the nadir to check it.");
+    }
   };
   const patchCanvasEl = $("patchCanvas");
   let brushDown = false, brushLast = null;
@@ -6447,9 +6456,20 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     applied += 1
                 cv2.imwrite(str(root_path / panorama), result,
                             [cv2.IMWRITE_JPEG_QUALITY, 100])
+                # The stitch-map overlay is a separate file drawn at stitch
+                # time; leaving it would keep showing the panorama as it was
+                # before the patch, which looks exactly like a patch that did
+                # not apply.
+                overlay_path = root_path / "panorama_editor.jpg"
+                if overlay_path.exists():
+                    try:
+                        overlay_path.unlink()
+                    except OSError:
+                        pass
                 with lock:
                     state["patch_list"] = items
                     state["patch_draft"] = None
+                    state["panorama_overlay"] = ""
                 # Saying "applied" when the picture is unchanged is worse than
                 # saying nothing: it is what an editor saving elsewhere looks
                 # like from here.
