@@ -1122,9 +1122,11 @@ function patchInfoUpdate() {
   const pan = ((entry.lon * 180 / Math.PI) + 360) % 360;
   const tilt = entry.lat * 180 / Math.PI;
   const fov = entry.half * 2 * 180 / Math.PI;
+  const file = entry.file ? entry.file.split("/").pop() : "";
   $("patchInfo").textContent =
-    `Pan ${pan.toFixed(1)}°  ·  Tilt ${tilt.toFixed(1)}°  ·  FOV ${fov.toFixed(1)}°  ·  ` +
-    `drag a corner to resize, the middle to move`;
+    `Pan ${pan.toFixed(1)}°  ·  Tilt ${tilt.toFixed(1)}°  ·  FOV ${fov.toFixed(1)}°` +
+    (file ? `  ·  ${file}` : "") +
+    `  ·  corners resize, middle moves`;
 }
 
 async function patchReextract() {
@@ -1367,6 +1369,11 @@ if ($("nadirPatch")) {
     const data = await response.json();
     if (!response.ok) { setStatus(data.error || "Could not apply the patch."); return; }
     patchState.saved = true;
+    if (data.edited === false) {
+      setStatus("That patch file was never changed — your editor most likely "
+                + "saved a copy somewhere else. Press \"Use edited file…\" and "
+                + "choose the file it saved.");
+    }
     patchClose();
     sphere.source = null;
     const img = $("panoImg");
@@ -1433,8 +1440,11 @@ if ($("nadirPatch")) {
       body: JSON.stringify({ id: patchState.entry ? patchState.entry.id : "", editor }),
     });
     const data = await response.json();
-    setStatus(response.ok ? "Patch opened in the editor. Save there, then click Apply patch."
-                          : (data.error || "Could not open the editor."));
+    const patchPath = patchState.entry ? patchState.entry.file : "";
+    setStatus(response.ok
+      ? `Opened ${patchPath}. Save back over that file, then Apply patch — or if `
+        + `your editor saves a copy elsewhere, use "Use edited file…" to bring it in.`
+      : (data.error || "Could not open the editor."));
   };
 }
 
@@ -6346,7 +6356,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 cv2.imwrite(str(root_path / name), patch_image)
                 entry = {"id": patch_id, "lat": lat, "lon": lon, "half": half,
                          "file": str(root_path / name),
-                         "url": name}
+                         "url": name,
+                         "digest": hashlib.sha256(
+                             (root_path / name).read_bytes()).hexdigest()}
                 with lock:
                     previous = state.get("patch_draft")
                     state["patch_draft"] = entry
@@ -6412,6 +6424,8 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     self._send(b'{"error":"the unpatched panorama is not readable"}',
                                "application/json", 400)
                     return
+                previous = cv2.imread(str(Path(root) / panorama))
+                patch_file = str(draft["file"]) if draft else "" 
                 applied = 0
                 for item in items:
                     picture = cv2.imread(str(item["file"]))
@@ -6426,7 +6440,24 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 with lock:
                     state["patch_list"] = items
                     state["patch_draft"] = None
-                self._send(json.dumps({"ok": True, "applied": applied}).encode(),
+                # Saying "applied" when the picture is unchanged is worse than
+                # saying nothing: it is what an editor saving elsewhere looks
+                # like from here.
+                changed = True
+                if previous is not None and previous.shape == result.shape:
+                    difference = np.abs(previous.astype(np.int16)
+                                        - result.astype(np.int16)).mean()
+                    changed = bool(difference > 0.05)
+                edited = True
+                if draft and draft.get("digest"):
+                    try:
+                        now = hashlib.sha256(Path(draft["file"]).read_bytes()).hexdigest()
+                        edited = now != draft["digest"]
+                    except OSError:
+                        edited = True
+                self._send(json.dumps({"ok": True, "applied": applied,
+                                       "changed": changed, "edited": edited,
+                                       "patch_file": patch_file}).encode(),
                            "application/json")
                 return
             if endpoint == "/api/patch/open":
