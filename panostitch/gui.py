@@ -518,7 +518,7 @@ td:first-child { color:var(--muted); width:42%; }
     <button id="panoMapToggle" disabled>Show stitch map</button><span class="muted">red lines = seam ownership · labels = source image numbers</span></div>
     <div class="pano-editor-shell">
       <div class="viewer">
-        <div id="panoEmpty" class="empty">An initial panorama will appear here after alignment.</div>
+        <div id="panoEmpty" class="empty">A panorama will appear here after stitching.</div>
         <img id="panoImg" hidden>
         <div id="sphereWrap" hidden>
           <canvas id="sphereCanvas"></canvas>
@@ -1537,7 +1537,7 @@ function clearAlignmentResults() {
   previewInFlight = false; livePreviewInFlight = false; livePreviewQueued = false;
   reports = []; selectedIndex = -1; $("pairList").innerHTML = ""; $("pairTable").hidden = true;
   $("viewerEmpty").hidden = false; $("viewerImg").hidden = true; $("viewerImg").removeAttribute("src");
-  $("controlEditor").hidden = true; $("panoEmpty").hidden = false; $("panoEmpty").textContent = "An initial panorama will appear here after alignment."; $("panoImg").hidden = true; $("panoImg").removeAttribute("src");
+  $("controlEditor").hidden = true; $("panoEmpty").hidden = false; $("panoEmpty").textContent = "A panorama will appear here after stitching."; $("panoImg").hidden = true; $("panoImg").removeAttribute("src");
   panoramaBase = ""; panoramaOverlay = ""; showPanoramaOverlay = false; panoramaDisplayChosen = false; $("panoMapToggle").disabled = true; $("panoMapToggle").textContent = "Show stitch map"; $("panoShowMap").disabled = true; $("panoShowMap").checked = false;
   $("alignmentResults").hidden = false; $("panoPanel").hidden = false;
   $("postAlignActions").hidden = false;
