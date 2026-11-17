@@ -181,6 +181,7 @@ button:disabled { cursor:default; opacity:.5; }
   transition:opacity .3s; }
 #panoPanel.patch-fullscreen .pano-editor-sidebar.idle { opacity:.10; }
 .patch-actions button { flex:1 1 46%; }
+#patchSavePano { flex:1 1 100%; }
 #sphereCanvas { width:100%; height:100%; display:block; cursor:grab; }
 #sphereWrap .sphere-hint { position:absolute; left:10px; bottom:8px; font-size:11px;
   color:#cfd8e3; background:rgba(0,0,0,0.45); padding:3px 7px; border-radius:5px; pointer-events:none; }
@@ -530,17 +531,18 @@ td:first-child { color:var(--muted); width:42%; }
           <summary>Nadir Patch Editor</summary>
           <div class="patch-body">
             <canvas id="patchCanvas" class="patch-canvas"></canvas>
-            <div class="patch-brush">
-              <label>Brush <input type="range" id="patchBrush" min="8" max="90" value="34"></label>
-              <button id="patchUndo" type="button">Undo edits</button>
-            </div>
             <div class="patch-actions">
               <button id="patchNew" type="button">＋ New patch</button>
+              <button id="patchUndo" type="button">Undo edits</button>
               <button id="patchOpen" type="button">Open in editor</button>
               <button id="patchUseFile" type="button">Use edited file…</button>
               <button id="patchSave" type="button">Apply patch</button>
+              <button id="patchSavePano" type="button">Save edited panorama</button>
               <button id="patchDiscard" type="button">Discard</button>
               <button id="patchClose" type="button">Close</button>
+            </div>
+            <div class="patch-brush">
+              <label>Brush <input type="range" id="patchBrush" min="8" max="90" value="34"></label>
             </div>
             <p class="muted" id="patchInfo"></p>
             <p class="muted" id="patchHint">Drag a corner to resize, the middle to move.</p>
@@ -1154,12 +1156,15 @@ async function patchReextract() {
 
 function patchButtons() {
   const ready = Boolean(patchState.entry);
-  ["patchOpen", "patchUseFile", "patchSave", "patchDiscard"].forEach(id => {
+  ["patchOpen", "patchUseFile", "patchSave", "patchDiscard", "patchUndo"]
+    .forEach(id => {
+      const button = $(id);
+      if (button) button.disabled = !ready;
+    });
+  ["patchNew", "patchSavePano"].forEach(id => {
     const button = $(id);
-    if (button) button.disabled = !ready;
+    if (button) button.disabled = false;
   });
-  const start = $("patchNew");
-  if (start) start.disabled = false;
   const hint = $("patchHint");
   if (hint) {
     hint.textContent = ready
@@ -1437,6 +1442,18 @@ if ($("nadirPatch")) {
     patchState.armed = true;
     $("sphereCanvas").style.cursor = "crosshair";
     setStatus("Click the floor to place a patch, or drag to size it.");
+  };
+  $("patchSavePano").onclick = () => {
+    // Same path as Save Finished Panorama: the patch is already in the
+    // panorama on disk, so this is the last step of the workflow, not a
+    // re-render.
+    const save = $("save");
+    if (save && !save.disabled) {
+      save.click();
+      setStatus("Choose where to write the edited panorama.");
+    } else {
+      setStatus("Stitch a panorama before saving it.");
+    }
   };
   $("patchUseFile").onclick = async () => {
     const entry = patchState.entry;
