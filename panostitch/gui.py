@@ -2531,7 +2531,7 @@ function render(data) {
   $("panoPanel").hidden = false;
   panoramaBase = data.panorama || "";
   panoramaOverlay = data.panorama_overlay || "";
-  if (panoramaOverlay && !panoramaDisplayChosen) showPanoramaOverlay = true;
+  if (panoramaOverlay && !panoramaDisplayChosen) showPanoramaOverlay = false;
   $("panoMapToggle").disabled = !panoramaOverlay;
   if ($("sphereToggle")) $("sphereToggle").disabled = !data.panorama;
   if ($("nadirPatch")) $("nadirPatch").disabled = !data.panorama;
@@ -2549,6 +2549,10 @@ function render(data) {
     $("panoImg").hidden = !$("sphereWrap").hidden;
     const panoName = showPanoramaOverlay && panoramaOverlay ? panoramaOverlay : data.panorama;
     $("panoMapToggle").textContent = showPanoramaOverlay ? "Show panorama" : "Show stitch map";
+    // The tick box and the picture come from the same flag; before this the
+    // stitch map was drawn while its box read unticked, so the first click
+    // appeared to do nothing and the second finally hid the lines.
+    $("panoShowMap").checked = showPanoramaOverlay;
     $("panoImg").src = "/artifact/" + encodeURIComponent(panoName) + "?t=" + Date.now();
     // A new panorama invalidates the decoded pixels the 360 view is holding.
     if (typeof sphere !== "undefined" && sphere) sphere.source = null;
