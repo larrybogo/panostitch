@@ -3404,6 +3404,38 @@ def _project_patches_payload(state: Dict[str, Any]) -> List[Dict[str, Any]]:
     return payload
 
 
+def _read_picture(path: Path) -> "np.ndarray | None":
+    """Load a picture, including formats only an editor can produce.
+
+    PhotoCraft saves Photoshop files by default, and OpenCV cannot read those.
+    ImageMagick can flatten the visible layers, so the composite the user sees
+    is what gets used.
+    """
+    try:
+        picture = cv2.imread(str(path))
+    except Exception:
+        picture = None
+    if picture is not None:
+        return picture
+    if path.suffix.lower() in (".psd", ".psb", ".xcf", ".tga", ".exr"):
+        for tool in ("magick", "convert"):
+            executable = shutil.which(tool)
+            if not executable:
+                continue
+            try:
+                result = subprocess.run(
+                    [executable, f"{path}[0]", "-flatten", "png:-"],
+                    check=False, capture_output=True, timeout=120)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if result.returncode == 0 and result.stdout:
+                data = np.frombuffer(result.stdout, np.uint8)
+                flattened = cv2.imdecode(data, cv2.IMREAD_COLOR)
+                if flattened is not None:
+                    return flattened
+    return None
+
+
 def _newest_edited_picture(patch_path: Path, since: float) -> Path | None:
     """The newest picture an editor wrote near the patch, if any.
 
@@ -3411,7 +3443,8 @@ def _newest_edited_picture(patch_path: Path, since: float) -> Path | None:
     was opened from, or the state directory.  The patch is the oldest thing
     here, so the newest picture after it is the one that was just saved.
     """
-    suffixes = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp")
+    suffixes = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp",
+                ".psd", ".psb", ".xcf", ".tga")
     skip = ("source_", "panorama", "initial_panorama")
     roots = [patch_path.parent, patch_path.parent.parent,
              patch_path.parent.parent.parent]
@@ -6458,7 +6491,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     self._send(b'{"error":"unknown patch"}', "application/json", 400)
                     return
                 source = str(payload.get("path") or "")
-                picture = cv2.imread(source) if source else None
+                picture = _read_picture(Path(source)) if source else None
                 if picture is None:
                     self._send(json.dumps(
                         {"error": "That file is not an image the editor could read."}).encode(),
@@ -6508,7 +6541,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                         except OSError:
                             stamped = 0.0
                         newest = _newest_edited_picture(patch_path, stamped)
-                        picture = cv2.imread(str(newest)) if newest else None
+                        picture = _read_picture(newest) if newest else None
                         if picture is not None:
                             cv2.imwrite(str(patch_path), picture)
                             adopted = newest.name
