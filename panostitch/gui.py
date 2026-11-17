@@ -6587,19 +6587,23 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     applied += 1
                 cv2.imwrite(str(root_path / panorama), result,
                             [cv2.IMWRITE_JPEG_QUALITY, 100])
-                # The stitch-map overlay is a separate file drawn at stitch
-                # time; leaving it would keep showing the panorama as it was
-                # before the patch.
+                # The stitch-map overlay is a separate picture drawn at stitch
+                # time.  It used to be deleted here, which left its tick box
+                # greyed out until the next stitch; instead the same patch is
+                # applied to it, so the map stays usable and matches.
                 overlay_path = root_path / "panorama_editor.jpg"
-                if overlay_path.exists():
-                    try:
-                        overlay_path.unlink()
-                    except OSError:
-                        pass
+                if draft and overlay_path.exists():
+                    overlay_image = cv2.imread(str(overlay_path))
+                    picture = cv2.imread(str(draft["file"]))
+                    if overlay_image is not None and picture is not None:
+                        overlay_image = patch_tools.apply(
+                            overlay_image, picture, float(draft["lat"]),
+                            float(draft["lon"]), float(draft["half"]))
+                        cv2.imwrite(str(overlay_path), overlay_image,
+                                    [cv2.IMWRITE_JPEG_QUALITY, 95])
                 with lock:
                     state["patch_list"] = items
                     state["patch_draft"] = None
-                    state["panorama_overlay"] = ""
                 changed = True
                 if previous is not None and previous.shape == result.shape:
                     difference = np.abs(previous.astype(np.int16)
