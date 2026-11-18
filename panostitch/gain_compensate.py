@@ -22,80 +22,112 @@ def _overlap_slices(wa: WarpedImage, wb: WarpedImage):
     return sa, sb
 
 
+def _pair_log_ratios(wa, wb, sa, sb, limit: int = 40000):
+    """Median log-brightness ratio of one overlapping pair, per channel.
+
+    A median over pixels is used rather than a mean of each overlap: a mean is
+    dragged around by whatever happens to dominate the shared area -- a bright
+    sky, a shadow, a moving leaf -- and that bias ends up in the gain.  The
+    median of per-pixel ratios is what "how much brighter is this image" means.
+    """
+    both = (wa.mask[sa] > 0) & (wb.mask[sb] > 0)
+    count = int(both.sum())
+    if count < 50:
+        return None
+    a = wa.image[sa][both].reshape(-1, 3).astype(np.float32)
+    b = wb.image[sb][both].reshape(-1, 3).astype(np.float32)
+    if len(a) > limit:
+        pick = np.linspace(0, len(a) - 1, limit).astype(np.int64)
+        a, b = a[pick], b[pick]
+    # Very dark pixels are noise and very bright ones are clipped; neither
+    # carries a reliable exposure ratio.
+    usable = (a > 8) & (b > 8) & (a < 250) & (b < 250)
+    ratios = []
+    for channel in range(3):
+        mask = usable[:, channel]
+        if int(mask.sum()) < 40:
+            ratios.append(None)
+            continue
+        difference = np.log(a[mask, channel]) - np.log(b[mask, channel])
+        ratios.append((float(np.median(difference)), int(mask.sum())))
+    return ratios
+
+
 def compute_gains(warped: List[WarpedImage],
                   cfg: StitchConfig) -> Dict[int, np.ndarray]:
+    """Per-image, per-channel exposure gains fitted in the log domain.
+
+    Each overlapping pair contributes one observation per channel: the median
+    log ratio of the shared pixels.  The gains solve a small least-squares
+    problem over those observations, which is the same estimate a photographer
+    makes by eye -- how much brighter must this frame be to match its
+    neighbours -- but taken across every overlap at once.
+    """
     n = len(warped)
     gains = {w.index: np.ones(3) for w in warped}
     if not cfg.exposure_compensation:
         return gains
-    inv_sn2 = 1.0 / (cfg.gain_sigma_n ** 2)
-    inv_sg2 = 1.0 / (cfg.gain_sigma_g ** 2)
 
+    inv_sg2 = 1.0 / (cfg.gain_sigma_g ** 2)
     A = np.zeros((3, n, n))
     b = np.zeros((3, n))
     found_overlap = False
 
     for i in range(n):
         for j in range(i + 1, n):
-            sl = _overlap_slices(warped[i], warped[j])
-            if sl is None:
+            slices = _overlap_slices(warped[i], warped[j])
+            if slices is None:
                 continue
-            sa, sb = sl
-            both = (warped[i].mask[sa] > 0) & (warped[j].mask[sb] > 0)
-            N = int(both.sum())
-            if N < 50:
+            ratios = _pair_log_ratios(warped[i], warped[j], slices[0], slices[1])
+            if ratios is None:
                 continue
-            found_overlap = True
-            mi = warped[i].image[sa][both].reshape(-1, 3).mean(axis=0)
-            mj = warped[j].image[sb][both].reshape(-1, 3).mean(axis=0)
-            for c in range(3):
-                weight = N * inv_sn2
-                A[c, i, i] += weight * mi[c] * mi[c]
-                A[c, j, j] += weight * mj[c] * mj[c]
-                A[c, i, j] -= weight * mi[c] * mj[c]
-                A[c, j, i] -= weight * mj[c] * mi[c]
+            for channel in range(3):
+                observation = ratios[channel]
+                if observation is None:
+                    continue
+                found_overlap = True
+                difference, count = observation
+                weight = float(count)
+                A[channel, i, i] += weight
+                A[channel, j, j] += weight
+                A[channel, i, j] -= weight
+                A[channel, j, i] -= weight
+                # If image i is brighter than j, its gain must come down by
+                # the same factor: the equation is g_i - g_j = -log ratio.
+                b[channel, i] -= weight * difference
+                b[channel, j] += weight * difference
 
     if not found_overlap:
         return gains
-    # One weak prior per image pulls the gains toward unity and removes the
-    # global scale ambiguity.  It must not be multiplied by the overlap size:
-    # doing that made the prior 100x stronger than the data term and kept the
-    # gains within a few percent of 1.0, which is exactly the residual
-    # exposure step seen at seams (image 1 was 30% darker than its neighbours
-    # while the solve only asked for +10%).
+
+    # A weak prior keeps an image with little overlap from running away; it is
+    # deliberately tiny next to a real overlap so it cannot flatten the result.
     for i in range(n):
-        for c in range(3):
-            A[c, i, i] += inv_sg2
-            b[c, i] += inv_sg2
+        for channel in range(3):
+            A[channel, i, i] += inv_sg2
+
     channels = range(3) if cfg.white_balance else (None,)
-    for c in channels:
-        if c is None:
-            # Exposure compensation remains enabled, but the same scalar is
-            # applied to all channels so source colour balance is preserved.
-            channel_matrix = A.sum(axis=0)
-            channel_vector = b.sum(axis=0)
+    for channel in channels:
+        if channel is None:
+            matrix = A.sum(axis=0)
+            vector = b.sum(axis=0)
         else:
-            channel_matrix = A[c]
-            channel_vector = b[c]
+            matrix = A[channel]
+            vector = b[channel]
         for i in range(n):
-            if channel_matrix[i, i] == 0.0:
-                channel_matrix[i, i], channel_vector[i] = 1.0, 1.0
-        g = np.linalg.solve(channel_matrix, channel_vector)
-        # The overlap term only constrains ratios: every gain may be scaled by
-        # a common factor without changing its cost.  With a weak prior the
-        # solver happily runs that factor to zero -- which is why enabling
-        # exposure compensation used to darken the whole panorama by 5x.
-        # Normalising the geometric mean to one keeps the ratios the solve
-        # found and pins the overall exposure.
-        scale = float(np.exp(np.mean(np.log(np.clip(g, 1e-6, None)))))
-        if np.isfinite(scale) and scale > 0:
-            g = g / scale
+            if matrix[i, i] == 0.0:
+                matrix[i, i], vector[i] = 1.0, 0.0
+        log_gains = np.linalg.solve(matrix, vector)
+        # Only ratios are constrained, so pin the overall exposure: the mean
+        # log gain is zero, which leaves the panorama's brightness untouched.
+        log_gains -= float(np.mean(log_gains))
+        g = np.exp(np.clip(log_gains, np.log(0.2), np.log(5.0)))
         for i, w in enumerate(warped):
-            value = float(np.clip(g[i], 0.2, 5.0))
-            if c is None:
+            value = float(g[i])
+            if channel is None:
                 gains[w.index][:] = value
             else:
-                gains[w.index][c] = value
+                gains[w.index][channel] = value
     return gains
 
 
