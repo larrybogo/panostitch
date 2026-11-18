@@ -38,29 +38,33 @@ The work order they set, and which has held for the whole project:
 | fact | value |
 |---|---|
 | working copy | `/home/des/Downloads/deeepseek Projects/Panostitch` |
-| branch | `panostitch`, `main` and `master` all at `f779783`, pushed |
-| HEAD | `f779783` Blend the panorama a band at a time, and release 1.0.61 |
-| `__version__` | **1.0.61** |
-| installed package | `panostitch 1.0.60` — 1.0.61 is built and pushed, awaiting the user's install |
+| package directory | `panostitch/` (renamed from `panostitch2/`) |
+| branches | `main` and `master` both at `d163a74` |
+| HEAD | `d163a74` Size the guard to the banded blend, and put 112 MP within reach of 32 GB |
+| `__version__` | **1.0.83** |
+| installed package | 1.0.82 on the HP; 1.0.83 built and pushed, awaiting install |
 | working tree | clean |
-| tests | **74 passed** |
-| `main` | at `548f298` (renumber commit is on main, not on `panostitch`'s remote) |
-| last stitch | 273.8 s, 10 images, peak RSS **6938 MB** (`~/.local/state/panostitch/timings.jsonl`) |
+| tests | **88 passed**, ruff clean |
 
-Three commits are in the tree but **not in the installed app**, and the user's
-rule is that nothing gets built or reinstalled until a functional change is
-verified:
+### What changed between 1.0.61 and 1.0.83
 
-- `548f298` — renumber source images after one is removed
-- `5216cae` — size the memory guard from the measured peak, not an estimate
-- `686ad12` — cheaper tone mapping and vignetting; per-stage peak RSS recorded
-- `a6e342a` — release the seam warps and gain-applied compose warps at end of
-  life. Measured at 4.0 MP: peak 2370 → 2323 MB, retained 1482 → 1435 MB,
-  bit-identical, 74 tests pass.
-- `f779783` — **1.0.61**: the blend works in horizontal bands. At 29.8 MP,
-  peak 6499 → 4196 MB, total 374 → 336 s, max 2/255 on 0.011 % of pixels.
-
-**Nothing needs pushing unless the user asks.**
+- **The blend is banded** (`f779783`, 1.0.61). The mosaic is accumulated one
+  horizontal slice at a time under a 96 MB budget
+  (`REGION_BYTES` in `multiband_blend.py`), so the float accumulators no longer
+  grow with the output size. This was the work the earlier handover planned.
+- **Nadir patches have a workflow**: their own folder, an editor round trip
+  that adopts the file the editor actually saved (including layered formats),
+  placement by click, and the patch kept inside the project file.
+- **Exposure is fitted in the log domain** from pixels rather than from overlap
+  means (`edd4ebd`).
+- **The memory guard is recalibrated twice**: 145 → 244 (measured pre-banding),
+  then 244 → **160** after banding. It now uses 160 bytes per panorama pixel
+  with a margin over the measured 141.
+- Stitch-map fixes: the box and the picture stay in step; the map stays usable
+  after applying a patch; wording corrected to say the panorama appears after
+  stitching.
+- `pyproject.toml` was claiming version 1.0.21 (eighteen releases stale) and
+  `INSTALL.md` named a pruned package; both fixed at 1.0.83.
 
 ---
 
@@ -79,6 +83,25 @@ PTGUI on the same machine: 112 MP in 152 s = **1.4 s/MP**, ~**31 bytes/px**.
 
 So we are **~7× slower per pixel and ~8× hungrier**. That is the honest gap and
 it is now the main engineering problem — not nadir artifacts, not seams.
+
+### Re-measured after the banded blend (18 Nov, 1.0.82 code)
+
+Same 30.4 MP output, same machine:
+
+| quantity | before banding | after banding |
+|---|---|---|
+| peak RSS | 6938 MB | **4287 MB** |
+| bytes per panorama pixel | 244 | **141** |
+| total time | 274 s | 510 s (unexplained; every stage slowed, including detect) |
+
+So the memory work paid off by ~38 %, and the guard now uses **160** B/px.
+What that means per machine: 8 GB → 34 MP, 16 GB with 8.7 GB free → 46 MP,
+**32 GB → 112 MP, i.e. genuine full resolution**. The earlier advice that
+"32 GB is not the fix" was correct before banding and is **wrong now**.
+
+The time figure is not yet explained: detect went 12 → 27 s, which no memory
+change can cause, and this machine is an AMD A9-9425 that benchmarks slowly. A
+stitch on the ThinkPad will settle whether the banding costs time.
 
 Two consequences the user has been told plainly:
 
