@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "panostitch"
-version = "1.0.21"
+version = "1.0.83"
 description = "A rotation-model panorama stitcher with bundle adjustment, graph cut seams and multi-band blending, written from scratch in Python"
 readme = "README.md"
 requires-python = ">=3.9"

@@ -4292,10 +4292,12 @@ def _safe_compose_megapix(image_count: int, wanted: float) -> tuple[float, str]:
     # the loaded frames and the features are counted.  The earlier figures of 6
     # and then 145 bytes were both optimistic, and an optimistic guard is how a
     # machine ends up in swap instead of finishing a stitch.
-    bytes_per_panorama_pixel = 244.0
+    # Measured again after the blend was banded: a 30.4 MP stitch peaked at
+    # 4287 MB, against 6938 MB for the same size before.  That is 141 bytes per
+    # panorama pixel; 160 is used here to keep a margin, since the figure came
+    # from one machine and one capture.
+    bytes_per_panorama_pixel = 160.0
     fill = 0.55                      # panorama area per frame, times frames
-    # Keep a fifth of the free memory in reserve: the measured peak already
-    # approaches what a machine reports as available.
     budget = available * 0.85
     limit_mp = budget / (bytes_per_panorama_pixel * fill * max(1, image_count)
                          * 1e6)
