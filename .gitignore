@@ -19,3 +19,6 @@ dist/*
 !dist/panostitch_*_all.deb
 !dist/.fallback
 build/
+
+# local session brief, never published
+AGENTS.md

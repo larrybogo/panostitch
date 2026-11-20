@@ -184,14 +184,98 @@ def _connected(num_images: int, pairs: List[PairMatch]) -> bool:
     return len({find(i) for i in range(num_images)}) == 1
 
 
+def _patch_footprint(indices, images, cameras, cfg, scale_full, theta_c,
+                     pole_offsets, warps) -> List[Tuple[Tuple[int, int],
+                                                        np.ndarray]]:
+    """The panohead hole: the nadir frames' coverage before and after masking.
+
+    The masks on the two nadir frames remove the panohead.  What they remove
+    is the only area a hand-held patch is meant to fill: warp those frames
+    once more without their painted masks and subtract the masked coverage.
+    Both warps share the camera, scale, longitude and pole offset, so their
+    corners coincide and the difference is exactly the masked region.
+    """
+    masked = {warped.index: warped for warped in warps}
+    footprint = []
+    for index in indices:
+        warped = masked.get(index)
+        if warped is None or index not in cameras:
+            continue
+        image = images[index]
+        height, width = image.shape[:2]
+        factor = min(1.0, math.sqrt(cfg.seam_megapix * 1e6
+                                    / (width * height)))
+        small = (cv2.resize(image, None, fx=factor, fy=factor,
+                            interpolation=cv2.INTER_AREA)
+                 if factor < 1 else image)
+        camera = scaled_camera(cameras[index], small.shape[1] / width)
+        offset = pole_offsets.get(index, (0.0, 0.0))
+        before = warp_image(
+            small, camera, scale_full * factor, cfg.surface, theta_c[index],
+            source_mask=None,
+            shift=(offset[0] * factor, offset[1] * factor))
+        hole = (before.mask > 0) & ~(warped.mask > 0)
+        if hole.any():
+            footprint.append((before.corner, hole))
+    return footprint
+
+
+NADIR_CAP_DEG = 43.0
+
+
+def _nadir_cap_rows(indices, images, cfg, scale_full) -> Dict[int, float]:
+    """Panorama row above which a nadir frame may not own pixels.
+
+    The two nadir frames exist to fill the panohead hole and the floor directly
+    under the tripod.  They are not the right viewpoint for the sofa, and an
+    appearance-only seam cut will still hand them the sofa slats.  The cap is
+    the measured top of the panohead footprint, 43 degrees below the horizon:
+    below it the nadir frames keep ownership, above it the ring frames do.
+    """
+    rows = {}
+    for index in indices:
+        if index < 0 or index >= len(images):
+            continue
+        height, width = images[index].shape[:2]
+        factor = min(1.0, math.sqrt(cfg.seam_megapix * 1e6
+                                    / (width * height)))
+        rows[index] = math.radians(NADIR_CAP_DEG) * scale_full * factor
+    return rows
+
+
+def _cap_nadir_warps(mains: List[WarpedImage],
+                     cap_rows: Dict[int, float]) -> List[WarpedImage]:
+    """Copies of the main warps with nadir ownership clipped above the cap."""
+    if not cap_rows:
+        return mains
+    capped = []
+    for warped in mains:
+        row = cap_rows.get(warped.index)
+        if row is None:
+            capped.append(warped)
+            continue
+        mask = warped.mask.copy()
+        rows = warped.corner[1] + np.arange(mask.shape[0])
+        mask[rows < row] = 0
+        capped.append(dataclasses.replace(warped, mask=mask))
+    return capped
+
+
 def _assign_patches(warps: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
-                    patch_start: int = 9) -> None:
+                    patch_start: int = 9,
+                    footprint=None) -> None:
     """Let patch images fill only the holes nothing else owns.
 
     A patch frame is hand-held: it is not the right geometry to own a large
     area of floor, but it is exactly right for the region the masks removed
     (the tripod footprint).  Ownership is decided by the rig images first and
     the patch is only allowed into what remains uncovered.
+
+    ``footprint`` is that removed region, as ``(corner, mask)`` pairs from
+    :func:`_patch_footprint`.  A patch may claim only inside it; a hand-held
+    frame otherwise fills any pixel the rig left uncovered, which is how it
+    used to climb the back of the sofa.  ``None`` keeps the old rule for
+    captures with no masks on the nadir frames.
     """
     patches = [warped for warped in warps if warped.index >= patch_start]
     if not patches:
@@ -211,11 +295,20 @@ def _assign_patches(warps: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
         gx, gy = warped.corner[0] - x0, warped.corner[1] - y0
         hh, ww = mask.shape
         owned[gy:gy + hh, gx:gx + ww] |= mask > 0
+    allowed = None
+    if footprint:
+        allowed = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+        for corner, mask in footprint:
+            gx, gy = corner[0] - x0, corner[1] - y0
+            hh, ww = mask.shape
+            allowed[gy:gy + hh, gx:gx + ww] |= mask
     for warped in patches:
         gx, gy = warped.corner[0] - x0, warped.corner[1] - y0
         hh, ww = warped.mask.shape
         region = owned[gy:gy + hh, gx:gx + ww]
         filled = (warped.mask > 0) & ~region
+        if allowed is not None:
+            filled &= allowed[gy:gy + hh, gx:gx + ww]
         seam_masks[warped.index] = (filled.astype(np.uint8) * 255)
         region |= filled
 
@@ -585,14 +678,29 @@ class PanoStitcher:
             # are hand-held and would steal floor from the nadir frames.
             patch_start = 9
             mains = [w for w in seam_warps if w.index < patch_start]
-            if cfg.find_optimum_seams and mains:
-                seam_masks_small = find_seams(mains)
+            # The masks removed the panohead from the two nadir frames.  The
+            # patch exists to fill exactly that opening, so measure it before
+            # ownership is handed out.  Only the known ten-frame panohead rig
+            # labels images 8 and 9 this way.
+            patch_footprint = None
+            nadir_cap = {}
+            if cfg.capture_layout == "ring6_zenith_nadir":
+                patch_footprint = _patch_footprint(
+                    (patch_start - 2, patch_start - 1), images, cameras, cfg,
+                    scale_full, theta_c, pole_offsets, seam_warps)
+                nadir_cap = _nadir_cap_rows(
+                    (patch_start - 2, patch_start - 1), images, cfg,
+                    scale_full)
+            capped_mains = _cap_nadir_warps(mains, nadir_cap)
+            if cfg.find_optimum_seams and capped_mains:
+                seam_masks_small = find_seams(capped_mains)
             else:
                 seam_masks_small = {
                     warped.index: warped.mask.copy()
-                    for warped in (mains or seam_warps)
+                    for warped in (capped_mains or seam_warps)
                 }
-            _assign_patches(seam_warps, seam_masks_small, patch_start)
+            _assign_patches(seam_warps, seam_masks_small, patch_start,
+                            footprint=patch_footprint)
 
         # Gain and seam ownership are settled, and the untouched copies for the
         # render cache were taken before the gains were applied.  These warps are
@@ -679,6 +787,11 @@ class PanoStitcher:
                 hh, ww = wi.mask.shape
                 owned[gy:gy + hh, gx:gx + ww] |= seam_masks[wi.index] > 0
             for wi in comp_warps:
+                # A patch frame must not reclaim uncovered pixels here: that
+                # would hand it back the ground _assign_patches has just
+                # refused, including the sofa.  Its ownership is settled.
+                if patch_footprint and wi.index >= patch_start:
+                    continue
                 gx, gy = wi.corner[0] - cx0, wi.corner[1] - cy0
                 hh, ww = wi.mask.shape
                 region = owned[gy:gy + hh, gx:gx + ww]
@@ -847,6 +960,8 @@ class PanoStitcher:
                 "base_label": base_label,
                 "base_corner": base_corner,
                 "coverage_warnings": list(coverage_warnings),
+                "patch_footprint": patch_footprint,
+                "nadir_cap": nadir_cap,
             },
         )
 
@@ -934,14 +1049,19 @@ class PanoStitcher:
             # are hand-held and would steal floor from the nadir frames.
             patch_start = 9
             mains = [w for w in seam_warps if w.index < patch_start]
-            if cfg.find_optimum_seams and mains:
-                seam_masks_small = find_seams(mains)
+            nadir_cap = cache.get("nadir_cap") or {}
+            capped_mains = _cap_nadir_warps(mains, nadir_cap)
+            if cfg.find_optimum_seams and capped_mains:
+                seam_masks_small = find_seams(capped_mains)
             else:
                 seam_masks_small = {
                     warped.index: warped.mask.copy()
-                    for warped in (mains or seam_warps)
+                    for warped in (capped_mains or seam_warps)
                 }
-            _assign_patches(seam_warps, seam_masks_small, patch_start)
+            patch_footprint = cache.get("patch_footprint")
+            _assign_patches(
+                seam_warps, seam_masks_small, patch_start,
+                footprint=patch_footprint)
 
         with timer.stage("10 compose"):
             notify(45, "Preparing the live stitch map")
@@ -982,6 +1102,10 @@ class PanoStitcher:
                 owned[gy:gy + hh, gx:gx + ww] |= (
                     seam_masks[warped.index] > 0)
             for warped in comp_warps:
+                # Same rule as the stitch path: the patch does not reclaim
+                # pixels outside the panohead footprint.
+                if patch_footprint and warped.index >= patch_start:
+                    continue
                 gx, gy = warped.corner[0] - cx0, warped.corner[1] - cy0
                 hh, ww = warped.mask.shape
                 region = owned[gy:gy + hh, gx:gx + ww]

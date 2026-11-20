@@ -8,6 +8,7 @@ import json
 import mimetypes
 import os
 import pickle
+import re
 import shutil
 import subprocess
 import threading
@@ -62,6 +63,22 @@ p { color:var(--muted); margin:5px 0; }
 .app-version { color:var(--muted); font-size:12px; font-weight:600;
                 padding:4px 8px; border:1px solid var(--line); border-radius:5px;
                 margin-right:8px; white-space:nowrap; }
+.update-check { cursor:pointer; background:transparent; font:inherit; }
+.update-check:hover { background:#293241; }
+.update-panel { position:fixed; z-index:60; top:74px; right:24px;
+                width:min(470px, calc(100vw - 32px)); background:var(--panel);
+                border:1px solid var(--line); border-radius:8px; padding:14px 16px;
+                box-shadow:0 14px 40px #000a; }
+.update-head { display:flex; align-items:center; justify-content:space-between; }
+.update-head strong { font-size:15px; }
+.update-x { background:transparent; border:0; color:var(--muted); font-size:20px;
+            line-height:1; cursor:pointer; padding:0 4px; }
+.update-panel p { margin:8px 0; color:var(--text); }
+.update-panel code { display:block; margin:8px 0 0; padding:8px;
+                     background:#11161d; border:1px solid var(--line);
+                     border-radius:6px; font-size:12px; white-space:pre-wrap;
+                     word-break:break-all; }
+.update-actions { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
 .menu > button { color:var(--text); background:transparent; padding:5px 9px; font-weight:500; }
 .menu > button:hover { background:#293241; }
 .dropdown { display:none; position:absolute; z-index:5; min-width:170px; padding:5px;
@@ -389,13 +406,22 @@ td:first-child { color:var(--muted); width:42%; }
 </dialog>
 <header>
   <nav class="menu-bar">
-    <span id="appVersion" class="app-version" title="Installed version">v__APP_VERSION__</span>
+    <span id="appVersion" class="app-version" title="Installed version">v__APP_VERSION__</span><button id="checkUpdates" class="app-version update-check" title="Look for a newer package in the folder where new builds are copied">Check for updates</button>
     <div class="menu"><button>File</button><div class="dropdown"><button onclick="newProject()">New project</button><button onclick="openProject()">Open project…</button><button onclick="saveProject()">Save project…</button><button onclick="resetView()">Reset view</button></div></div>
     <div class="menu"><button>View</button><div class="dropdown"><button onclick="viewMode='points';showSelected()">Control points</button><button onclick="viewMode='matches';showSelected()">Match lines</button><button onclick="viewMode='warp';showSelected()">Warped blend</button></div></div>
     <div class="menu"><button>Help</button><div class="dropdown"><button onclick="setStatus('Enter the lens projection, focal length and crop factor before alignment.')">Lens setup help</button><button onclick="showAbout()">About</button></div></div>
   </nav>
   <h1>Panostitch — 360º image stitching tool</h1><p>Load a set of fisheye frames, align them, and export an equirectangular panorama.</p>
 </header>
+<div id="updatePanel" class="update-panel" hidden>
+  <div class="update-head"><strong>Updates</strong><button id="updateClose" class="update-x" title="Close">×</button></div>
+  <p id="updateSummary">Checking…</p>
+  <code id="updateCommand" hidden></code>
+  <div class="update-actions">
+    <button id="updateCopy" hidden>Copy install command</button>
+    <button id="updateFolder">Choose build folder…</button>
+  </div>
+</div>
 <main>
 <aside>
   <div class="assistant-tabs"><button id="assistantTab" class="active">Project Assistant</button><button id="advancedTab">Advanced</button></div>
@@ -436,7 +462,7 @@ td:first-child { color:var(--muted); width:42%; }
         <div class="workflow-step"><span class="step-number">6</span>
           <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." disabled>Control Points</button><span class="step-done" id="done6" hidden>-done</span></div>
         <div class="workflow-step"><span class="step-number">7</span>
-          <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Masked pixels never reach matching, seams or the blend." disabled>Masking</button><span class="step-done" id="done7" hidden>-done</span></div>
+          <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Available once the cameras are aligned; the masks are applied by the next Stitch Image." disabled>Masking</button><span class="step-done" id="done7" hidden>-done</span></div>
         <div class="workflow-step"><span class="step-number">8</span>
           <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." disabled>Refine Image</button><span class="step-done" id="done8" hidden>-done</span></div>
         <div class="workflow-step"><span class="step-number">9</span>
@@ -612,10 +638,34 @@ const DEFAULT_SAVE = document.getElementById('savePath').value || '/tmp/panorama
 // nothing stitched to open, mask against or save.  Each completed step says so
 // beside its button.
 const stepDone = {1:false, 2:false, 3:false, 4:false, 5:false, 6:false, 7:false, 8:false, 9:false};
-function markStep(n, done = true) {
+// How long each slow step took, in seconds.  Shown beside "-done" so the same
+// capture can be compared across machines, and so the cost of Align and Stitch
+// is in front of the user on every run rather than buried in a log.
+const stepSeconds = {};
+let alignStartedAt = 0;
+let stitchStartedAt = 0;
+let alignSeconds = null;
+function clockTime(seconds) {
+  const total = Math.max(0, Math.round(seconds));
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  return `${minutes}:${String(rest).padStart(2, "0")}`;
+}
+function markStep(n, done = true, seconds = undefined) {
   stepDone[n] = done;
+  if (Number.isFinite(seconds)) stepSeconds[n] = seconds;
   const label = document.getElementById("done" + n);
-  if (label) label.hidden = !done;
+  if (!label) return;
+  label.hidden = !done;
+  const elapsed = stepSeconds[n];
+  if (!done) {
+    label.textContent = "-done";
+  } else if (Number.isFinite(elapsed)) {
+    label.textContent = `-done ${clockTime(elapsed)}`;
+  } else if (!label.textContent) {
+    // Steps with their own wording, such as the control-point count, keep it.
+    label.textContent = "-done";
+  }
 }
 function resetSteps() {
   Object.keys(stepDone).forEach(n => markStep(Number(n), false));
@@ -630,14 +680,21 @@ if (setupCameraButton) {
     if (!body.hidden) markStep(2);
   };
 }
+function hasAlignment(data) {
+  return Boolean(stepDone[3]) || Boolean(data && data.panorama)
+    || (Array.isArray(reports) && reports.some(r => r.verified));
+}
 function applyStepGating(data) {
   updateRecoveryBar(data);
-  const aligned = stepDone[3] || Boolean(data.panorama) || (Array.isArray(reports) && reports.some(r => r.verified));
+  const aligned = hasAlignment(data);
   const stitched = stepDone[4] || Boolean(data.panorama);
   $("preview").disabled = !aligned;
   $("openViewer").disabled = !stitched;
   $("controlEditorButton").disabled = !stitched;
-  $("maskButton").disabled = !stitched;
+  // Masks are painted on the source frames and only applied by the next
+  // stitch, so they do not need a panorama first.  They do need solved
+  // cameras, otherwise there is nothing to mask against.
+  $("maskButton").disabled = !aligned;
   $("save").disabled = !stitched;
   $("mergeImages").disabled = !needsOptimization;
   $("editorMerge").disabled = !needsOptimization;
@@ -1931,7 +1988,7 @@ function renderSources(data) {
     pendingProject = null;
   }
   $("images").textContent = data.images ?? sourceEntries.length ?? "—";
-  $("maskButton").disabled = !sourceEntries.length;
+  $("maskButton").disabled = !hasAlignment(data);
   renderSourceCards();
 }
 function selectedSourceNames() {
@@ -3114,10 +3171,10 @@ async function poll() {
   if (data.status === "running") { if (!livePreviewInFlight) setStatus(data.message); pollTimer = setTimeout(poll, 800); return; }
   if (data.status === "loaded") { renderSources(data); setStatus(data.message); $("loadFolder").disabled = false; return; }
   if (data.status === "recovered") { render(data); setStatus(data.message); $("run").disabled = false; $("loadFolder").disabled = false; return; }
-  if (data.status === "aligned") { render(data); markStep(3); applyStepGating(data); setStatus(data.message); $("run").disabled = false; return; }
+  if (data.status === "aligned") { render(data); alignSeconds = alignStartedAt ? (Date.now() - alignStartedAt) / 1000 : null; markStep(3, true, alignSeconds ?? undefined); applyStepGating(data); setStatus(data.message); $("run").disabled = false; return; }
   if (data.status === "optimized") { finishPreviewCycle(); editorDirty = false; needsOptimization = false; render(data); setStatus(data.message); $("run").disabled = false; return; }
   if (data.status === "merged") { markStep(8); editorDirty = false; needsOptimization = false; render(data); hideProgress(); setStatus(data.message); window.alert("Your manual control points have been added and the panorama images have been recalibrated and realigned accordingly. Click Stitch Image to inspect the result."); $("run").disabled = false; return; }
-  if (data.status === "done") { finishPreviewCycle(); render(data); markStep(3); markStep(4); applyStepGating(data); setStatus(data.message); $("run").disabled = false; return; }
+  if (data.status === "done") { finishPreviewCycle(); render(data); markStep(3, true, Number.isFinite(alignSeconds) ? alignSeconds : undefined); markStep(4, true, stitchStartedAt ? (Date.now() - stitchStartedAt) / 1000 : undefined); applyStepGating(data); setStatus(data.message); $("run").disabled = false; return; }
   if (data.status === "cancelled") { finishPreviewCycle(); setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; $("preview").disabled = !data.can_preview; $("save").disabled = !data.panorama; $("openViewer").disabled = !data.panorama; return; }
   if (data.status === "error") { finishPreviewCycle(); render(data); hideProgress(); setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; return; }
   setStatus(data.message || "Ready.");
@@ -3125,7 +3182,7 @@ async function poll() {
 $("run").onclick = async () => {
   const selected = selectedSourceNames();
   if (selected.length < 2) { setStatus("Select at least two images before alignment."); return; }
-  $("run").disabled = true; $("preview").disabled = true; reports = []; resetSteps(); markStep(3, false); $("pairList").innerHTML = ""; showProgress("Aligning images", "Starting alignment…", 0); setStatus("Starting alignment…");
+  $("run").disabled = true; $("preview").disabled = true; reports = []; resetSteps(); alignStartedAt = Date.now(); alignSeconds = null; markStep(3, false); $("pairList").innerHTML = ""; showProgress("Aligning images", "Starting alignment…", 0); setStatus("Starting alignment…");
   const snapshot = projectSnapshot();
   const response = await fetch("/api/run", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: $("path").value, image_order: selectedSourceNames(), excluded_images: sourceEntries.filter(source => removedSources.has(source.name)).map(source => source.name), settings: snapshot.settings, manual_points: manualPoints, project: snapshot})});
   if (!response.ok) { const error = await response.json(); hideProgress(); setStatus(error.error || "Could not start alignment."); $("run").disabled = false; return; }
@@ -3270,7 +3327,83 @@ if ($("dismissRecovery")) {
 }
 $("mergeImages").onclick = mergeImages;
 $("editorMerge").onclick = mergeImages;
-$("preview").onclick = () => buildPreview(false);
+$("preview").onclick = () => { stitchStartedAt = Date.now(); buildPreview(false); };
+// ---- update check ---------------------------------------------------------
+const UPDATE_FOLDER_KEY = "panostitch.updateFolder";
+function rememberedUpdateFolder() {
+  try { return localStorage.getItem(UPDATE_FOLDER_KEY) || ""; }
+  catch (error) { return ""; }
+}
+function rememberUpdateFolder(folder) {
+  try { localStorage.setItem(UPDATE_FOLDER_KEY, folder); } catch (error) { /* private mode */ }
+}
+async function chooseBuildFolder(start) {
+  const response = await fetch("/api/choose-folder", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: start || ""})});
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.path) throw new Error(data.error || "No folder was selected.");
+  return data.path;
+}
+function setUpdateResult(summary, command) {
+  $("updateSummary").textContent = summary;
+  $("updateCommand").textContent = command || "";
+  $("updateCommand").hidden = !command;
+  $("updateCopy").hidden = !command;
+}
+async function fetchUpdateCheck(folder) {
+  const response = await fetch("/api/update-check?folder=" + encodeURIComponent(folder || ""));
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || (data.error && !data.needs_folder)) {
+    throw new Error(data.error || "Could not check for updates.");
+  }
+  return data;
+}
+async function checkForUpdates(pickFolder = false) {
+  $("checkUpdates").disabled = true;
+  $("updatePanel").hidden = false;
+  setUpdateResult("Checking the build folder…", "");
+  try {
+    let folder = rememberedUpdateFolder();
+    let data = null;
+    if (!pickFolder) {
+      // The server remembers the folder from an earlier run, so the dialog is
+      // only needed the first time.
+      data = await fetchUpdateCheck(folder);
+    }
+    if (pickFolder || !data || data.needs_folder || data.error) {
+      const start = (data && data.folder) || folder;
+      folder = await chooseBuildFolder(start);
+      rememberUpdateFolder(folder);
+      data = await fetchUpdateCheck(folder);
+    }
+    if (data.folder) rememberUpdateFolder(data.folder);
+    if (data.newer && data.latest) {
+      setUpdateResult(`Panostitch ${data.latest.version} is ready in ${data.folder}. You are running ${data.current}.`, data.command);
+    } else if (data.latest) {
+      setUpdateResult(`Up to date: ${data.current}. The newest package in ${data.folder} is ${data.latest.version}.`, "");
+    } else {
+      setUpdateResult(`No panostitch_*.deb package was found in ${data.folder}.`, "");
+    }
+  } catch (error) {
+    setUpdateResult(error.message || "Could not check for updates.", "");
+  } finally {
+    $("checkUpdates").disabled = false;
+  }
+}
+if ($("checkUpdates")) {
+  $("checkUpdates").onclick = () => checkForUpdates(false);
+  $("updateFolder").onclick = () => checkForUpdates(true);
+  $("updateClose").onclick = () => { $("updatePanel").hidden = true; };
+  $("updateCopy").onclick = async () => {
+    const command = $("updateCommand").textContent;
+    try {
+      await navigator.clipboard.writeText(command);
+      $("updateCopy").textContent = "Copied";
+      setTimeout(() => { $("updateCopy").textContent = "Copy install command"; }, 1500);
+    } catch (error) {
+      $("updateSummary").textContent = "Select the command above and copy it by hand.";
+    }
+  };
+}
 $("editorBack").onclick = () => { if (window.opener && !window.opener.closed) window.close(); else window.location.href = location.pathname; };
 $("openViewer").onclick = async () => {
   markStep(5);
@@ -4584,6 +4717,89 @@ def _choose_folder(initial_path: str = "") -> Tuple[str | None, str | None]:
             return None, "No folder was selected."
         return None, "No folder was selected."
     return None, "No native folder chooser was found. Paste the path or drag the folder here."
+
+
+_UPDATE_PACKAGE = re.compile(
+    r"^panostitch_(\d+)\.(\d+)\.(\d+)(?:_[A-Za-z0-9.]+)?_all\.deb$",
+    re.IGNORECASE)
+
+
+def _version_key(text: str) -> Tuple[int, int, int]:
+    match = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", str(text or ""))
+    return tuple(int(part) for part in match.groups()) if match else (0, 0, 0)
+
+
+def _update_folder_store() -> Path:
+    """Where the last checked build folder is remembered, between runs."""
+    return _recovery_path().parent / "update_folder"
+
+
+def _check_for_updates(folder: str = "") -> Dict[str, Any]:
+    """Look for a newer Panostitch package in the folder builds are copied to.
+
+    The folder is remembered after the first successful check, so the button
+    is one click after that.  Nothing is installed here: the answer is the
+    package, its version and the exact command to install it.
+    """
+    folder = str(folder or "").strip()
+    remembered = _update_folder_store()
+    if not folder:
+        try:
+            folder = remembered.read_text(encoding="utf-8").strip()
+        except OSError:
+            folder = ""
+    current = __version__
+    current_key = _version_key(current)
+    result: Dict[str, Any] = {"current": current, "folder": folder,
+                              "newer": False, "latest": None,
+                              "package_count": 0}
+    if not folder:
+        result["needs_folder"] = True
+        return result
+    root = Path(folder).expanduser()
+    if not root.is_dir():
+        result["error"] = "That folder does not exist."
+        return result
+    try:
+        root = root.resolve()
+    except OSError:
+        pass
+    result["folder"] = str(root)
+    packages = []
+    for entry in root.glob("panostitch_*_all.deb"):
+        match = _UPDATE_PACKAGE.match(entry.name)
+        if not match:
+            continue
+        version = tuple(int(part) for part in match.groups())
+        try:
+            modified = entry.stat().st_mtime
+        except OSError:
+            modified = 0.0
+        packages.append((version, modified, entry))
+    result["package_count"] = len(packages)
+    if not packages:
+        return result
+    version, _, newest = max(packages, key=lambda item: (item[0], item[1]))
+    try:
+        size = newest.stat().st_size
+    except OSError:
+        size = 0
+    result["latest"] = {
+        "version": ".".join(str(part) for part in version),
+        "file": newest.name,
+        "path": str(newest),
+        "size": size,
+    }
+    result["newer"] = version > current_key
+    result["command"] = (
+        'sudo apt install --reinstall --allow-downgrades '
+        f'"{newest}"')
+    try:
+        remembered.parent.mkdir(parents=True, exist_ok=True)
+        remembered.write_text(str(root) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    return result
 
 
 def _choose_image_file(initial_path: str = "") -> Tuple[str | None, str | None]:
@@ -6122,6 +6338,12 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 return
             if parsed.path == "/api/editors":
                 self._send(json.dumps({"editors": _detect_editors()}).encode(),
+                           "application/json")
+                return
+            if parsed.path == "/api/update-check":
+                query = urllib.parse.parse_qs(parsed.query)
+                folder = (query.get("folder") or [""])[0]
+                self._send(json.dumps(_check_for_updates(folder)).encode(),
                            "application/json")
                 return
             if parsed.path == "/api/masks":
