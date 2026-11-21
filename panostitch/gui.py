@@ -4547,30 +4547,55 @@ def _save_panorama_editor_overlay(panorama: np.ndarray,
     overlay[edge] = (0, 0, 255)
 
     height, width = label_map.shape
+    # One number per *section*, not per image.  A frame can own several
+    # disconnected patches (the poles and the nadir make this common); the
+    # old single circular-mean label left most of them unnumbered.
+    base_scale = max(0.55, min(1.25, height / 900.0))
+    min_area = max(900, int(round(width * height * 0.00025)))
     for source_index in sorted(int(value) for value in np.unique(label_map)
                                if int(value) >= 0):
-        ys, xs = np.where(label_map == source_index)
-        if not len(xs):
-            continue
-        # Circular mean keeps image 1's number near the centre of its region
-        # when that region crosses the equirectangular left/right boundary.
-        angles = xs.astype(np.float64) / max(width, 1) * 2.0 * np.pi
-        angle = float(np.arctan2(np.sin(angles).mean(), np.cos(angles).mean()))
-        x = int(round((angle % (2.0 * np.pi)) / (2.0 * np.pi) * width))
-        band = ys[(ys > height * 0.22) & (ys < height * 0.78)]
-        y = int(np.median(band if len(band) else ys))
-        text = str(source_index + 1)
-        scale = max(0.55, min(1.25, height / 900.0))
-        thickness = max(1, int(round(scale * 2)))
-        (tw, th), baseline = cv2.getTextSize(
-            text, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness)
-        x = max(tw + 6, min(width - 6, x))
-        y = max(th + baseline + 6, min(height - 6, y))
-        cv2.rectangle(overlay, (x - tw - 7, y - th - baseline - 5),
-                      (x + 5, y + 4), (235, 235, 235), -1)
-        cv2.putText(overlay, text, (x - tw, y - 3),
-                    cv2.FONT_HERSHEY_SIMPLEX, scale, (30, 30, 30),
-                    thickness, cv2.LINE_AA)
+        region = (label_map == source_index).astype(np.uint8)
+        count, comp, stats, _ = cv2.connectedComponentsWithStats(
+            region, connectivity=8)
+        for comp_id in range(1, count):
+            area = int(stats[comp_id, cv2.CC_STAT_AREA])
+            if area < min_area:
+                continue
+            x0 = int(stats[comp_id, cv2.CC_STAT_LEFT])
+            y0 = int(stats[comp_id, cv2.CC_STAT_TOP])
+            w = int(stats[comp_id, cv2.CC_STAT_WIDTH])
+            h = int(stats[comp_id, cv2.CC_STAT_HEIGHT])
+            local = (comp[y0:y0 + h, x0:x0 + w] == comp_id).astype(np.uint8)
+            dist = cv2.distanceTransform(local, cv2.DIST_L2, 3)
+            preferred = dist.copy()
+            preferred[:int(h * 0.22)] = 0
+            preferred[int(h * 0.78):] = 0
+            if preferred.max() > 0:
+                dist = preferred
+            py, px = np.unravel_index(int(np.argmax(dist)), dist.shape)
+            radius = float(dist[py, px])
+            text = str(source_index + 1)
+            # Shrink the label until it fits inside the section; skip a
+            # section too thin to hold even a small number.
+            scale = base_scale
+            while scale >= 0.42:
+                thickness = max(1, int(round(scale * 2)))
+                (tw, th), baseline = cv2.getTextSize(
+                    text, cv2.FONT_HERSHEY_SIMPLEX, scale, thickness)
+                if radius * 2.0 >= max(tw + 16, th + baseline + 12):
+                    break
+                scale -= 0.12
+            if scale < 0.42:
+                continue
+            x = x0 + int(px)
+            y = y0 + int(py)
+            x = max(tw + 6, min(width - 6, x))
+            y = max(th + baseline + 6, min(height - 6, y))
+            cv2.rectangle(overlay, (x - tw - 7, y - th - baseline - 5),
+                          (x + 5, y + 4), (235, 235, 235), -1)
+            cv2.putText(overlay, text, (x - tw, y - 3),
+                        cv2.FONT_HERSHEY_SIMPLEX, scale, (30, 30, 30),
+                        thickness, cv2.LINE_AA)
     if not cv2.imwrite(str(path), overlay, [cv2.IMWRITE_JPEG_QUALITY, 100]):
         raise ValueError(f"Could not write panorama stitch map: {path}")
 
