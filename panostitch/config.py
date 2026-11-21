@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from typing import Dict
 
 
 @dataclass
@@ -134,6 +136,10 @@ class StitchConfig:
     post_saturation: float = 1.0
     white_balance: bool = True
     post_process: bool = True
+    # Per-source exposure offsets in EV, keyed by source index.  This is the
+    # photographer's manual override for a frame whose automatic gain is wrong;
+    # zero leaves the automatic solve untouched.
+    image_exposure_ev: Dict[int, float] = field(default_factory=dict)
     # A level panohead gives the six ring lenses a common polar boundary.
     # Keep corrected scene poses for alignment, but use the nominal level ring
     # footprint so small pitch/roll corrections do not curve the regular

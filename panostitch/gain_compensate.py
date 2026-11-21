@@ -64,7 +64,13 @@ def compute_gains(warped: List[WarpedImage],
     neighbours -- but taken across every overlap at once.
     """
     n = len(warped)
-    gains = {w.index: np.ones(3) for w in warped}
+
+    def manual_ev(index: int) -> float:
+        values = getattr(cfg, "image_exposure_ev", None) or {}
+        return float(values.get(index, values.get(str(index), 0.0)) or 0.0)
+
+    manual = {w.index: 2.0 ** manual_ev(w.index) for w in warped}
+    gains = {w.index: np.ones(3) * manual[w.index] for w in warped}
     if not cfg.exposure_compensation:
         return gains
 
@@ -123,7 +129,7 @@ def compute_gains(warped: List[WarpedImage],
         log_gains -= float(np.mean(log_gains))
         g = np.exp(np.clip(log_gains, np.log(0.2), np.log(5.0)))
         for i, w in enumerate(warped):
-            value = float(g[i])
+            value = float(g[i]) * manual[w.index]
             if channel is None:
                 gains[w.index][:] = value
             else:

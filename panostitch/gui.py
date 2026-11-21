@@ -198,6 +198,10 @@ button:disabled { cursor:default; opacity:.5; }
   transition:opacity .3s; }
 #panoPanel.patch-fullscreen .pano-editor-sidebar.idle { opacity:.10; }
 .patch-actions button { flex:1 1 46%; }
+.image-exposure { display:grid; grid-template-columns:22px minmax(0,1fr) 58px; gap:6px;
+  align-items:center; margin:4px 0; font-size:11px; }
+.image-exposure input[type=range] { width:100%; }
+.image-exposure output { text-align:right; font-variant-numeric:tabular-nums; color:var(--muted); }
 #patchSavePano { flex:1 1 100%; }
 #sphereCanvas { width:100%; height:100%; display:block; cursor:grab; }
 #sphereWrap .sphere-hint { position:absolute; left:10px; bottom:8px; font-size:11px;
@@ -583,6 +587,11 @@ td:first-child { color:var(--muted); width:42%; }
           <p class="settings-note">Evens out brightness between frames when it
             re-renders. Leave it on unless one side of a join looks brighter.</p>
         </div></details>
+        <details id="panoImageExposure" open><summary>Per-image exposure</summary><div class="pano-settings-body">
+          <p class="settings-note">EV offset for each source image. Use it when one frame is brighter than its neighbours; 0 leaves the automatic gain alone.</p>
+          <div id="imageExposureList"></div>
+          <button id="imageExposureReset" type="button">Reset all to 0</button>
+        </div></details>
         <p class="settings-note">Seam finding and blend width are tuned
             during stitching and are not exposed here, because changing them
             mid-session breaks an alignment that has already been solved.</p>
@@ -720,6 +729,7 @@ let lastEditorPair = "";
 let editorControlPoints = [];
 let draggingManual = null;
 let sourceEntries = [];
+let imageExposureEv = {};
 let removedSources = new Set();
 let draggedSourceName = "";
 let folderSelected = false;
@@ -1653,6 +1663,7 @@ function projectSnapshot() {
       ransac_thresh_px: projectNumber("ransac", 3.0),
       min_inliers: Math.round(projectNumber("minInliers", 30)),
       exposure_compensation: appearanceValue("exposureCompensation"),
+      image_exposure_ev: imageExposureEv,
       find_optimum_seams: $("findOptimumSeams").checked,
       blend_bands: Math.round(projectNumber("blendBands", 4)),
       tone_mapping: appearanceValue("toneMapping"),
@@ -1770,6 +1781,8 @@ function setProjectSettings(settings) {
   $("postProcess").checked = values.post_process ?? false;
   $("postExposure").value = values.post_exposure_ev ?? 0.0;
   $("postSaturation").value = values.post_saturation ?? 1.0;
+  imageExposureEv = {...(values.image_exposure_ev || {})};
+  if ($("imageExposureList")) renderImageExposure();
   syncPanoControlsFromMain();
 }
 const panoSettingPairs = [
@@ -1967,6 +1980,35 @@ function renderSourceCards() {
     card.append(img, number, remove); grid.appendChild(card);
   });
 }
+function renderImageExposure() {
+  const host = $("imageExposureList");
+  if (!host) return;
+  host.innerHTML = "";
+  sourceEntries.forEach((source, index) => {
+    const row = document.createElement("label");
+    row.className = "image-exposure";
+    const name = document.createElement("span");
+    name.textContent = String(index + 1);
+    const input = document.createElement("input");
+    input.type = "range"; input.min = "-2"; input.max = "2"; input.step = "0.05";
+    input.value = String(Number(imageExposureEv[index] ?? 0));
+    const out = document.createElement("output");
+    out.textContent = `${Number(input.value).toFixed(2)} EV`;
+    input.oninput = () => {
+      imageExposureEv[index] = Number(input.value);
+      out.textContent = `${Number(input.value).toFixed(2)} EV`;
+      scheduleLivePreview(350, "render");
+    };
+    row.append(name, input, out);
+    host.append(row);
+  });
+  const reset = $("imageExposureReset");
+  if (reset) reset.onclick = () => {
+    imageExposureEv = {};
+    renderImageExposure();
+    scheduleLivePreview(350, "render");
+  };
+}
 function renderSources(data) {
   if (!recoveryApplied && data.project) {
     recoveryApplied = true;
@@ -1995,6 +2037,7 @@ function renderSources(data) {
   $("images").textContent = data.images ?? sourceEntries.length ?? "—";
   $("maskButton").disabled = !hasAlignment(data);
   renderSourceCards();
+  renderImageExposure();
 }
 function selectedSourceNames() {
   return sourceEntries.filter(source => !removedSources.has(source.name)).map(source => source.name);
@@ -3692,13 +3735,11 @@ def _reapply_saved_patches(out_dir: Path, panorama: str,
         shutil.copy2(pano_path, out_dir / "panorama_base.jpg")
         patched, applied = _apply_patch_entries(image, entries)
         cv2.imwrite(str(pano_path), patched, [cv2.IMWRITE_JPEG_QUALITY, 100])
-        overlay_path = out_dir / overlay
-        if overlay_path.exists():
-            overlay_image = cv2.imread(str(overlay_path))
-            if overlay_image is not None:
-                overlay_patched, _ = _apply_patch_entries(overlay_image, entries)
-                cv2.imwrite(str(overlay_path), overlay_patched,
-                            [cv2.IMWRITE_JPEG_QUALITY, 95])
+        # The stitch map is a diagnostic of ownership, not the photograph.
+        # Painting the patch over it erased the red lines and numbers around
+        # the edited area, which is why the map looked "unsure" after a patch.
+        # Leave the map alone; the edit belongs in the panorama and the 360
+        # view, not in the ownership diagram.
         with lock:
             state["patch_list"] = applied
     return len(applied)
@@ -4523,6 +4564,22 @@ def _safe_compose_megapix(image_count: int, wanted: float) -> tuple[float, str]:
                     f"stitch is running at {panorama_mp:.0f} MP instead.")
 
 
+def _exposure_overrides(value: Any) -> Dict[int, float]:
+    """Per-source EV offsets, keyed by integer source index."""
+    if not isinstance(value, dict):
+        return {}
+    result: Dict[int, float] = {}
+    for key, raw in value.items():
+        try:
+            index = int(key)
+            ev = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= index < 100:
+            result[index] = max(-5.0, min(5.0, ev))
+    return result
+
+
 def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
     return StitchConfig(
         cpu_threads=_resolve_threads(settings.get("cpu_threads", 0)),
@@ -4544,6 +4601,7 @@ def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
         # the solved camera geometry and RMS.
         seam_megapix=0.60,
         exposure_compensation=_flag(settings, "exposure_compensation", True),
+        image_exposure_ev=_exposure_overrides(settings.get("image_exposure_ev")),
         find_optimum_seams=_flag(settings, "find_optimum_seams", True),
         blend_bands=max(1, min(int(_number(settings, "blend_bands", 4)), 10)),
         tone_mapping=_flag(settings, "tone_mapping", True),
@@ -5953,9 +6011,6 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
             # A project carries its patches; they are restored onto the
             # panorama that has just been built, so reopening loses none.
             _apply_pending_patches(out_dir, panorama, state, lock)
-            with lock:
-                entries = list(state.get("patch_list") or [])
-            _apply_patches_to_overlay(out_dir, panorama_overlay, entries)
         else:
             _reapply_saved_patches(out_dir, panorama, state, lock,
                                    panorama_overlay)
@@ -6914,20 +6969,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     applied += 1
                 cv2.imwrite(str(root_path / panorama), result,
                             [cv2.IMWRITE_JPEG_QUALITY, 100])
-                # The stitch-map overlay is a separate picture drawn at stitch
-                # time.  It used to be deleted here, which left its tick box
-                # greyed out until the next stitch; instead the same patch is
-                # applied to it, so the map stays usable and matches.
-                overlay_path = root_path / "panorama_editor.jpg"
-                if draft and overlay_path.exists():
-                    overlay_image = cv2.imread(str(overlay_path))
-                    picture = cv2.imread(str(draft["file"]))
-                    if overlay_image is not None and picture is not None:
-                        overlay_image = patch_tools.apply(
-                            overlay_image, picture, float(draft["lat"]),
-                            float(draft["lon"]), float(draft["half"]))
-                        cv2.imwrite(str(overlay_path), overlay_image,
-                                    [cv2.IMWRITE_JPEG_QUALITY, 95])
+                # Leave the stitch-map overlay alone: it is an ownership
+                # diagram, not the photograph.  Painting the patch over it
+                # hid the red lines and numbers around the edited area.
                 with lock:
                     state["patch_list"] = items
                     state["patch_draft"] = None
