@@ -220,7 +220,14 @@ def _patch_footprint(indices, images, cameras, cfg, scale_full, theta_c,
     return footprint
 
 
-NADIR_CAP_DEG = 43.0
+# The ring sees down to about 65 degrees below the horizon; the nadir pair is
+# only needed below that, where the ring has no coverage.  A flat 43-degree cap
+# (the highest point of the panohead arm) also caught scene at 45-60 degrees,
+# such as the plant pot, and handed it to a lens that sees it from above.
+NADIR_CAP_DEG = 60.0
+# The zenith cap stays at the measured footprint edge: the ceiling is scene the
+# ring sees at its upper edge, and the zenith fills the hole above it.
+ZENITH_CAP_DEG = 43.0
 
 
 def _polar_cap_rows(images, cfg, scale_full) -> Dict[int, Tuple[float, str]]:
@@ -241,7 +248,8 @@ def _polar_cap_rows(images, cfg, scale_full) -> Dict[int, Tuple[float, str]]:
         height, width = images[index].shape[:2]
         factor = min(1.0, math.sqrt(cfg.seam_megapix * 1e6
                                     / (width * height)))
-        angle = math.radians(NADIR_CAP_DEG) * scale_full * factor
+        cap_deg = ZENITH_CAP_DEG if direction == "below" else NADIR_CAP_DEG
+        angle = math.radians(cap_deg) * scale_full * factor
         # "above" keeps the row and everything below it (nadir); "below" keeps
         # the row and everything above it (zenith).
         rows[index] = (angle if direction == "above" else -angle, direction)
