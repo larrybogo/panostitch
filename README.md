@@ -130,6 +130,26 @@ sudo apt install ./dist/panostitch_1.0.93_all.deb
 Full instructions, dependencies and uninstall steps are in
 [docs/INSTALL.md](docs/INSTALL.md).
 
+## Releases
+
+`dist/` carries the release packages. The current release is **1.0.93**. The
+known-good baseline is **1.0.81 build 2**: it is the build the photographer
+chose to work from, and it is kept for that reason rather than because it is
+the newest.
+
+| build | package | what changed |
+|---|---|---|
+| 1.0.93 | `panostitch_1.0.93_all.deb` | the stitch map numbers every separate owned section |
+| 1.0.92 | `panostitch_1.0.92_all.deb` | the nadir pair stops at the ring's edge, so the sofa arm stays with the ring |
+| 1.0.91 | `panostitch_1.0.91_all.deb` | the nadir cap returns the plant pot and the floor to the ring |
+| 1.0.89 | `panostitch_1.0.89_all.deb` | the nadir pair and the floor patch are limited to the panohead footprint |
+| 1.0.88 | `panostitch_1.0.88_all.deb` | masking after Align, step timers, Check for updates |
+| 1.0.87 | `panostitch_1.0.87_all.deb` | the floor patch no longer claims the sofa |
+| 1.0.81 build 2 | `panostitch_1.0.81_build2_all.deb` | the known-good baseline |
+
+Earlier packages (1.0.49 to 1.0.86) remain in `dist/` as build history, not as
+recommendations. 1.0.90 was withdrawn before release and is not kept.
+
 ## Known limits
 
 - Built and tested for circular fisheye on a level six-around ring. Other rigs
