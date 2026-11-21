@@ -5,7 +5,7 @@ The repository ships a prebuilt package, so no build step is needed.
 ## Quick install
 
 ```sh
-git clone https://github.com/larrybogo/Panostitch.git
+git clone https://github.com/larrybogo/panostitch.git
 cd Panostitch
 sudo apt install ./dist/panostitch_1.0.93_all.deb
 ```
