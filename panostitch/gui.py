@@ -653,6 +653,8 @@ const stepDone = {1:false, 2:false, 3:false, 4:false, 5:false, 6:false, 7:false,
 const stepSeconds = {};
 let alignStartedAt = 0;
 let stitchStartedAt = 0;
+let stitchActive = false;
+let stitchTimes = [];
 let alignSeconds = null;
 function clockTime(seconds) {
   const total = Math.max(0, Math.round(seconds));
@@ -676,7 +678,19 @@ function markStep(n, done = true, seconds = undefined) {
     label.textContent = "-done";
   }
 }
+function updateStitchTimer() {
+  stepDone[4] = stitchTimes.length > 0;
+  delete stepSeconds[4];
+  const label = document.getElementById("done4");
+  if (!label) return;
+  label.hidden = !stitchTimes.length;
+  label.textContent = stitchTimes.length
+    ? `-done ${stitchTimes.map(clockTime).join(", ")}`
+    : "-done";
+}
 function resetSteps() {
+  stitchTimes = [];
+  stitchActive = false;
   Object.keys(stepDone).forEach(n => markStep(Number(n), false));
   const body = document.getElementById("setupBody");
   if (body) body.hidden = true;
@@ -2017,7 +2031,10 @@ function renderImageExposure() {
     input.oninput = () => {
       imageExposureEv[index] = Number(input.value);
       out.textContent = `${Number(input.value).toFixed(2)} EV`;
-      scheduleLivePreview(350, "render");
+      // Exposure is a gain change, not a geometry change: reuse the solved
+      // seam masks and re-blend.  A "render" re-cut the seams and took about
+      // ten seconds per adjustment, which made the sliders unusable.
+      scheduleLivePreview(180, "appearance");
     };
     row.append(name, input, out);
     host.append(row);
@@ -2026,7 +2043,7 @@ function renderImageExposure() {
   if (reset) reset.onclick = () => {
     imageExposureEv = {};
     renderImageExposure();
-    scheduleLivePreview(350, "render");
+    scheduleLivePreview(180, "appearance");
   };
 }
 function renderSources(data) {
@@ -3244,9 +3261,22 @@ async function poll() {
   if (data.status === "aligned") { render(data); alignSeconds = alignStartedAt ? (Date.now() - alignStartedAt) / 1000 : null; markStep(3, true, alignSeconds ?? undefined); applyStepGating(data); setStatus(data.message); $("run").disabled = false; return; }
   if (data.status === "optimized") { finishPreviewCycle(); editorDirty = false; needsOptimization = false; render(data); setStatus(data.message); $("run").disabled = false; return; }
   if (data.status === "merged") { markStep(8); editorDirty = false; needsOptimization = false; render(data); hideProgress(); setStatus(data.message); window.alert("Your manual control points have been added and the panorama images have been recalibrated and realigned accordingly. Click Stitch Image to inspect the result."); $("run").disabled = false; return; }
-  if (data.status === "done") { finishPreviewCycle(); render(data); markStep(3, true, Number.isFinite(alignSeconds) ? alignSeconds : undefined); markStep(4, true, stitchStartedAt ? (Date.now() - stitchStartedAt) / 1000 : undefined); applyStepGating(data); setStatus(data.message); $("run").disabled = false; return; }
-  if (data.status === "cancelled") { finishPreviewCycle(); setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; $("preview").disabled = !data.can_preview; $("save").disabled = !data.panorama; $("openViewer").disabled = !data.panorama; return; }
-  if (data.status === "error") { finishPreviewCycle(); render(data); hideProgress(); setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; return; }
+  if (data.status === "done") {
+    finishPreviewCycle(); render(data);
+    markStep(3, true, Number.isFinite(alignSeconds) ? alignSeconds : undefined);
+    // Only an explicit Stitch starts a new time.  A live map/colour render
+    // also ends in "done"; it used to recompute the timer from the original
+    // stitch start, so editing counted as stitching.
+    if (stitchActive) {
+      const seconds = stitchStartedAt ? (Date.now() - stitchStartedAt) / 1000 : null;
+      if (Number.isFinite(seconds)) stitchTimes.push(seconds);
+      stitchActive = false;
+    }
+    updateStitchTimer();
+    applyStepGating(data); setStatus(data.message); $("run").disabled = false; return;
+  }
+  if (data.status === "cancelled") { finishPreviewCycle(); stitchActive = false; setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; $("preview").disabled = !data.can_preview; $("save").disabled = !data.panorama; $("openViewer").disabled = !data.panorama; return; }
+  if (data.status === "error") { finishPreviewCycle(); stitchActive = false; render(data); hideProgress(); setStatus(data.message); $("loadFolder").disabled = false; $("run").disabled = false; return; }
   setStatus(data.message || "Ready.");
 }
 $("run").onclick = async () => {
@@ -3397,7 +3427,7 @@ if ($("dismissRecovery")) {
 }
 $("mergeImages").onclick = mergeImages;
 $("editorMerge").onclick = mergeImages;
-$("preview").onclick = () => { stitchStartedAt = Date.now(); buildPreview(false); };
+$("preview").onclick = () => { stitchStartedAt = Date.now(); stitchActive = true; buildPreview(false); };
 // ---- update check ---------------------------------------------------------
 const UPDATE_FOLDER_KEY = "panostitch.updateFolder";
 function rememberedUpdateFolder() {
