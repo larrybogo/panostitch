@@ -1431,6 +1431,11 @@ if ($("nadirPatch")) {
     const data = await response.json();
     if (!response.ok) { setStatus(data.error || "Could not apply the patch."); return; }
     patchState.saved = true;
+    // A live render queued before Apply would otherwise finish afterwards and
+    // rewrite the panorama; the server reapplies the patch too, but there is
+    // no reason to pay for that render at all.
+    if (livePreviewTimer) { clearTimeout(livePreviewTimer); livePreviewTimer = null; }
+    livePreviewQueued = false;
     patchClose();
     // Redraw from the server's own state: the flat picture and the 360 view
     // each hold a decoded copy, and replacing the file behind their backs left
@@ -3625,6 +3630,78 @@ def _newest_edited_picture(patch_path: Path, since: float) -> Path | None:
             except OSError:
                 continue
     return best
+
+
+_PATCH_LOCK = threading.Lock()
+
+
+def _apply_patch_entries(image: np.ndarray, entries: List[Dict[str, Any]]):
+    """Apply saved patches in order; return the result and the ones applied."""
+    result = image
+    applied: List[Dict[str, Any]] = []
+    for entry in entries:
+        try:
+            picture = cv2.imread(str(entry.get("file") or ""))
+        except (OSError, TypeError, ValueError):
+            picture = None
+        if picture is None:
+            continue
+        try:
+            result = patch_tools.apply(
+                result, picture, float(entry["lat"]),
+                float(entry["lon"]), float(entry["half"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        applied.append(entry)
+    return result, applied
+
+
+def _apply_patches_to_overlay(out_dir: Path, overlay: str,
+                              entries: List[Dict[str, Any]]) -> None:
+    if not entries:
+        return
+    path = out_dir / overlay
+    if not path.exists():
+        return
+    with _PATCH_LOCK:
+        image = cv2.imread(str(path))
+        if image is None:
+            return
+        patched, _ = _apply_patch_entries(image, entries)
+        cv2.imwrite(str(path), patched, [cv2.IMWRITE_JPEG_QUALITY, 95])
+
+
+def _reapply_saved_patches(out_dir: Path, panorama: str,
+                           state: Dict[str, Any], lock: threading.Lock,
+                           overlay: str) -> int:
+    """Put the photographer's saved patches back onto a fresh render.
+
+    A preview is a new render of the same capture, not a reason to throw away
+    an edit.  ``panorama_base.jpg`` is always the unpatched render, so the
+    patches stay stackable and the patch tool can keep using it.
+    """
+    with lock:
+        entries = list(state.get("patch_list") or [])
+    if not entries:
+        return 0
+    pano_path = out_dir / panorama
+    with _PATCH_LOCK:
+        image = cv2.imread(str(pano_path))
+        if image is None:
+            return 0
+        shutil.copy2(pano_path, out_dir / "panorama_base.jpg")
+        patched, applied = _apply_patch_entries(image, entries)
+        cv2.imwrite(str(pano_path), patched, [cv2.IMWRITE_JPEG_QUALITY, 100])
+        overlay_path = out_dir / overlay
+        if overlay_path.exists():
+            overlay_image = cv2.imread(str(overlay_path))
+            if overlay_image is not None:
+                overlay_patched, _ = _apply_patch_entries(overlay_image, entries)
+                cv2.imwrite(str(overlay_path), overlay_patched,
+                            [cv2.IMWRITE_JPEG_QUALITY, 95])
+        with lock:
+            state["patch_list"] = applied
+    return len(applied)
 
 
 def _apply_pending_patches(out_dir: Path, panorama: str,
@@ -5859,28 +5936,29 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                            [cv2.IMWRITE_JPEG_QUALITY, 100]):
             raise ValueError("Could not write panorama preview")
         os.replace(panorama_tmp, out_dir / panorama)
-        # A new panorama makes the old unpatched copy and the patches cut from
-        # it meaningless: applying them later would paste the previous render
-        # over this one.  Start the patch slate clean.
-        stale_base = out_dir / "panorama_base.jpg"
-        if stale_base.exists():
-            try:
-                stale_base.unlink()
-            except OSError:
-                pass
-        with lock:
-            for entry in list(state.get("patch_list") or []):
-                try:
-                    Path(entry["file"]).unlink()
-                except (OSError, KeyError):
-                    pass
-            state["patch_list"] = []
-        # A project carries its patches; they are put back onto the panorama
-        # that has just been built, so reopening a project does not lose them.
-        _apply_pending_patches(out_dir, panorama, state, lock)
         panorama_overlay = "panorama_editor.jpg"
         _save_panorama_editor_overlay(
             result.panorama, result.label_map, out_dir / panorama_overlay)
+        # The freshly rendered panorama is the unpatched base for the patch
+        # tool, whatever happens next.
+        with _PATCH_LOCK:
+            shutil.copy2(out_dir / panorama, out_dir / "panorama_base.jpg")
+        # A preview is a new render of the same capture, not a reason to throw
+        # away the photographer's patches.  Reapply them over the new render:
+        # otherwise a live preview that finishes a few seconds after Apply
+        # silently reverts the edit, and the patch file is deleted with it.
+        with lock:
+            pending_project_patches = bool(state.get("pending_patches"))
+        if pending_project_patches:
+            # A project carries its patches; they are restored onto the
+            # panorama that has just been built, so reopening loses none.
+            _apply_pending_patches(out_dir, panorama, state, lock)
+            with lock:
+                entries = list(state.get("patch_list") or [])
+            _apply_patches_to_overlay(out_dir, panorama_overlay, entries)
+        else:
+            _reapply_saved_patches(out_dir, panorama, state, lock,
+                                   panorama_overlay)
         report = result.ba_report
         quality_ok, residual_limit = alignment_quality(report, result.cameras)
         coverage_warnings = list(result.coverage_warnings)

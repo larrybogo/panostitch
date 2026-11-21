@@ -5,7 +5,7 @@ DSLR or mirrorless body with a fisheye or wide-angle lens on a panohead,
 rather than a one-shot 360 camera. It is aimed at real-estate work and 360°
 virtual tours, where the quality of the result is the point.
 
-Current version: **1.0.93**.
+Current version: **1.0.94**.
 
 ![The workflow, with ten fisheye frames loaded](assets/workflow.jpg)
 
@@ -124,7 +124,7 @@ The repository carries the built package:
 ```sh
 git clone https://github.com/larrybogo/panostitch.git
 cd Panostitch
-sudo apt install ./dist/panostitch_1.0.93_all.deb
+sudo apt install ./dist/panostitch_1.0.94_all.deb
 ```
 
 Full instructions, dependencies and uninstall steps are in
@@ -139,7 +139,8 @@ the newest.
 
 | build | package | what changed |
 |---|---|---|
-| 1.0.93 | `panostitch_1.0.93_all.deb` | the stitch map numbers every separate owned section |
+| 1.0.94 | `panostitch_1.0.94_all.deb` | an applied nadir patch survives a later preview and is not deleted |
+| 1.0.93 | `panostitch_1.0.94_all.deb` | the stitch map numbers every separate owned section |
 | 1.0.92 | `panostitch_1.0.92_all.deb` | the nadir pair stops at the ring's edge, so the sofa arm stays with the ring |
 | 1.0.91 | `panostitch_1.0.91_all.deb` | the nadir cap returns the plant pot and the floor to the ring |
 | 1.0.89 | `panostitch_1.0.89_all.deb` | the nadir pair and the floor patch are limited to the panohead footprint |
