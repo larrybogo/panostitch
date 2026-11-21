@@ -411,7 +411,7 @@ td:first-child { color:var(--muted); width:42%; }
 <header>
   <nav class="menu-bar">
     <span id="appVersion" class="app-version" title="Installed version">v__APP_VERSION__</span><button id="checkUpdates" class="app-version update-check" title="Look for a newer package in the folder where new builds are copied">Check for updates</button>
-    <div class="menu"><button>File</button><div class="dropdown"><button onclick="newProject()">New project</button><button onclick="openProject()">Open project…</button><button onclick="saveProject()">Save project…</button><button onclick="resetView()">Reset view</button></div></div>
+    <div class="menu"><button>File</button><div class="dropdown"><button onclick="newProject()">New project</button><button onclick="openProject()">Open project…</button><button onclick="saveProject()">Save project…</button><button onclick="resetEverything()">Reset view</button></div></div>
     <div class="menu"><button>View</button><div class="dropdown"><button onclick="viewMode='points';showSelected()">Control points</button><button onclick="viewMode='matches';showSelected()">Match lines</button><button onclick="viewMode='warp';showSelected()">Warped blend</button></div></div>
     <div class="menu"><button>Help</button><div class="dropdown"><button onclick="setStatus('Enter the lens projection, focal length and crop factor before alignment.')">Lens setup help</button><button onclick="showAbout()">About</button></div></div>
   </nav>
@@ -1618,6 +1618,26 @@ function clearAlignmentResults() {
   editorLeftIndex = -1; editorRightIndex = -1; editorControlPoints = []; pendingPoint = null; editorZoom = 0.14; editorFit = false;
 }
 function resetView() { sourceEntries = []; removedSources.clear(); manualPoints = {}; pendingProject = null; clearAlignmentResults(); updateProjectSteps(); $("sourceImages").innerHTML = ""; $("sourceStatus").textContent = "No images loaded."; $("images").textContent = "—"; $("preview").disabled = true; setStatus("View reset."); }
+// "Reset view" used to clear only the browser.  The server kept the loaded
+// project and the recovery file, so the next poll or reload brought the old
+// images back.  This clears the server session first, then the browser.
+async function resetEverything() {
+  const response = await fetch("/api/new-project", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    setStatus(error.error || "Could not reset. Finish or cancel the current operation first.");
+    return;
+  }
+  resetView();
+  resetSteps();
+  $("preview").disabled = true; $("openViewer").disabled = true;
+  $("controlEditorButton").disabled = true; $("maskButton").disabled = true;
+  $("save").disabled = true; $("mergeImages").disabled = true;
+  $("path").value = ""; folderSelected = false;
+  setProjectSettings({}); $("savePath").value = DEFAULT_SAVE;
+  $("recoveryBar").hidden = true;
+  setStatus("View reset. Choose an image folder to begin.");
+}
 function projectNumber(id, fallback) {
   const value = Number.parseFloat($(id).value);
   return Number.isFinite(value) ? value : fallback;
@@ -2020,7 +2040,9 @@ function renderSources(data) {
     folderSelected = Boolean($("path").value.trim());
   }
   if (Array.isArray(data.source_images)) sourceEntries = data.source_images;
-  removedSources.clear();
+  // Do not clear removedSources here: this runs on every status poll, so it
+  // used to bring an image the user had just removed straight back.  The
+  // removal is reset deliberately by a folder load, a project open or Reset.
   if (pendingProject) {
     removedSources = new Set(pendingProject.excluded_images || []);
     manualPoints = pendingProject.manual_points || {};
@@ -2774,7 +2796,7 @@ async function loadCurrentFolder() {
   sourceEntries = []; updateProjectSteps(); $("loadFolder").disabled = true; clearAlignmentResults();
   $("preview").disabled = true; manualPoints = restoringProject ? (restoringProject.manual_points || {}) : {}; pendingPoint = null; removedSources = new Set(restoringProject ? (restoringProject.excluded_images || []) : []);
   $("sourceStatus").textContent = "Loading images…"; $("sourceImages").innerHTML = '<div class="viewer empty">Reading the image folder…</div>';
-  showProgress("Loading images", `Opening ${selectedPath}…`, 0); setStatus(`Loading images from ${selectedPath}…`);
+  showProgress("Loading images", `Opening ${selectedPath}…`, 0, true); setStatus(`Loading images from ${selectedPath}…`);
   const response = await fetch("/api/load", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: selectedPath, project: projectSnapshot()})});
   if (!response.ok) { const error = await response.json(); hideProgress(); setStatus(error.error || "Could not load images."); $("loadFolder").disabled = false; return; }
   poll();
@@ -3230,7 +3252,7 @@ async function poll() {
 $("run").onclick = async () => {
   const selected = selectedSourceNames();
   if (selected.length < 2) { setStatus("Select at least two images before alignment."); return; }
-  $("run").disabled = true; $("preview").disabled = true; reports = []; resetSteps(); alignStartedAt = Date.now(); alignSeconds = null; markStep(3, false); $("pairList").innerHTML = ""; showProgress("Aligning images", "Starting alignment…", 0); setStatus("Starting alignment…");
+  $("run").disabled = true; $("preview").disabled = true; reports = []; resetSteps(); alignStartedAt = Date.now(); alignSeconds = null; markStep(3, false); $("pairList").innerHTML = ""; showProgress("Aligning images", "Starting alignment…", 0, true); setStatus("Starting alignment…");
   const snapshot = projectSnapshot();
   const response = await fetch("/api/run", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: $("path").value, image_order: selectedSourceNames(), excluded_images: sourceEntries.filter(source => removedSources.has(source.name)).map(source => source.name), settings: snapshot.settings, manual_points: manualPoints, project: snapshot})});
   if (!response.ok) { const error = await response.json(); hideProgress(); setStatus(error.error || "Could not start alignment."); $("run").disabled = false; return; }
@@ -3244,7 +3266,7 @@ async function mergeImages() {
   if (!window.confirm("Merge the manual control points into all panorama images and realign them now?")) return;
   if (!(await persistRecoveryCheckpoint(true))) return;
   $("mergeImages").disabled = true; $("editorMerge").disabled = true; $("preview").disabled = true;
-  showProgress("Merging images", "Saving points and recalculating all image positions…", 0);
+  showProgress("Merging images", "Saving points and recalculating all image positions…", 0, true);
   setStatus("Merging the control points into the full panorama alignment…");
   const response = await fetch("/api/merge", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({manual_points: manualPoints})});
   if (!response.ok) {
@@ -3306,7 +3328,7 @@ async function buildPreview(live = false, liveMode = "render") {
   livePreviewInFlight = live;
   $("preview").disabled = true;
   if (live) setStatus("Updating the Panorama Stitch Map…");
-  else showProgress("Building panorama preview", "Rebuilding the panorama with the current alignment…", 0);
+  else showProgress("Building panorama preview", "Rebuilding the panorama with the current alignment…", 0, true);
   const response = await fetch("/api/preview", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({manual_points: manualPoints, settings: projectSnapshot().settings, live, live_mode: liveMode})});
   if (!response.ok) {
     const error = await response.json();
@@ -3369,8 +3391,8 @@ if ($("resumeRecovery")) {
 if ($("dismissRecovery")) {
   $("dismissRecovery").onclick = async () => {
     $("recoveryBar").hidden = true;
-    await fetch("/api/dismiss-recovery", {method:"POST"});
-    setStatus("Starting fresh. Upload a folder to begin.");
+    await resetEverything();
+    setStatus("Starting fresh. Choose an image folder to begin.");
   };
 }
 $("mergeImages").onclick = mergeImages;
@@ -5976,12 +5998,14 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
             result = stitcher.render_from_cache(
                 render_cache, require_all_images=True,
                 progress=preview_progress,
-                appearance_only=appearance_only)
+                appearance_only=appearance_only,
+                cancel_check=lambda: _raise_if_cancelled(cancel))
         else:
             result = stitcher.stitch(
                 images, normalized_manual, require_all_images=True,
                 progress=preview_progress,
-                mask_images=load_mask_files(_mask_dir()))
+                mask_images=load_mask_files(_mask_dir()),
+                cancel_check=lambda: _raise_if_cancelled(cancel))
         _raise_if_cancelled(cancel)
         panorama = "panorama.jpg"
         _set_progress(state, lock, 98, "Writing the preview image…",
@@ -6468,6 +6492,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             if parsed.path == "/api/dismiss-recovery":
                 with lock:
                     state["recovery_offered"] = False
+                _clear_recovery()
                 self._send(b'{"ok":true}', "application/json")
                 return
             if parsed.path == "/api/version":
@@ -6710,7 +6735,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 if active:
                     cancel_event.set()
                     with lock:
-                        state.update(message="Cancellation requested; finishing the current image warp…")
+                        state.update(message="Cancelling…")
                 self._send(b'{"ok":true}', "application/json")
                 return
             if endpoint == "/api/open-viewer":

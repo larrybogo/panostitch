@@ -39,7 +39,8 @@ def _rect(w: WarpedImage):
 
 
 def find_seams(warped: List[WarpedImage],
-               angles: Dict[int, np.ndarray] | None = None
+               angles: Dict[int, np.ndarray] | None = None,
+               cancel_check=None
                ) -> Dict[int, np.ndarray]:
     """Cut the overlaps, optionally preferring the more direct lens.
 
@@ -54,6 +55,8 @@ def find_seams(warped: List[WarpedImage],
     order = sorted(range(len(warped)), key=lambda k: warped[k].corner[0])
     for oi in range(len(order)):
         for oj in range(oi + 1, len(order)):
+            if cancel_check is not None:
+                cancel_check()
             wa, wb = warped[order[oi]], warped[order[oj]]
             _cut_pair(wa, wb, imgs, masks, angles)
 

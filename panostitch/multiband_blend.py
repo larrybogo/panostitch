@@ -37,7 +37,7 @@ def _blend_region(warped: List[WarpedImage],
                   seam_masks: Dict[int, np.ndarray],
                   bands: int, step: int, width: int, x0: int,
                   y_base: int, ry0: int, ry1: int,
-                  collect_bands: bool = False
+                  collect_bands: bool = False, cancel_check=None
                   ) -> Tuple[np.ndarray, np.ndarray, np.ndarray,
                              Optional[List[np.ndarray]]]:
     """Blend rows ``ry0:ry1`` of the panorama.
@@ -55,6 +55,8 @@ def _blend_region(warped: List[WarpedImage],
     union = np.zeros((height, width), bool)
 
     for wimg in warped:
+        if cancel_check is not None:
+            cancel_check()
         gx0, gy0 = wimg.corner[0] - x0, wimg.corner[1] - y_base - ry0
         ih, iw = wimg.image.shape[:2]
         if gy0 + ih <= 0 or gy0 >= height or gx0 + iw <= 0 or gx0 >= width:
@@ -125,7 +127,7 @@ def _blend_region(warped: List[WarpedImage],
 def blend(warped: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
           num_bands: int, collect_bands: bool = False,
           y_bounds: Tuple[int, int] | None = None,
-          region_bytes: int | None = None
+          region_bytes: int | None = None, cancel_check=None
           ) -> Tuple[np.ndarray, Tuple[int, int], np.ndarray,
                      Optional[List[np.ndarray]]]:
     x0 = min(w.corner[0] for w in warped)
@@ -158,7 +160,7 @@ def blend(warped: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
     if single_pass:
         pano[:, :], label[:, :], _, band_viz = _blend_region(
             warped, seam_masks, bands, step, W, x0, y0, 0, H,
-            collect_bands=collect_bands)
+            collect_bands=collect_bands, cancel_check=cancel_check)
         return pano, (x0, y0), label, band_viz
 
     # A slice needs context for the pyramid filters to behave as they do on the
@@ -169,8 +171,11 @@ def blend(warped: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
         sy1 = min(H, sy + rows)
         cy0 = max(0, ((sy - margin) // step) * step)
         cy1 = min(H, -(-(sy1 + margin) // step) * step)
+        if cancel_check is not None:
+            cancel_check()
         region, region_label, _, _ = _blend_region(
-            warped, seam_masks, bands, step, W, x0, y0, cy0, cy1)
+            warped, seam_masks, bands, step, W, x0, y0, cy0, cy1,
+            cancel_check=cancel_check)
         pano[sy:sy1] = region[sy - cy0:sy1 - cy0]
         label[sy:sy1] = region_label[sy - cy0:sy1 - cy0]
 

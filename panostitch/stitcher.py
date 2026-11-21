@@ -510,7 +510,8 @@ class PanoStitcher:
                mask_polygons=None,
                mask_images=None,
                features=None,
-               pairs=None) -> StitchResult:
+               pairs=None,
+               cancel_check=None) -> StitchResult:
         cfg = self.cfg
         timer = StageTimer()
         diag = cfg.save_diagnostics and optimize
@@ -661,6 +662,8 @@ class PanoStitcher:
             warps: List[WarpedImage] = []
             radius_maps: Dict[int, object] = {}
             for idx in sorted(cameras):
+                if cancel_check is not None:
+                    cancel_check()
                 img = images[idx]
                 h, w = img.shape[:2]
                 sf = min(1.0, math.sqrt(cfg.seam_megapix * 1e6 / (w * h)))
@@ -744,7 +747,8 @@ class PanoStitcher:
                 for warped in capped_mains if warped.index < 6
             }
             if cfg.find_optimum_seams and capped_mains:
-                seam_masks_small = find_seams(capped_mains, angles=angles)
+                seam_masks_small = find_seams(
+                    capped_mains, angles=angles, cancel_check=cancel_check)
             else:
                 seam_masks_small = {
                     warped.index: warped.mask.copy()
@@ -800,8 +804,14 @@ class PanoStitcher:
                     ordered_cameras, images, cameras, cfg, scale_full,
                     theta_c, pole_offsets, mask_arrays, workers)
             if not results:
-                results = [compose_one(idx) for idx in ordered_cameras]
+                results = []
+                for idx in ordered_cameras:
+                    if cancel_check is not None:
+                        cancel_check()
+                    results.append(compose_one(idx))
             for position, (cf, wi) in enumerate(results, 1):
+                if cancel_check is not None:
+                    cancel_check()
                 if not comp_warps:
                     compose_factor = cf
                 raw_comp_warps.append(dataclasses.replace(
@@ -912,7 +922,7 @@ class PanoStitcher:
                     blend_warps = periodic
             pano, corner, label, band_viz = blend(
                 blend_warps, seam_masks, cfg.blend_bands, collect_bands=diag,
-                y_bounds=spherical_y_bounds)
+                y_bounds=spherical_y_bounds, cancel_check=cancel_check)
             if blend_warps is not comp_warps:
                 # The periodic copies that close the 360-degree seam can start
                 # left of crop_x0, so the blended canvas is wider than one
@@ -1021,7 +1031,8 @@ class PanoStitcher:
                           progress: Callable[[int, str], None] | None = None,
                           require_all_images: bool = False,
                           strict_alignment: bool = False,
-                          appearance_only: bool = False) -> StitchResult:
+                          appearance_only: bool = False,
+                          cancel_check=None) -> StitchResult:
         """Redraw a solved panorama without repeating feature matching or BA.
 
         The Panorama Stitch Map is an editing surface, so changing exposure,
@@ -1112,8 +1123,9 @@ class PanoStitcher:
                 if warped.index < 6 and warped.index in seam_scales
             }
             if cfg.find_optimum_seams and capped_mains:
-                seam_masks_small = find_seams(capped_mains,
-                                              angles=angles or None)
+                seam_masks_small = find_seams(
+                    capped_mains, angles=angles or None,
+                    cancel_check=cancel_check)
             else:
                 seam_masks_small = {
                     warped.index: warped.mask.copy()
@@ -1250,7 +1262,7 @@ class PanoStitcher:
                     blend_warps = periodic
             pano, corner, label, _ = blend(
                 blend_warps, seam_masks, cfg.blend_bands,
-                y_bounds=spherical_y_bounds)
+                y_bounds=spherical_y_bounds, cancel_check=cancel_check)
             if blend_warps is not comp_warps:
                 # The periodic copies that close the 360-degree seam can start
                 # left of crop_x0, so the blended canvas is wider than one
