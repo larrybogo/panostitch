@@ -224,7 +224,7 @@ def _patch_footprint(indices, images, cameras, cfg, scale_full, theta_c,
 # only needed below that, where the ring has no coverage.  A flat 43-degree cap
 # (the highest point of the panohead arm) also caught scene at 45-60 degrees,
 # such as the plant pot, and handed it to a lens that sees it from above.
-NADIR_CAP_DEG = 60.0
+NADIR_CAP_DEG = 65.0
 # The zenith cap stays at the measured footprint edge: the ceiling is scene the
 # ring sees at its upper edge, and the zenith fills the hole above it.
 ZENITH_CAP_DEG = 43.0
