@@ -28,8 +28,8 @@ from .match_graph import PanoramaTopology, build_topology
 from .offsets import estimate_offsets
 from .matcher import PairMatch, candidate_pairs, match_all_pairs
 from .multiband_blend import blend
-from .project import (WarpedImage, scaled_camera, unwrap_longitudes,
-                      warp_image, warp_radius_map)
+from .project import (WarpedImage, _rays_from_uv, scaled_camera,
+                      unwrap_longitudes, warp_image, warp_radius_map)
 from .seam_find import find_seams
 from .tone_mapping import apply_tone_mapping
 from .vignetting import apply_vignetting, estimate_vignetting
@@ -223,42 +223,72 @@ def _patch_footprint(indices, images, cameras, cfg, scale_full, theta_c,
 NADIR_CAP_DEG = 43.0
 
 
-def _nadir_cap_rows(indices, images, cfg, scale_full) -> Dict[int, float]:
-    """Panorama row above which a nadir frame may not own pixels.
+def _polar_cap_rows(images, cfg, scale_full) -> Dict[int, Tuple[float, str]]:
+    """Panorama row beyond which a polar frame may not own pixels.
 
-    The two nadir frames exist to fill the panohead hole and the floor directly
-    under the tripod.  They are not the right viewpoint for the sofa, and an
-    appearance-only seam cut will still hand them the sofa slats.  The cap is
-    the measured top of the panohead footprint, 43 degrees below the horizon:
-    below it the nadir frames keep ownership, above it the ring frames do.
+    The photographer's model for this rig is explicit: images 1-6, the ring,
+    own the scene; image 7 fills the zenith cap; images 8-9 fill the nadir cap;
+    image 10 fills the panohead footprint.  A polar frame that steals a sofa
+    slat is not adding detail, it is replacing a frame that saw it face-on.
+
+    The cap is the measured edge of the panohead footprint, 43 degrees from the
+    horizon.  Ring frames own the band between the two caps.
     """
-    rows = {}
-    for index in indices:
+    rows: Dict[int, Tuple[float, str]] = {}
+    for index, direction in ((6, "below"), (7, "above"), (8, "above")):
         if index < 0 or index >= len(images):
             continue
         height, width = images[index].shape[:2]
         factor = min(1.0, math.sqrt(cfg.seam_megapix * 1e6
                                     / (width * height)))
-        rows[index] = math.radians(NADIR_CAP_DEG) * scale_full * factor
+        angle = math.radians(NADIR_CAP_DEG) * scale_full * factor
+        # "above" keeps the row and everything below it (nadir); "below" keeps
+        # the row and everything above it (zenith).
+        rows[index] = (angle if direction == "above" else -angle, direction)
     return rows
 
 
-def _cap_nadir_warps(mains: List[WarpedImage],
-                     cap_rows: Dict[int, float]) -> List[WarpedImage]:
-    """Copies of the main warps with nadir ownership clipped above the cap."""
-    if not cap_rows:
+def _cap_polar_warps(mains: List[WarpedImage],
+                     polar_caps: Dict[int, Tuple[float, str]]
+                     ) -> List[WarpedImage]:
+    """Copies of the main warps with polar ownership clipped at their cap."""
+    if not polar_caps:
         return mains
     capped = []
     for warped in mains:
-        row = cap_rows.get(warped.index)
-        if row is None:
+        cap = polar_caps.get(warped.index)
+        if cap is None:
             capped.append(warped)
             continue
+        row, direction = cap
         mask = warped.mask.copy()
         rows = warped.corner[1] + np.arange(mask.shape[0])
-        mask[rows < row] = 0
+        if direction == "above":
+            mask[rows < row] = 0
+        else:
+            mask[rows > row] = 0
         capped.append(dataclasses.replace(warped, mask=mask))
     return capped
+
+
+def _axis_angles(warped: WarpedImage, camera: Camera, scale: float,
+                 surface: str) -> np.ndarray:
+    """Angle, in degrees, between each warped pixel and the lens axis.
+
+    This is the geometry the seam cut was missing: the frame that sees a
+    surface closest to its own optical axis is the one with the least
+    stretch, and it should not lose that surface to a frame seeing it at the
+    edge of its lens merely because the pair happened to match there.
+    """
+    height, width = warped.mask.shape
+    gx, gy = np.meshgrid(
+        np.arange(width, dtype=np.float64) + warped.corner[0],
+        np.arange(height, dtype=np.float64) + warped.corner[1])
+    rays = _rays_from_uv(gx.ravel(), gy.ravel(), scale, surface)
+    rays /= np.maximum(np.linalg.norm(rays, axis=1, keepdims=True), 1e-12)
+    axis = np.asarray(camera.R, dtype=np.float64) @ np.array([0.0, 0.0, 1.0])
+    angle = np.degrees(np.arccos(np.clip(rays @ axis, -1.0, 1.0)))
+    return angle.reshape(height, width).astype(np.float32)
 
 
 def _assign_patches(warps: List[WarpedImage], seam_masks: Dict[int, np.ndarray],
@@ -682,18 +712,31 @@ class PanoStitcher:
             # patch exists to fill exactly that opening, so measure it before
             # ownership is handed out.  Only the known ten-frame panohead rig
             # labels images 8 and 9 this way.
+            seam_scales = {
+                index: scale_full * min(1.0, math.sqrt(
+                    cfg.seam_megapix * 1e6
+                    / (images[index].shape[0] * images[index].shape[1])))
+                for index in cameras
+            }
             patch_footprint = None
-            nadir_cap = {}
+            polar_caps = {}
             if cfg.capture_layout == "ring6_zenith_nadir":
                 patch_footprint = _patch_footprint(
                     (patch_start - 2, patch_start - 1), images, cameras, cfg,
                     scale_full, theta_c, pole_offsets, seam_warps)
-                nadir_cap = _nadir_cap_rows(
-                    (patch_start - 2, patch_start - 1), images, cfg,
-                    scale_full)
-            capped_mains = _cap_nadir_warps(mains, nadir_cap)
+                polar_caps = _polar_cap_rows(images, cfg, scale_full)
+            capped_mains = _cap_polar_warps(mains, polar_caps)
+            # Only the six ring frames are arbitrated by lens direction.  The
+            # polar frames are governed by the cap above; letting the term
+            # choose them too pulled the nadir frame back over the floor.
+            angles = {
+                warped.index: _axis_angles(
+                    warped, cameras[warped.index],
+                    seam_scales[warped.index], cfg.surface)
+                for warped in capped_mains if warped.index < 6
+            }
             if cfg.find_optimum_seams and capped_mains:
-                seam_masks_small = find_seams(capped_mains)
+                seam_masks_small = find_seams(capped_mains, angles=angles)
             else:
                 seam_masks_small = {
                     warped.index: warped.mask.copy()
@@ -961,7 +1004,8 @@ class PanoStitcher:
                 "base_corner": base_corner,
                 "coverage_warnings": list(coverage_warnings),
                 "patch_footprint": patch_footprint,
-                "nadir_cap": nadir_cap,
+                "polar_caps": polar_caps,
+                "seam_scale": seam_scales,
             },
         )
 
@@ -1049,10 +1093,19 @@ class PanoStitcher:
             # are hand-held and would steal floor from the nadir frames.
             patch_start = 9
             mains = [w for w in seam_warps if w.index < patch_start]
-            nadir_cap = cache.get("nadir_cap") or {}
-            capped_mains = _cap_nadir_warps(mains, nadir_cap)
+            polar_caps = cache.get("polar_caps") or {}
+            seam_scales = cache.get("seam_scale") or {}
+            capped_mains = _cap_polar_warps(mains, polar_caps)
+            angles = {
+                warped.index: _axis_angles(
+                    warped, cameras[warped.index],
+                    seam_scales[warped.index], cfg.surface)
+                for warped in capped_mains
+                if warped.index < 6 and warped.index in seam_scales
+            }
             if cfg.find_optimum_seams and capped_mains:
-                seam_masks_small = find_seams(capped_mains)
+                seam_masks_small = find_seams(capped_mains,
+                                              angles=angles or None)
             else:
                 seam_masks_small = {
                     warped.index: warped.mask.copy()
