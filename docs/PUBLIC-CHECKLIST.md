@@ -1,8 +1,8 @@
 # Public release checklist
 
-Status of the repository before it is presented publicly. Items marked **done**
-are already in the code; the rest need a decision or a change of behaviour
-from the maintainer.
+Historical checklist for the upstream repository. This local 1.0.100.21
+build was prepared for testing. Recheck the repository, its history and
+access settings before publishing anything.
 
 ## Credentials and secrets
 
@@ -22,24 +22,19 @@ from the maintainer.
       and `desktop/panostitch.dockitem` were removed; they held
       `/home/des/...` paths. Tool scripts now read `PANOSTITCH_SAMPLE` instead
       of naming a local folder.
-- [x] **No e-mail addresses in tracked files.**
+- [x] The package uses a role address in its Debian metadata.
 - [x] **No state, sessions, masks or recovery files tracked.** These live under
       `~/.local/state/panostitch` and are ignored.
-- [ ] **Screenshots show a private house.** The README images show the terrace
-      and the interior. Publishing them identifies the property. Confirm you
-      are content with that, or use a neutral location for the public images.
-- [ ] **Commit authorship.** The history contains 14 commits by
-      `Adarsh Ranjan <ranjanadarsh025@gmail.com>` from the upstream project this
-      fork descends from, and the remainder by `bogavante@duck.com`. Both are
-      already public in prior repositories; decide whether that is acceptable
-      or whether the history should be squashed.
+- [x] **Current screenshots** use CC0 photographic fixtures. See
+      [credits and reproduction](../assets/README.md).
+- [ ] **Review earlier history** for private captures and author details
+      before sharing a Git repository. The source ZIP omits Git history.
 
 ## Legal and licensing
 
 - [x] **MIT licence present** with the original copyright notice intact
       (`Copyright (c) 2026 Adarsh Ranjan`). The licence requires keeping it.
-- [ ] **Attribute the upstream project** in the README, since this is derived
-      work: state plainly that it builds on the original Panostitch.
+- [x] The README credits the original Panostitch and its author.
 - [x] **Third-party sample photographs removed from the tree *and* history.**
       The history was rewritten to drop them, so a clone no longer downloads
       them: 24 MB became 1.9 MB. A pre-rewrite bundle is kept locally for
@@ -47,9 +42,8 @@ from the maintainer.
 - [x] **No proprietary material referenced.** Every mention of commercial
       panorama software was removed from the code comments, the documentation
       and the README. The notes describe this project's own decisions only.
-- [x] **No third-party photographs in the repository.** The borrowed sample
-      sets and their generated results were removed; the screenshots are of our
-      own capture.
+- [x] The README screenshots credit the photographers and link to the licence.
+      The optional Boma test data is distributed separately.
 
 ## Repository hygiene
 
@@ -70,9 +64,8 @@ from the maintainer.
 
 ## Behaviour worth stating publicly
 
-- [ ] **The application runs a local web server.** It binds to `127.0.0.1`
-      only, so it is not reachable from the network, but a reader should know
-      that it opens a port and that the browser is the interface.
+- [x] **The application runs a local web server.** The installation guide
+      documents the default `127.0.0.1:8765` address. Keep it on loopback.
 - [ ] **State is written under `~/.local/state/panostitch`**, including
       masks and session checkpoints, and is not encrypted. Anyone with access
       to the account can read it.
@@ -83,5 +76,5 @@ from the maintainer.
    pair's match lines, and the stitched panorama with the seam map. None of
    them shows a filesystem path, browser chrome or personal data.
 2. Decide on the third-party sample sets and the rollback tags.
-3. Confirm the property in the screenshots is acceptable to publish.
+3. Review screenshots and previous commits for personal information.
 4. Tag the release with the version in `panostitch/__init__.py`.

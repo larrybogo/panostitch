@@ -16,13 +16,16 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 
 def _playwright_ready() -> bool:
-    if not (ROOT / ".cache" / "pw").exists():
-        return False
+    from uiserver import chrome_executable
+
     try:
-        import playwright  # noqa: F401
+        from playwright.sync_api import sync_playwright
     except ImportError:
         return False
-    return True
+    if chrome_executable() or (ROOT / ".cache" / "pw").exists():
+        return True
+    with sync_playwright() as playwright:
+        return Path(playwright.chromium.executable_path).is_file()
 
 
 @pytest.mark.skipif(not _playwright_ready(), reason="Playwright browser not installed")

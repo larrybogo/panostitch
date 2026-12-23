@@ -34,7 +34,7 @@ def main(argv=None) -> int:
     ap.add_argument("--variant", choices=("layout", "generic"), default="layout")
     args = ap.parse_args(argv)
 
-    with open(args.project) as handle:
+    with open(args.project, encoding="utf-8") as handle:
         project = json.load(handle)
     cfg = _build_config(project.get("settings", {}), Path("/tmp/panostitch-field"))
     if args.variant == "generic":

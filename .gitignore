@@ -22,3 +22,6 @@ build/
 
 # local session brief, never published
 AGENTS.md
+.impeccable/surfaces/
+.impeccable/mocks/
+.impeccable/review/

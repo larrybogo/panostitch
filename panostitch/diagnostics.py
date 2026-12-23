@@ -14,6 +14,7 @@ import matplotlib.pyplot as plt
 
 from .bundle_adjust import BAReport
 from .camera import Camera
+from .image_io import imwrite
 from .matcher import PairMatch
 from .match_graph import PanoramaTopology
 from .project import WarpedImage, scaled_camera, warp_image
@@ -115,7 +116,7 @@ def save_inlier_matches(images: List[np.ndarray], pm: PairMatch,
         cv2.line(canvas, p, q, (0, 220, 0), 1, cv2.LINE_AA)
         cv2.circle(canvas, p, 3, (0, 0, 255), -1)
         cv2.circle(canvas, q, 3, (255, 0, 0), -1)
-    cv2.imwrite(path, canvas)
+    imwrite(path, canvas)
 
 
 def save_error_histogram(report: BAReport, path: str) -> None:
@@ -178,7 +179,7 @@ def save_mean_overlay(images: List[np.ndarray], cams: Dict[int, Camera],
         accum[cy:cy + h, cx:cx + wd] += w.image.astype(np.float32) * m
         count[cy:cy + h, cx:cx + wd] += m
     out = (accum / np.maximum(count, 1)).astype(np.uint8)
-    cv2.imwrite(path, out)
+    imwrite(path, out)
 
 
 def save_seam_labels(label: np.ndarray, path: str) -> None:
@@ -194,11 +195,11 @@ def save_seam_labels(label: np.ndarray, path: str) -> None:
     edge[:, :-1] |= (left != right) & (left >= 0) & (right >= 0)
     edge[:-1, :] |= (top != bottom) & (top >= 0) & (bottom >= 0)
     viz[edge] = 0
-    cv2.imwrite(path, viz)
+    imwrite(path, viz)
 
 
 def save_band_images(bands: Optional[List[np.ndarray]], out_dir: str) -> None:
     if not bands:
         return
     for l, b in enumerate(bands):
-        cv2.imwrite(os.path.join(out_dir, f"band_{l}.png"), b)
+        imwrite(os.path.join(out_dir, f"band_{l}.png"), b)

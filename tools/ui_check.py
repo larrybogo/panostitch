@@ -1,7 +1,7 @@
 """Check the Panostitch page in a real browser and report what is wrong.
 
 Runs headless, so a layout change can be verified before it reaches the user:
-no JavaScript errors, the nine numbered steps present, every step button the
+no JavaScript errors, the eight numbered steps present, every step button the
 same width and aligned on one left edge, equal gaps, and the right buttons
 enabled for the state the page is in.
 
@@ -20,20 +20,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from uiserver import open_page, running_app  # noqa: E402
 
 STEP_IDS = ["loadFolder", "setupCamera", "run", "preview", "openViewer",
-            "controlEditorButton", "maskButton", "mergeImages", "save"]
+            "controlEditorButton", "maskButton", "save"]
 
 
 def measure(page) -> dict:
     """Geometry of the step buttons, as the browser lays them out."""
     return page.evaluate(
-        """(ids) => ids.map((id) => {
+        """(ids) => ids.map((id, i) => {
               const el = document.getElementById(id);
               if (!el) return {id, missing: true};
               const box = el.getBoundingClientRect();
               return {id, x: Math.round(box.x), y: Math.round(box.y),
                       w: Math.round(box.width), h: Math.round(box.height),
                       disabled: el.disabled,
-                      done: (document.getElementById('done' + id) || {}).hidden};
+                      done: !document.getElementById('done' + (i + 1)).hidden};
            })""",
         STEP_IDS,
     )

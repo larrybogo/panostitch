@@ -9,7 +9,3 @@ select = ["F", "E9"]
 # F841: four deliberate unused assignments kept for readability of the
 # surrounding block; they are not worth a code change on their own.
 ignore = ["E501", "F841"]
-
-[lint.per-file-ignores]
-# The interface is one large HTML string; keep style noise out of it.
-"panostitch/gui.py" = ["F401"]

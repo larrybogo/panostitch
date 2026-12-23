@@ -21,26 +21,29 @@ out.
 
 ## Decisions
 
-1. **Never synthesise pixels.** A hole stays black unless a real image covers
-   it. Spreading neighbouring content into a gap produces a swirling smudge
-   that reads as amateur work, and it breaks the standing rule: no cropping,
-   no skewing, no inventing coverage.
+1. **Capture the poles.** Large areas with no coverage stay black. The existing
+   renderer can close narrow gaps near a pole by extending covered pixels
+   within their own column. Check those rows for stretched details, especially
+   around the tripod. Supply a floor view whenever possible.
 2. **Masks create holes.** Red paint means "this pixel is not scene". Masked
    pixels are dropped from detection so they never become control points,
    excluded from warp validity, and therefore never seam-owned or blended.
-3. **The patch is a viewpoint image, not a camera in the ring solve.** It
-   contributes pixels to a hole; it does not constrain the ring. It was shot
-   off the nodal point, so treating it as another camera would fight the ring's
-   geometry.
-4. **The ring stays authoritative.** Ring geometry comes from the six ring
-   frames plus the poles; the patch is fitted afterwards and composited.
-5. **Patches are not part of the solve.** Once the cameras move, a patch's
-   alignment changes. It is stored with the project and re-applied after the
-   solve, never optimised with it.
+3. **The captured floor frame has a different viewpoint.** It can provide
+   pixels in a masked region under the tripod. Its displacement can introduce
+   parallax, so inspect the join around the floor patch. The known layout
+   distinguishes this frame from the six level views.
+4. **Retouch patches are separate edits.** The editor extracts a square
+   from the rendered panorama. Applied edits and angular coordinates are
+   stored with a saved project and composited after a fresh stitch. Changing
+   the camera solution can change what falls inside the patch.
 
 ## Implementation status
 
 - [x] Masks reach feature detection and warp validity.
-- [x] The patch is composited after the solve and re-cropped at export size.
+- [x] Saved retouch patches are composited again when a new panorama is rendered.
 - [x] Patch editor round-trip: select, edit in an external editor, apply back.
-- [ ] Brush mask editor in the application itself.
+- [x] Brush mask editor with erase, fill, invert, undo and per-frame saving.
+
+The optional **Nadir patch** brush fills the painted area using surrounding
+pixels. Inspect the result before applying it. See
+[Working with a capture](EDITING.md).

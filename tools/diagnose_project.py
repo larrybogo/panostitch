@@ -20,7 +20,6 @@ import sys
 import time
 from pathlib import Path
 
-import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -30,19 +29,19 @@ from panostitch.camera import Camera, initialize_cameras     # noqa: E402
 from panostitch.config import StitchConfig                   # noqa: E402
 from panostitch.detector import detect_features  # noqa: E402
 from panostitch.gui import _build_config                     # noqa: E402
+from panostitch.image_io import imread                      # noqa: E402
+from panostitch.services.frames import _ordered_image_files  # noqa: E402
 from panostitch.match_graph import PanoramaTopology, build_topology  # noqa: E402
 from panostitch.matcher import match_all_pairs               # noqa: E402
 
 
 def load_project(path: str):
-    with open(path) as handle:
+    with open(path, encoding="utf-8") as handle:
         project = json.load(handle)
-    folder = project["image_folder"]
-    order = project.get("image_order") or []
-    files = [os.path.join(folder, name) for name in order]
-    missing = [f for f in files if not os.path.exists(f)]
-    if missing:
-        raise SystemExit("missing source images:\n  " + "\n  ".join(missing))
+    files = _ordered_image_files(project["image_folder"], project.get("image_order"),
+                                 set(project.get("excluded_images") or []))
+    if not files:
+        raise SystemExit("No readable source frames were selected.")
     return project, files
 
 
@@ -103,7 +102,7 @@ def main(argv=None) -> int:
 
     images = []
     for f in files:
-        image = cv2.imread(f, cv2.IMREAD_COLOR)
+        image = imread(f)
         if image is None:
             raise SystemExit(f"failed to read {f}")
         images.append(image)

@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Panostitch · Panorama workspace</title>
+  <link rel="icon" href="/web/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/web/studio.css">
+  <link rel="stylesheet" href="/web/editors.css">
+  <script defer src="/web/workflow.js"></script>
+  <script defer src="/web/project.js"></script>
+  <script defer src="/web/sources.js"></script>
+  <script defer src="/web/controls.js"></script>
+  <script defer src="/web/alignment.js"></script>
+  <script defer src="/web/viewer.js"></script>
+  <script defer src="/web/masks.js"></script>
+  <script defer src="/web/jobs.js"></script>
+  <script defer src="/web/updates.js"></script>
+  <script defer src="/web/export.js"></script>
+  <script defer src="/web/studio.js"></script>
+</head>
+<body data-view="sources">
+  <header class="topbar">
+    <h1><img src="/web/mark.svg" alt="" width="29" height="29"><span>Panostitch</span></h1>
+    <nav class="menus" aria-label="Application">
+      <div class="menu">
+        <button aria-expanded="false" aria-controls="fileMenu">File</button>
+        <div id="fileMenu" class="dropdown" hidden>
+          <button id="newProject">New project</button>
+          <button id="openProject">Open project… <kbd>Ctrl O</kbd></button>
+          <button id="saveProjectMenu">Save project… <kbd>Ctrl S</kbd></button>
+          <hr>
+          <button id="browseMenu">Choose image folder…</button>
+          <button id="enterPathMenu">Enter folder path…</button>
+          <button id="exportMenu" disabled>Export panorama… <kbd>Ctrl E</kbd></button>
+        </div>
+      </div>
+      <div class="menu">
+        <button aria-expanded="false" aria-controls="viewMenu">View</button>
+        <div id="viewMenu" class="dropdown" hidden>
+          <button id="toggleWorkflow">Toggle workflow</button>
+          <button id="toggleInspectorMenu">Toggle inspector <kbd>I</kbd></button>
+          <button id="resetLayout">Reset workspace layout</button>
+          <hr>
+          <button id="pointsMenu">Control points</button>
+          <button id="matchesMenu">Match lines</button>
+          <button id="warpMenu">Warped blend</button>
+        </div>
+      </div>
+      <div class="menu">
+        <button aria-expanded="false" aria-controls="helpMenu">Help</button>
+        <div id="helpMenu" class="dropdown" hidden>
+          <button id="lensHelp">Camera and capture guide</button>
+          <button id="shortcutsMenu">Keyboard shortcuts <kbd>?</kbd></button>
+          <button id="checkUpdates">Check for updates…</button>
+          <button id="showAbout">About Panostitch</button>
+        </div>
+      </div>
+    </nav>
+    <div class="project-title">
+      <span id="projectName">Untitled project</span><span id="projectDirty" aria-label="Unsaved project changes" title="Unsaved project changes" hidden></span>
+    </div>
+    <div class="top-actions">
+      <button id="saveProject" data-icon="save" class="outline" disabled title="Save project (Ctrl+S)" aria-label="Save project"><span>Save project</span></button>
+      <button id="toggleInspector" data-icon="right-panel" class="icon-button" title="Toggle inspector (I)" aria-label="Toggle inspector" aria-controls="inspector" aria-expanded="true"></button>
+    </div>
+  </header>
+
+  <main id="workspace">
+    <aside class="rail" aria-label="Panorama workflow">
+      <div class="panel-heading">
+        <h2>Workflow</h2>
+        <button id="railToggle" class="icon-button" data-icon="left-panel" title="Toggle workflow labels" aria-label="Toggle workflow labels" aria-expanded="true"></button>
+      </div>
+      <ol id="steps">
+        <li><button id="loadFolder" data-icon="folder" title="Choose an image folder"><span>Load images</span><span id="done1" class="step-done" hidden></span></button></li>
+        <li><button id="setupCamera" data-icon="camera" title="Set up the lens and capture layout" disabled><span>Camera setup</span><span id="done2" class="step-done" hidden></span></button></li>
+        <li><button id="run" data-icon="align" title="Align images and solve camera positions" disabled><span>Align images</span><span id="done3" class="step-done" hidden></span></button></li>
+        <li><button id="preview" data-icon="stitch" title="Stitch the panorama" disabled><span>Stitch image</span><span id="done4" class="step-done" hidden></span></button></li>
+        <li><button id="openViewer" data-icon="globe" title="Open 360° viewer" disabled><span>360° viewer</span><span id="done5" class="step-done" hidden></span></button></li>
+        <li><button id="controlEditorButton" data-icon="points" title="Edit control points in a separate window" disabled><span>Control points</span><span id="done6" class="step-done" hidden></span></button></li>
+        <li><button id="maskButton" data-icon="brush" title="Paint source masks" disabled><span>Mask images</span><span id="done7" class="step-done" hidden></span></button></li>
+        <li><button id="save" data-icon="export" title="Export the finished panorama (Ctrl+E)" disabled><span>Export image</span><span id="done8" class="step-done" hidden></span></button></li>
+      </ol>
+      <div class="rail-summary" id="runSummary" hidden>
+        <h3>Last run</h3>
+        <dl><dt>Aligned</dt><dd id="alignTime">—</dd><dt>Stitched</dt><dd id="stitchTime">—</dd></dl>
+      </div>
+      <button id="shortcuts" class="quiet" data-icon="keyboard" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"><span>Shortcuts</span><kbd>?</kbd></button>
+    </aside>
+
+    <section id="canvas" aria-label="Image workspace">
+      <div class="canvas-bar">
+        <nav id="views" aria-label="Workspace views">
+          <button id="sourcesTab" data-view="sources" data-icon="grid" aria-current="page">Sources<span id="images" hidden></span></button>
+          <button id="alignmentTab" data-view="alignment" data-icon="pair" disabled>Alignment</button>
+          <button id="panoramaTab" data-view="panorama" data-icon="stitch" disabled>Panorama</button>
+        </nav>
+        <div id="canvasTools" hidden>
+          <button class="icon-button" id="fitView" data-icon="expand" title="Fit image to view (F)" aria-label="Fit image to view"></button>
+          <button class="icon-button" id="focusView" data-icon="image" title="Toggle large source view" aria-label="Toggle large source view"></button>
+        </div>
+      </div>
+      <div id="recoveryBar" class="notice" hidden>
+        <span>Resume your last session?</span>
+        <button id="resumeRecovery">Resume</button><button id="dismissRecovery">Start fresh</button>
+      </div>
+      <div id="warningBar" class="notice warning" hidden>
+        <span id="warningText"></span><button id="warningDetails">Details</button>
+      </div>
+      <div class="stage">
+        <section id="sourcesPanel" class="view" aria-label="Source photographs">
+          <div id="emptyState">
+            <div class="registration" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <div class="welcome">
+              <img src="/web/capture.svg" alt="" width="360" height="172" draggable="false">
+              <h2>Start a panorama</h2>
+              <p>Choose a folder of overlapping photos or drop it here.</p>
+              <div class="welcome-actions">
+                <button id="chooseFolder" class="primary" data-icon="folder">Choose folder</button>
+                <button id="openFromCanvas" class="outline" data-icon="file">Open project</button>
+              </div>
+              <button id="enterPath" class="link">Enter a folder path</button>
+            </div>
+          </div>
+          <div id="contactSheet" hidden>
+            <div class="toolbar">
+              <strong id="sourceHeading">Source images</strong>
+              <span class="muted" id="sourceStatus"></span>
+              <button id="undoRemove" data-icon="reset" hidden>Restore frame</button>
+            </div>
+            <div id="sourceImages" class="source-grid" aria-label="Capture order"></div>
+            <div id="sourceTools" class="toolbar" hidden>
+              <span id="sourceInfo"></span>
+              <button id="moveLeft" class="icon-button" data-icon="left" title="Move frame earlier" aria-label="Move frame earlier"></button>
+              <button id="moveRight" class="icon-button" data-icon="right" title="Move frame later" aria-label="Move frame later"></button>
+              <button id="inspectSource" data-icon="image">Inspect</button>
+            </div>
+          </div>
+          <div id="singleSource" class="image-view" hidden>
+            <div class="toolbar">
+              <button id="backToGrid" data-icon="grid">All frames</button>
+              <strong id="singleTitle"></strong>
+              <button id="previousSource" class="icon-button" data-icon="left" aria-label="Previous frame"></button>
+              <button id="nextSource" class="icon-button" data-icon="right" aria-label="Next frame"></button>
+            </div>
+            <div class="viewer zoomable"><img id="singleImage" alt="Selected source" draggable="false"></div>
+          </div>
+        </section>
+        <section id="alignmentResults" class="view image-view" aria-label="Pair alignment" hidden>
+          <div class="toolbar">
+            <strong id="pairTitle">Overlap</strong>
+            <div class="segments">
+              <button id="pointsMode" aria-pressed="true">Points</button>
+              <button id="matchesMode" aria-pressed="false">Match lines</button>
+              <button id="warpMode" aria-pressed="false">Warped blend</button>
+            </div>
+          </div>
+          <div class="viewer zoomable">
+            <p id="viewerEmpty" class="empty">Align the frames to inspect their overlaps.</p>
+            <img id="viewerImg" hidden alt="Selected pair overlay" draggable="false">
+          </div>
+          <div class="caption"><span id="viewHint"></span><span id="pairZoom"></span></div>
+        </section>
+        <section id="panoPanel" class="view image-view" aria-label="Stitched panorama" hidden>
+          <div class="toolbar">
+            <button id="sphereToggle" disabled>360° view</button>
+            <button id="panoMapToggle" disabled>Stitch map</button>
+            <button id="nadirPatch" disabled>Nadir patch</button>
+            <button id="panoFullscreen" aria-pressed="false" disabled>Fullscreen</button>
+            <button id="fullscreenInspector" aria-controls="inspector" aria-label="Toggle inspector" title="Toggle inspector (I)" class="icon-button" data-icon="sliders" hidden></button>
+            <button id="panoSave" class="primary" data-icon="export" disabled>Export</button>
+          </div>
+          <div class="viewer zoomable">
+            <p id="panoEmpty" class="empty">Stitch the aligned frames to see your panorama.</p>
+            <img id="panoImg" alt="Stitched panorama" hidden draggable="false">
+            <div id="sphereWrap" hidden>
+              <canvas id="sphereCanvas" tabindex="0" aria-label="360° view. Drag or use arrow keys to look around. Scroll to zoom."></canvas>
+              <div id="patchBox" hidden></div>
+              <span class="sphere-hint">Drag to look around · Scroll to zoom · Double-click to reset</span>
+            </div>
+          </div>
+          <div class="caption"><span id="panoSize"></span><span id="mapHint" hidden>Red lines show seams. Numbers identify source frames.</span><span id="saveState"></span></div>
+        </section>
+      </div>
+      <div id="filmstrip" aria-label="Source thumbnails" hidden></div>
+    </section>
+
+    <aside id="inspector" aria-label="Inspector">
+      <div class="panel-heading">
+        <h2 id="inspectorTitle" data-icon="sliders">Camera setup</h2>
+        <button id="resetSettings" class="icon-button" data-icon="reset" title="Reset these settings" aria-label="Reset these settings"></button>
+        <button id="inspectorClose" class="icon-button" data-icon="close" aria-label="Close inspector"></button>
+      </div>
+      <div id="inspectorContent">
+        <div id="setupBody">
+          <details open>
+            <summary>Capture</summary>
+            <div class="fields">
+              <label>Lens projection
+                <select id="lensModel">
+                  <option value="circular_fisheye">Circular fisheye</option>
+                  <option value="full_frame_fisheye">Full-frame fisheye</option>
+                  <option value="rectilinear">Rectilinear</option>
+                </select>
+              </label>
+              <div id="sensorNote" class="field-note">Equisolid · 131.36° field of view</div>
+              <label>Capture layout
+                <select id="captureLayout">
+                  <option value="auto">Automatic</option>
+                  <option value="ring6_zenith_nadir">Panohead ring + poles</option>
+                  <option value="ring6_zenith_patch">Ring + zenith + floor patch</option>
+                  <option value="custom">Unconstrained</option>
+                </select>
+              </label>
+              <p id="layoutHint" class="field-note" hidden></p>
+              <label>Detection resolution
+                <select id="detectRes">
+                  <option value="0.8">Fast · 0.8 MP</option>
+                  <option value="1.5" selected>Balanced · 1.5 MP</option>
+                  <option value="2">Precision · 2 MP</option>
+                </select>
+              </label>
+            </div>
+          </details>
+          <div id="cameraOutput">
+            <details id="outputGroup" open>
+              <summary>Output</summary>
+              <div class="fields">
+                <label>Projection surface
+                  <select id="surface"><option value="spherical">Spherical</option><option value="cylindrical">Cylindrical</option></select>
+                </label>
+                <label>Resolution
+                  <select id="outputRes"><option value="preview">Preview</option><option value="full">Full resolution</option></select>
+                </label>
+                <p class="field-note" id="sizeHint">Export uses the last stitched resolution.</p>
+              </div>
+            </details>
+          </div>
+          <details id="advancedDetails">
+            <summary>Advanced alignment</summary>
+            <div class="fields">
+              <label class="numeric">Lowe ratio<input id="ratio" type="number" min="0.5" max="0.99" step="0.01" value="0.75"></label>
+              <label class="numeric">RANSAC threshold (px)<input id="ransac" type="number" min="0.5" step="0.5" value="3"></label>
+              <label class="numeric">Minimum inliers<input id="minInliers" type="number" min="4" step="1" value="30"></label>
+              <label>CPU threads<select id="cpuThreads"><option value="0">Automatic · all cores</option><option>1</option><option>2</option><option>4</option><option>6</option><option>8</option></select></label>
+            </div>
+          </details>
+          <details>
+            <summary>External applications</summary>
+            <div class="fields">
+              <label>360° viewer<select id="viewerSelect"><option value="">Built-in viewer</option></select></label>
+              <label>Patch editor<select id="patchEditor"><option value="">Detecting…</option></select></label>
+              <p class="field-note">You can always use the retouch brush inside Panostitch.</p>
+            </div>
+          </details>
+        </div>
+        <div id="pairInspector" hidden>
+          <div class="inspector-section">
+            <dl>
+              <dt>Verified pairs</dt><dd id="verified">—</dd>
+              <dt>Best inliers</dt><dd id="best">—</dd>
+              <dt>Frames used</dt><dd id="kept">—</dd>
+            </dl>
+          </div>
+          <details open>
+            <summary>Image pairs</summary>
+            <div class="fields">
+              <label class="check-label"><input type="checkbox" id="showRejected">Include unverified pairs</label>
+              <div id="pairList"></div>
+            </div>
+          </details>
+          <details open>
+            <summary>Match details</summary>
+            <div class="fields">
+              <table id="pairTable" hidden></table>
+              <button id="controlMode" data-icon="points">Edit control points</button>
+            </div>
+          </details>
+        </div>
+        <div id="panoramaInspector" class="pano-editor-sidebar" hidden>
+          <details id="patchPanel" open hidden>
+            <summary>Nadir patch</summary>
+            <div class="fields">
+              <p id="patchHint" class="field-note">Select a patch in the viewer.</p>
+              <canvas id="patchCanvas" aria-label="Retouch patch. Paint to remove an object."></canvas>
+              <label>Brush size<input type="range" id="patchBrush" min="8" max="90" value="34"></label>
+              <div class="patch-actions">
+                <button id="patchNew">New patch</button><button id="patchUndo">Reset edits</button>
+                <button id="patchOpen">Open in editor</button><button id="patchUseFile">Use edited file…</button>
+                <button id="patchSave" class="primary">Apply patch</button><button id="patchDiscard">Discard</button>
+                <button id="patchSavePano">Export image</button><button id="patchClose">Close</button>
+              </div>
+              <p id="patchInfo" class="field-note"></p>
+            </div>
+          </details>
+          <div id="photoSettings">
+            <div class="inspector-section">
+              <dl><dt>Alignment RMS</dt><dd id="optimizer">—</dd><dt>Applied patches</dt><dd id="patchCount">0</dd></dl>
+            </div>
+            <details open>
+              <summary>Exposure and colour</summary>
+              <div class="fields">
+                <label class="check-label"><input id="panoExposureCompensation" type="checkbox" checked>Optimize exposure</label>
+                <label class="check-label"><input id="panoWhiteBalance" type="checkbox">Automatic white balance</label>
+              </div>
+            </details>
+            <details id="panoImageExposure">
+              <summary>Per-frame exposure</summary>
+              <div class="fields">
+                <div id="imageExposureList"></div>
+                <button id="imageExposureReset" data-icon="reset">Reset all to 0 EV</button>
+              </div>
+            </details>
+            <details open>
+              <summary>Tone mapping</summary>
+              <div class="fields">
+                <label class="check-label"><input id="panoToneMapping" type="checkbox" checked>Apply tone mapping</label>
+                <label class="slider">Brightness<input id="panoToneBrightness" type="range" min="-1" max="1" step="0.01" value="0.2"><output for="panoToneBrightness">0.20</output></label>
+                <label class="slider">Shadows<input id="panoToneShadows" type="range" min="0" max="1" step="0.01" value="0.18"><output for="panoToneShadows">0.18</output></label>
+                <label class="slider">Highlights<input id="panoToneHighlights" type="range" min="0" max="1" step="0.01" value="0.12"><output for="panoToneHighlights">0.12</output></label>
+                <label class="slider">Compression<input id="panoToneCompression" type="range" min="0" max="1" step="0.01" value="0.15"><output for="panoToneCompression">0.15</output></label>
+              </div>
+            </details>
+            <details open>
+              <summary>Final adjustments</summary>
+              <div class="fields">
+                <label class="check-label"><input id="panoPostProcess" type="checkbox" checked>Apply final adjustments</label>
+                <label class="slider">Exposure (EV)<input id="panoPostExposure" type="range" min="-3" max="3" step="0.01" value="0"><output for="panoPostExposure">0.00</output></label>
+                <label class="slider">Saturation<input id="panoPostSaturation" type="range" min="0" max="2" step="0.01" value="1"><output for="panoPostSaturation">1.00</output></label>
+              </div>
+            </details>
+            <details>
+              <summary>Seams and blending</summary>
+              <div class="fields">
+                <label class="check-label"><input id="panoFindOptimumSeams" type="checkbox" checked>Find optimum seams</label>
+                <label class="numeric">Blend bands<input id="panoBlendBands" type="number" min="1" max="10" step="1" value="4"></label>
+              </div>
+            </details>
+            <div id="panoramaOutput"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <section id="controlEditor" hidden aria-label="Control point editor">
+    <div class="editor-topbar">
+      <button id="editorBack" data-icon="left">Back</button>
+      <h2>Control points</h2>
+      <div class="control-tools">
+        <button id="zoomOut" aria-label="Zoom out">−</button><span id="zoomLabel">Fit</span>
+        <button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomFit">Fit</button>
+      </div>
+      <button id="undoPoint" data-icon="reset" disabled>Undo</button>
+      <button id="editorMerge" class="primary" disabled>Refine alignment</button>
+    </div>
+    <p class="editor-help">Click the same feature on the left, then on the right. Drag a marker to adjust it. Zoom in to see more matches. Ctrl + + / Ctrl + − zoom, Ctrl + 0 fits.</p>
+    <div class="pair-picker">
+      <div id="editorLeftChoices" class="image-choice-strip" aria-label="Left frame"></div>
+      <div id="editorRightChoices" class="image-choice-strip" aria-label="Right frame"></div>
+    </div>
+    <div class="control-workbench">
+      <div class="control-pane">
+        <div id="editorLeftLabel" class="control-pane-title">Left image</div>
+        <div id="editorLeftViewport" class="control-viewport">
+          <div id="editorLeftStage" class="control-stage">
+            <img id="editorLeftImg" alt="Left frame" draggable="false">
+            <div id="editorLeftOverlay" class="editor-overlay"><span id="editorLeftSight" class="editor-sight">+</span></div>
+            <div id="editorLeftMagnifier" class="editor-magnifier"><canvas width="96" height="96"></canvas></div>
+          </div>
+        </div>
+      </div>
+      <div class="control-pane">
+        <div id="editorRightLabel" class="control-pane-title">Right image</div>
+        <div id="editorRightViewport" class="control-viewport">
+          <div id="editorRightStage" class="control-stage">
+            <img id="editorRightImg" alt="Right frame" draggable="false">
+            <div id="editorRightOverlay" class="editor-overlay"><span id="editorRightSight" class="editor-sight">+</span></div>
+            <div id="editorRightMagnifier" class="editor-magnifier"><canvas width="96" height="96"></canvas></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="editor-footer">
+      <p id="editorStatus" role="status">No manual points added.</p>
+      <label class="check-label"><input type="checkbox" id="showAutoPoints" checked>Show automatic points <span id="autoPointCount"></span></label>
+    </div>
+  </section>
+  <section id="maskEditor" hidden aria-label="Mask editor">
+    <div class="editor-topbar">
+      <h2>Mask images</h2><span id="maskReadout">Hidden: 0.0%</span>
+      <button id="maskClose">Done</button><button id="maskOptimize" class="primary" data-icon="stitch">Save and stitch</button>
+    </div>
+    <div class="mask-body">
+      <div id="maskStrip" class="mask-strip"></div>
+      <div class="mask-canvas-wrap" id="maskWrap"><canvas id="maskCanvas" width="10" height="10"></canvas><div id="maskCursor"></div></div>
+      <div class="mask-tools fields">
+        <strong>Hide from stitch</strong>
+        <p class="field-note">Brush over the tripod, hands or other objects. Red areas are excluded.</p>
+        <button id="maskRed" class="active" data-icon="brush">Brush</button>
+        <button id="maskErase">Eraser</button>
+        <button id="maskFill">Bucket fill</button>
+        <label>Brush size<input id="maskSize" type="range" min="6" max="160" value="48"></label>
+        <label>Zoom<input id="maskZoom" type="range" min="50" max="400" value="100"></label>
+        <label class="check-label"><input id="maskShow" type="checkbox" checked>Show mask</label>
+        <button id="maskUndo" data-icon="reset" disabled>Undo</button>
+        <button id="maskInvert">Invert mask</button>
+        <button id="maskClear">Clear mask</button>
+        <p id="maskMessage" class="field-note" role="status">Changes save after each stroke.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <button id="activityButton" type="button" class="activity" aria-expanded="false" aria-controls="activity" title="View activity and timings" aria-label="View activity and timings">
+      <i></i><span id="status" role="status">Ready</span><span data-icon="up"></span>
+    </button>
+    <div id="progressModal" role="status" aria-live="polite">
+      <div class="progress-card">
+        <div class="progress-copy"><strong id="progressTitle"></strong><span id="progressDetail"></span></div>
+        <div class="progress-track"><div id="progressFill"></div></div>
+        <span id="progressPercent">0%</span><span id="progressStatus">0:00</span>
+        <button id="cancelProgress" hidden>Cancel</button>
+        <button class="icon-button" id="detachProgress" aria-label="Toggle floating progress" title="Toggle floating progress" data-icon="expand"></button>
+      </div>
+    </div>
+    <span id="threadInfo" data-icon="cpu">Auto threads</span>
+    <span id="appVersion">v__APP_VERSION__</span>
+  </footer>
+  <div id="activity" class="popover" hidden>
+    <div class="panel-heading"><h2>Activity</h2><button class="icon-button" id="closeActivity" aria-label="Close activity" data-icon="close"></button></div>
+    <details id="timingHistory" hidden><summary>Recent run times</summary><div id="timingList"></div></details>
+    <div id="activityLog"></div>
+  </div>
+  <div id="updatePanel" class="popover" hidden>
+    <div class="panel-heading"><h2>Updates</h2><button id="updateClose" class="icon-button" data-icon="close" aria-label="Close updates"></button></div>
+    <p id="updateSummary">Checking…</p><code id="updateCommand" hidden></code>
+    <div class="dialog-actions">
+      <button id="updateInstall" hidden>Install update</button><button id="updateCopy" hidden>Copy install command</button><button id="updateFolder">Choose build folder…</button>
+    </div>
+  </div>
+  <dialog id="appDialog" aria-labelledby="appDialogTitle">
+    <form method="dialog">
+      <h2 id="appDialogTitle"></h2><p id="appDialogMessage"></p>
+      <label id="pathField" hidden>Local path<input id="enteredPath" type="text" spellcheck="false" autocomplete="off"></label>
+      <div class="dialog-actions"><button id="appDialogCancel" value="cancel" type="button">Cancel</button><button id="appDialogOk" value="ok" class="primary">OK</button></div>
+    </form>
+  </dialog>
+  <dialog id="aboutDialog" aria-labelledby="aboutTitle">
+    <form method="dialog">
+      <h2 id="aboutTitle">Panostitch</h2><p>Version __APP_VERSION__</p>
+      <p>Local panorama stitching for fisheye and wide-angle photographs. Your source images stay on this computer.</p>
+      <div class="dialog-actions"><button class="primary">Close</button></div>
+    </form>
+  </dialog>
+  <input id="path" type="hidden" value="__INITIAL_PATH__">
+  <input id="savePath" type="hidden" value="__DEFAULT_SAVE__">
+</body>
+</html>

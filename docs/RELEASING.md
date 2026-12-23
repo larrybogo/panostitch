@@ -1,112 +1,85 @@
-# Releasing
+# Preparing a Panostitch release
 
-## The two-package rule
+The current test build is 1.0.100.21. The supplied 1.0.100.20 package is its
+rollback target. The source ZIP retains the other historical packages as
+received. They are useful when comparing behaviour over time.
 
-The repository always carries **exactly two packages**: the current release and
-the one before it.
+## Before building
 
-| slot | purpose |
-|---|---|
-| newest | the version to install |
-| previous | the fallback, for when the newest misbehaves |
+1. Give each distributed functional build a unique version. Match
+   `panostitch/__init__.py`, `pyproject.toml`, `README.md`, `CHANGELOG.md`
+   and `docs/INSTALL.md`. Preserve all four numeric components when present.
+2. Describe changes to output, defaults, performance, saved projects and
+   dependencies. State which images and settings were used in comparisons.
+3. Run the old and new stitchers on the same frames with the same dependencies.
+   See [Verification](VERIFICATION.md) for commands and scope. Check camera
+   layout, retained frames, ownership, actual pixels and exported files.
+   Keep the reference files read-only. Record a separate baseline for any
+   case where the old version could only solve the cameras.
+4. Capture representative views with `tools/readme_shots.py`. Use photographs
+   cleared for redistribution. Include their origin in `assets/README.md`.
 
-Keeping the previous package is not sentiment; it is the difference between a
-bad release and a lost afternoon. If a build turns out worse — a stitch
-regresses, a machine behaves oddly — going back is one command:
+## Build in an empty output directory
+
+On Debian, install `dpkg-dev` and `gzip`. For the wheel, use an isolated
+Python environment with `build` installed.
 
 ```sh
-sudo apt install --allow-downgrades ./dist/panostitch_<previous>_all.deb
+mkdir -p .cache/release
+sh packaging/build-deb.sh "$PWD/.cache/release"
+python -m build --wheel --outdir .cache/release
+dpkg-deb -f .cache/release/*.deb Package Version Depends Recommends
+dpkg-deb -c .cache/release/*.deb
 ```
 
-The build script prunes anything older than the last two automatically, so the
-rule enforces itself rather than depending on anyone remembering it.
+The Debian builder rotates its **output directory**, keeping the two newest
+packages plus the version named by `.fallback` there. Running it without an
+output argument rotates `dist/`. Always use a separate output directory when
+preserving the archive. Copy only the new package into `dist/` after checking
+its version. The historical pin in this tree names 1.0.49. It serves a
+different purpose from the immediately preceding release.
 
-## The pinned fallback
+`SOURCE_DATE_EPOCH` controls the Debian changelog timestamp and the archive
+timestamp ceiling. For equivalent rebuilds use identical files, the same
+Debian tools and the same Git context: a checkout with history includes
+recent commit subjects in the Debian changelog. The supplied test package
+was built from a clean source snapshot without `.git`.
 
-`dist/.fallback` names a version that must stay available even after it stops
-being the previous release. It is used when a known-good build should outlive
-the usual rotation — for example the release that was verified on the machine
-before a risky change. The build script never removes the pinned package.
+## Verify the candidate
 
-## Keep the README current
+```sh
+python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
+python -m pytest -q
+python -m ruff check
+python tools/ui_check.py
+python tools/install_check.py --checkout
+for script in panostitch/web/*.js; do node --check "$script" || exit 1; done
+sh -n packaging/build-deb.sh
+sh -n desktop/start-panostitch.sh
+```
 
-Every release updates the README: the stated version, and the speed table with
-fresh measurements from that build. A README quoting an old version or old
-timings is worse than no README, because it describes a program that no longer
-exists. The version and package references are enforced by tests; the timings
-are not, so they are a checklist item rather than an assumption.
+The documentation tests expect the current package in `dist/`. Confirm that
+the browser checks actually ran. In a separate environment, install the built
+wheel, run `python tools/install_check.py --python` and run the Qt check with
+`python tools/desktop_check.py --installed` after installing PyQt6 WebEngine.
+Use `--screenshots .cache/qt-views` to save the rendered Qt views. Use
+`--folder` for a known circular fisheye sequence. Under full CPU emulation,
+`PANOSTITCH_TEST_TIMEOUT` increases the workspace test deadlines in seconds.
 
-## When a version number changes
+Use a disposable Linux machine for the following checks:
 
-A new version costs a reinstall on every machine, so it is earned, not automatic.
+- Install the candidate with `apt`. Run `dpkg -V panostitch`, validate both
+  desktop entries with `desktop-file-validate` and check the application
+  files against the source snapshot.
+- Run `/usr/bin/python3 tools/install_check.py` as a normal user. Test
+  `panostitch`, `panostitch desktop`, the command-line tools and the
+  control-point child window. The optional automated Qt test is
+  `PYTHONPATH=/usr/lib/panostitch /usr/bin/python3 tools/desktop_check.py --installed`.
+- Install the previous package with `--allow-downgrades`, verify the version
+  and launcher, then reinstall and retest the candidate. Follow
+  [Installation and rollback](INSTALL.md).
 
-**Bump the version only when the program behaves differently:**
-
-- anything that changes the stitched panorama, its resolution, its colour or its
-  timing
-- performance or memory work
-- new or changed controls that affect the result
-- dependencies, packaging, or anything a user must accept
-- bug fixes that change output
-
-**Do not bump, and do not publish a package, for:**
-
-- wording, labels, tooltips, layout, colours
-- the README, the docs, code comments
-- anything a screenshot would show but a stitch would not
-
-Those changes accumulate in the repository and ship with the next functional
-release. Nothing is lost; they simply wait for a reason to travel.
-
-**Testing a cosmetic change without a package:** run from the source tree with
-`./desktop/start-panostitch.sh`, which serves the working copy on port 8766 and
-is always current after `git pull`. The installed program stays at its version
-until there is something functional to install.
-
-**Never publish two different packages under one version number.** That was the
-rule before this one, and it still holds: if a package is rebuilt, the version
-moves. What changes here is that cosmetic edits are not packaged at all.
-
-## Cutting a release
-
-1. **Bump the version** in `panostitch/__init__.py`, `pyproject.toml`, and
-   the README's "Current version" line.
-2. **Build**: `./packaging/build-deb.sh`. This writes
-   `dist/panostitch_<version>_all.deb` and removes any package older than the
-   previous release.
-3. **Run the checks**: `pytest`, `ruff check`, and the page check
-   (`tools/ui_check.py`). The documentation tests assert that the install guide
-   names a package that exists, so the build must come *before* the tests.
-4. **Verify the package** rather than trusting the build:
-   ```sh
-   dpkg-deb -f dist/panostitch_<version>_all.deb Package Version Depends Recommends
-   lintian dist/panostitch_<version>_all.deb
-   ```
-5. **Commit both packages** — the new one and the previous one — with the
-   version bump and any code changes.
-6. **Push** to `main`, `panostitch` and `master`.
-7. **Update the README speed table** with measurements from this build.
-8. **Verify from a clone**: the repository should contain the package, and its
-   checksum should match the one just built.
-
-## What must be stated in the release notes
-
-If a release changes the stitched output rather than only its speed or its
-interface, say so plainly, and say what to compare. Speed changes cannot
-affect the panorama; geometry changes can.
-
-## Version numbers
-
-`MAJOR.MINOR.PATCH`, with `PATCH` moving for every release that is installed
-on a machine. The package version and `__version__` must always agree; a
-mismatch is how a test session ends up measuring a build that is not the one
-under discussion.
-
-## Rollback tags
-
-Two tags are kept as return points in the history:
-
-- `pre-ui-overhaul` — before the interface redesign that was rejected
-- `stitching-good-20261110` — the first capture that stitched cleanly
-
-They are git refs, not packages, and cost nothing to keep.
+Archive the tested files, include checksums, extract the finished archive
+and repeat the smoke test. Keep the previous build, its checksum and a copy
+of the original projects. Publication and distribution are separate steps.

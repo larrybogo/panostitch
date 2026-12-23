@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "panostitch"
-version = "1.0.100.20"
+version = "1.0.100.22"
 description = "A 360° panorama stitcher for fisheye and wide-angle panohead captures, with bundle adjustment, graph-cut seams, multiband blending, manual control points and a desktop window"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Adarsh Ranjan" }]
 keywords = ["panorama", "image-stitching", "bundle-adjustment", "computer-vision"]
 classifiers = [
@@ -22,13 +23,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.4", "scipy>=1.10"]
+desktop = ["PyQt6-WebEngine>=6.4"]
+dev = ["pytest>=7.4", "scipy>=1.10", "playwright>=1.40", "ruff>=0.5"]
 
 [project.scripts]
 panostitch = "panostitch.cli:main"
 
 [tool.setuptools]
-packages = ["panostitch"]
+packages = ["panostitch", "panostitch.services", "panostitch.web"]
+
+[tool.setuptools.package-data]
+"panostitch.web" = ["*.html", "*.css", "*.js", "*.svg", "*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

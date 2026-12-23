@@ -1,0 +1,462 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-23T19:28:57Z",
+  "title": "Design System: Panostitch",
+  "extensions": {
+    "colorMeta": {
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Charcoal canvas",
+        "canonical": "#111315",
+        "tonalRamp": [
+          "oklch(15% 0.0009 248.1)",
+          "oklch(26% 0.0022 248.1)",
+          "oklch(38% 0.0032 248.1)",
+          "oklch(49% 0.0041 248.1)",
+          "oklch(61% 0.0049 248.1)",
+          "oklch(72% 0.0052 248.1)",
+          "oklch(84% 0.0043 248.1)",
+          "oklch(95% 0.0012 248.1)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel charcoal",
+        "canonical": "#1c1f22",
+        "tonalRamp": [
+          "oklch(15% 0.0013 248.1)",
+          "oklch(26% 0.0031 248.1)",
+          "oklch(38% 0.0045 248.1)",
+          "oklch(49% 0.0058 248.1)",
+          "oklch(61% 0.0069 248.1)",
+          "oklch(72% 0.0073 248.1)",
+          "oklch(84% 0.0061 248.1)",
+          "oklch(95% 0.0018 248.1)"
+        ]
+      },
+      "bar": {
+        "role": "neutral",
+        "displayName": "Bar charcoal",
+        "canonical": "#191c1f",
+        "tonalRamp": [
+          "oklch(15% 0.0013 248.2)",
+          "oklch(26% 0.0031 248.2)",
+          "oklch(38% 0.0046 248.2)",
+          "oklch(49% 0.0059 248.2)",
+          "oklch(61% 0.0070 248.2)",
+          "oklch(72% 0.0074 248.2)",
+          "oklch(84% 0.0061 248.2)",
+          "oklch(95% 0.0018 248.2)"
+        ]
+      },
+      "field": {
+        "role": "neutral",
+        "displayName": "Field charcoal",
+        "canonical": "#15181a",
+        "tonalRamp": [
+          "oklch(15% 0.0011 236.9)",
+          "oklch(26% 0.0026 236.9)",
+          "oklch(38% 0.0038 236.9)",
+          "oklch(49% 0.0049 236.9)",
+          "oklch(61% 0.0057 236.9)",
+          "oklch(72% 0.0061 236.9)",
+          "oklch(84% 0.0051 236.9)",
+          "oklch(95% 0.0015 236.9)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Button gray",
+        "canonical": "#282c30",
+        "tonalRamp": [
+          "oklch(15% 0.0017 248.1)",
+          "oklch(26% 0.0039 248.1)",
+          "oklch(38% 0.0057 248.1)",
+          "oklch(49% 0.0074 248.1)",
+          "oklch(61% 0.0087 248.1)",
+          "oklch(72% 0.0093 248.1)",
+          "oklch(84% 0.0077 248.1)",
+          "oklch(95% 0.0022 248.1)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Hover gray",
+        "canonical": "#32373c",
+        "tonalRamp": [
+          "oklch(15% 0.0020 248.2)",
+          "oklch(26% 0.0047 248.2)",
+          "oklch(38% 0.0069 248.2)",
+          "oklch(49% 0.0089 248.2)",
+          "oklch(61% 0.0105 248.2)",
+          "oklch(72% 0.0112 248.2)",
+          "oklch(84% 0.0093 248.2)",
+          "oklch(95% 0.0027 248.2)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Divider gray",
+        "canonical": "#32363a",
+        "tonalRamp": [
+          "oklch(15% 0.0016 248.1)",
+          "oklch(26% 0.0038 248.1)",
+          "oklch(38% 0.0056 248.1)",
+          "oklch(49% 0.0072 248.1)",
+          "oklch(61% 0.0084 248.1)",
+          "oklch(72% 0.0090 248.1)",
+          "oklch(84% 0.0074 248.1)",
+          "oklch(95% 0.0022 248.1)"
+        ]
+      },
+      "edge": {
+        "role": "neutral",
+        "displayName": "Edge gray",
+        "canonical": "#43494f",
+        "tonalRamp": [
+          "oklch(15% 0.0023 248.1)",
+          "oklch(26% 0.0054 248.1)",
+          "oklch(38% 0.0079 248.1)",
+          "oklch(49% 0.0102 248.1)",
+          "oklch(61% 0.0120 248.1)",
+          "oklch(72% 0.0128 248.1)",
+          "oklch(84% 0.0106 248.1)",
+          "oklch(95% 0.0031 248.1)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Bright text",
+        "canonical": "#edf0f1",
+        "tonalRamp": [
+          "oklch(15% 0.0006 219.5)",
+          "oklch(26% 0.0015 219.5)",
+          "oklch(38% 0.0022 219.5)",
+          "oklch(49% 0.0028 219.5)",
+          "oklch(61% 0.0033 219.5)",
+          "oklch(72% 0.0035 219.5)",
+          "oklch(84% 0.0029 219.5)",
+          "oklch(95% 0.0008 219.5)"
+        ]
+      },
+      "secondary": {
+        "role": "neutral",
+        "displayName": "Secondary text",
+        "canonical": "#c6cace",
+        "tonalRamp": [
+          "oklch(15% 0.0013 247.9)",
+          "oklch(26% 0.0030 247.9)",
+          "oklch(38% 0.0044 247.9)",
+          "oklch(49% 0.0057 247.9)",
+          "oklch(61% 0.0067 247.9)",
+          "oklch(72% 0.0071 247.9)",
+          "oklch(84% 0.0059 247.9)",
+          "oklch(95% 0.0017 247.9)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted text",
+        "canonical": "#a0a8af",
+        "tonalRamp": [
+          "oklch(15% 0.0025 244.3)",
+          "oklch(26% 0.0057 244.3)",
+          "oklch(38% 0.0084 244.3)",
+          "oklch(49% 0.0109 244.3)",
+          "oklch(61% 0.0128 244.3)",
+          "oklch(72% 0.0136 244.3)",
+          "oklch(84% 0.0113 244.3)",
+          "oklch(95% 0.0033 244.3)"
+        ]
+      },
+      "disabled": {
+        "role": "neutral",
+        "displayName": "Disabled text",
+        "canonical": "#838b92",
+        "tonalRamp": [
+          "oklch(15% 0.0025 244.4)",
+          "oklch(26% 0.0059 244.4)",
+          "oklch(38% 0.0087 244.4)",
+          "oklch(49% 0.0113 244.4)",
+          "oklch(61% 0.0132 244.4)",
+          "oklch(72% 0.0141 244.4)",
+          "oklch(84% 0.0117 244.4)",
+          "oklch(95% 0.0034 244.4)"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Lime",
+        "canonical": "#c3f36a",
+        "tonalRamp": [
+          "oklch(15% 0.0311 125.8)",
+          "oklch(26% 0.0725 125.8)",
+          "oklch(38% 0.1071 125.8)",
+          "oklch(49% 0.1381 125.8)",
+          "oklch(61% 0.1623 125.8)",
+          "oklch(72% 0.1727 125.8)",
+          "oklch(84% 0.1433 125.8)",
+          "oklch(95% 0.0414 125.8)"
+        ]
+      },
+      "ink": {
+        "role": "primary",
+        "displayName": "Dark ink",
+        "canonical": "#18210d",
+        "tonalRamp": [
+          "oklch(15% 0.0068 128.8)",
+          "oklch(26% 0.0159 128.8)",
+          "oklch(38% 0.0235 128.8)",
+          "oklch(49% 0.0303 128.8)",
+          "oklch(61% 0.0356 128.8)",
+          "oklch(72% 0.0379 128.8)",
+          "oklch(84% 0.0314 128.8)",
+          "oklch(95% 0.0091 128.8)"
+        ]
+      },
+      "teal": {
+        "role": "secondary",
+        "displayName": "Teal",
+        "canonical": "#86cebc",
+        "tonalRamp": [
+          "oklch(15% 0.0138 176.7)",
+          "oklch(26% 0.0323 176.7)",
+          "oklch(38% 0.0477 176.7)",
+          "oklch(49% 0.0615 176.7)",
+          "oklch(61% 0.0723 176.7)",
+          "oklch(72% 0.0769 176.7)",
+          "oklch(84% 0.0638 176.7)",
+          "oklch(95% 0.0185 176.7)"
+        ]
+      },
+      "active": {
+        "role": "primary",
+        "displayName": "Deep green",
+        "canonical": "#2b3727",
+        "tonalRamp": [
+          "oklch(15% 0.0058 138.0)",
+          "oklch(26% 0.0135 138.0)",
+          "oklch(38% 0.0199 138.0)",
+          "oklch(49% 0.0256 138.0)",
+          "oklch(61% 0.0301 138.0)",
+          "oklch(72% 0.0320 138.0)",
+          "oklch(84% 0.0266 138.0)",
+          "oklch(95% 0.0077 138.0)"
+        ]
+      },
+      "warning": {
+        "role": "secondary",
+        "displayName": "Amber",
+        "canonical": "#ffcc82",
+        "tonalRamp": [
+          "oklch(15% 0.0195 75.8)",
+          "oklch(26% 0.0455 75.8)",
+          "oklch(38% 0.0672 75.8)",
+          "oklch(49% 0.0867 75.8)",
+          "oklch(61% 0.1019 75.8)",
+          "oklch(72% 0.1084 75.8)",
+          "oklch(84% 0.0900 75.8)",
+          "oklch(95% 0.0260 75.8)"
+        ]
+      },
+      "error": {
+        "role": "secondary",
+        "displayName": "Coral",
+        "canonical": "#ffa197",
+        "tonalRamp": [
+          "oklch(15% 0.0205 26.5)",
+          "oklch(26% 0.0477 26.5)",
+          "oklch(38% 0.0705 26.5)",
+          "oklch(49% 0.0909 26.5)",
+          "oklch(61% 0.1068 26.5)",
+          "oklch(72% 0.1136 26.5)",
+          "oklch(84% 0.0943 26.5)",
+          "oklch(95% 0.0273 26.5)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "Body",
+        "purpose": "Workspace text."
+      },
+      "panel-title": {
+        "displayName": "Panel title",
+        "purpose": "Inspector headings."
+      },
+      "button": {
+        "displayName": "Button",
+        "purpose": "Standard actions."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Field labels."
+      },
+      "readout": {
+        "displayName": "Readout",
+        "purpose": "Timings, captions and slider values."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow",
+        "value": "0 12px 36px #0006, 0 2px 7px #0003",
+        "purpose": "Floating panels, menus, dialogs and point magnifier."
+      }
+    ],
+    "motion": [
+      {
+        "name": "button",
+        "value": "120ms ease-out",
+        "purpose": "Button fill, text and border."
+      },
+      {
+        "name": "progress",
+        "value": "250ms ease-out",
+        "purpose": "Progress track fill width."
+      },
+      {
+        "name": "inspector",
+        "value": "150ms ease-out",
+        "purpose": "Fullscreen inspector opacity."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "none",
+        "purpose": "Disable transitions and animations when reduced motion is requested."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "max-width-1279",
+        "value": "1279px"
+      },
+      {
+        "name": "max-width-1050",
+        "value": "1050px"
+      },
+      {
+        "name": "max-width-850",
+        "value": "850px"
+      },
+      {
+        "name": "max-width-760",
+        "value": "760px"
+      },
+      {
+        "name": "max-width-620",
+        "value": "620px"
+      },
+      {
+        "name": "max-height-680",
+        "value": "680px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Standard button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Inspect the selected frame.",
+      "html": "<button type=\"button\" class=\"ds-button\"><svg aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><circle cx=\"8\" cy=\"9\" r=\"1.5\"/><path d=\"m4 18 5-5 3 3 4-5 5 5\"/></svg>Inspect</button>",
+      "css": ".ds-button{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:33px;padding:5px 12px;font:500 13px/1.45 \"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--text,#edf0f1);background:var(--surface,#282c30);border:1px solid transparent;border-radius:var(--radius,6px);cursor:pointer;white-space:nowrap;transition:background-color .12s ease-out,color .12s ease-out,border-color .12s ease-out;} .ds-button:enabled:hover{background:var(--hover,#32373c);color:var(--text,#edf0f1)} .ds-button:enabled:active{background:var(--edge,#43494f)} .ds-button:focus-visible{outline:2px solid var(--accent,#c3f36a);outline-offset:2px} .ds-button:disabled{color:var(--disabled,#838b92);cursor:default}  @media(prefers-reduced-motion:reduce){.ds-button{transition:none}}"
+    },
+    {
+      "name": "Primary button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Choose a local source folder.",
+      "html": "<button type=\"button\" class=\"ds-button-primary\"><svg aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 17V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 19l2.5-8H22l-2.5 8a1 1 0 0 1-1 .8H4a1 1 0 0 1-1-1Z\"/></svg>Choose folder</button>",
+      "css": ".ds-button-primary{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:33px;padding:5px 12px;font:500 13px/1.45 \"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--text,#edf0f1);background:var(--surface,#282c30);border:1px solid transparent;border-radius:var(--radius,6px);cursor:pointer;white-space:nowrap;transition:background-color .12s ease-out,color .12s ease-out,border-color .12s ease-out;min-height:41px;padding-inline:18px;font-size:14px;background:var(--accent,#c3f36a);color:var(--ink,#18210d);font-weight:650} .ds-button-primary:enabled:hover{background:#d2ff83;color:var(--ink,#18210d)} .ds-button-primary:enabled:active{background:#afe254} .ds-button-primary:focus-visible{outline:2px solid var(--accent,#c3f36a);outline-offset:2px} .ds-button-primary:disabled{color:var(--disabled,#838b92);cursor:default} .ds-button-primary:disabled{background:var(--surface,#282c30)} @media(prefers-reduced-motion:reduce){.ds-button-primary{transition:none}}"
+    },
+    {
+      "name": "Outline button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "Open an existing project from the empty canvas.",
+      "html": "<button type=\"button\" class=\"ds-button-outline\"><svg aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 2.5h9L20 9v12.5H5ZM14 3v6h6M9 14h7m-7 3h5\"/></svg>Open project</button>",
+      "css": ".ds-button-outline{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:33px;padding:5px 12px;font:500 13px/1.45 \"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--text,#edf0f1);background:var(--surface,#282c30);border:1px solid transparent;border-radius:var(--radius,6px);cursor:pointer;white-space:nowrap;transition:background-color .12s ease-out,color .12s ease-out,border-color .12s ease-out;min-height:41px;padding-inline:18px;font-size:14px;background:transparent;border-color:var(--edge,#43494f)} .ds-button-outline:enabled:hover{background:var(--hover,#32373c);color:var(--text,#edf0f1)} .ds-button-outline:enabled:active{background:var(--edge,#43494f)} .ds-button-outline:focus-visible{outline:2px solid var(--accent,#c3f36a);outline-offset:2px} .ds-button-outline:disabled{color:var(--disabled,#838b92);cursor:default}  @media(prefers-reduced-motion:reduce){.ds-button-outline{transition:none}}"
+    },
+    {
+      "name": "Icon button",
+      "kind": "button",
+      "refersTo": "button-icon",
+      "description": "Reset the current settings.",
+      "html": "<button type=\"button\" class=\"ds-button-icon\" aria-label=\"Reset these settings\"><svg aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 11a9 9 0 1 1 2 7M3 4v7h7\"/></svg></button>",
+      "css": ".ds-button-icon{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:33px;padding:5px 12px;font:500 13px/1.45 \"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--text,#edf0f1);background:var(--surface,#282c30);border:1px solid transparent;border-radius:var(--radius,6px);cursor:pointer;white-space:nowrap;transition:background-color .12s ease-out,color .12s ease-out,border-color .12s ease-out;background:transparent;color:var(--muted,#a0a8af);width:32px;min-height:32px;padding:5px} .ds-button-icon:enabled:hover{background:var(--hover,#32373c);color:var(--text,#edf0f1)} .ds-button-icon:enabled:active{background:var(--edge,#43494f)} .ds-button-icon:focus-visible{outline:2px solid var(--accent,#c3f36a);outline-offset:2px} .ds-button-icon:disabled{color:var(--disabled,#838b92);cursor:default}  @media(prefers-reduced-motion:reduce){.ds-button-icon{transition:none}}"
+    },
+    {
+      "name": "Quiet button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Open shortcut help from the workflow rail.",
+      "html": "<button type=\"button\" class=\"ds-button-quiet\"><svg aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"2\" y=\"5\" width=\"20\" height=\"14\" rx=\"2\"/><path d=\"M5.5 9h.1m3 0h.1m3.1 0h.1m3.1 0h.1m3 0h.1M5.5 12h.1m3 0h.1m3.1 0h.1m3.1 0h.1m3 0h.1M8 15h8\"/></svg>Shortcuts<kbd>?</kbd></button>",
+      "css": ".ds-button-quiet{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:33px;padding:5px 12px;font:500 13px/1.45 \"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--text,#edf0f1);background:var(--surface,#282c30);border:1px solid transparent;border-radius:var(--radius,6px);cursor:pointer;white-space:nowrap;transition:background-color .12s ease-out,color .12s ease-out,border-color .12s ease-out;background:transparent;color:var(--muted,#a0a8af);padding:7px 10px;justify-content:start;width:190px} .ds-button-quiet:enabled:hover{background:var(--hover,#32373c);color:var(--text,#edf0f1)} .ds-button-quiet:enabled:active{background:var(--edge,#43494f)} .ds-button-quiet:focus-visible{outline:2px solid var(--accent,#c3f36a);outline-offset:2px} .ds-button-quiet:disabled{color:var(--disabled,#838b92);cursor:default} .ds-button-quiet kbd{margin-left:auto;border:1px solid var(--edge,#43494f);padding:1px 5px;border-radius:4px;font:400 12px/1.25 \"Segoe UI\",system-ui,sans-serif} @media(prefers-reduced-motion:reduce){.ds-button-quiet{transition:none}}"
+    },
+    {
+      "name": "Text button",
+      "kind": "button",
+      "refersTo": "button-link",
+      "description": "Enter a path manually.",
+      "html": "<button type=\"button\" class=\"ds-button-link\">Enter a folder path</button>",
+      "css": ".ds-button-link{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:33px;padding:5px 12px;font:500 13px/1.45 \"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--text,#edf0f1);background:var(--surface,#282c30);border:1px solid transparent;border-radius:var(--radius,6px);cursor:pointer;white-space:nowrap;transition:background-color .12s ease-out,color .12s ease-out,border-color .12s ease-out;background:transparent;color:var(--muted,#a0a8af);font-size:12px;font-weight:400;text-decoration:underline;text-underline-offset:3px;text-decoration-color:#555d62} .ds-button-link:enabled:hover{background:transparent;color:var(--text,#edf0f1)} .ds-button-link:enabled:active{background:transparent;color:var(--text,#edf0f1)} .ds-button-link:focus-visible{outline:2px solid var(--accent,#c3f36a);outline-offset:2px} .ds-button-link:disabled{color:var(--disabled,#838b92);cursor:default}  @media(prefers-reduced-motion:reduce){.ds-button-link{transition:none}}"
+    },
+    {
+      "name": "Inspector field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Choose a lens projection.",
+      "html": "<label class=\"ds-label\">Lens projection<select class=\"ds-field\"><option>Circular fisheye</option><option>Full-frame fisheye</option><option>Rectilinear</option></select></label>",
+      "css": ".ds-field{box-sizing:border-box;color-scheme:dark;font:400 13px/1.45 \"Segoe UI\",system-ui,sans-serif;min-height:34px;width:100%;color:var(--text,#edf0f1);background:var(--field,#15181a);padding:6px 9px;border:1px solid #3a4045;border-radius:5px;cursor:pointer;} .ds-field:enabled:hover{border-color:#5a6268} .ds-field:enabled:active{border-color:#5a6268} .ds-field:focus-visible{outline:2px solid var(--accent,#c3f36a);outline-offset:2px} .ds-field:disabled{color:var(--disabled,#838b92);cursor:default} .ds-label{display:flex;flex-direction:column;gap:6px;color:var(--secondary,#c6cace);font:400 12.5px/1.45 \"Segoe UI\",system-ui,sans-serif}.ds-field:disabled{opacity:.6} @media(prefers-reduced-motion:reduce){.ds-field{transition:none}}"
+    },
+    {
+      "name": "Current workflow step",
+      "kind": "nav",
+      "refersTo": "step-current",
+      "description": "Indicate the next operation independently of the canvas view.",
+      "html": "<button type=\"button\" class=\"ds-step-current\" aria-current=\"step\"><svg aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M12 2v5m0 10v5M2 12h5m10 0h5\"/><circle cx=\"12\" cy=\"12\" r=\"2.3\"/></svg>Align images<span>03</span></button>",
+      "css": ".ds-step-current{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:33px;padding:5px 12px;font:500 13px/1.45 \"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--text,#edf0f1);background:var(--surface,#282c30);border:1px solid transparent;border-radius:var(--radius,6px);cursor:pointer;white-space:nowrap;transition:background-color .12s ease-out,color .12s ease-out,border-color .12s ease-out;background:var(--active,#2b3727);color:var(--accent,#c3f36a);gap:11px;width:190px;height:43px;justify-content:start;padding:0 11px;border-radius:7px;font-weight:600;font-size:13.5px} .ds-step-current:enabled:hover{background:#34452b} .ds-step-current:enabled:active{background:#34452b} .ds-step-current:focus-visible{outline:2px solid var(--accent,#c3f36a);outline-offset:2px} .ds-step-current:disabled{color:var(--disabled,#838b92);cursor:default} .ds-step-current span{margin-left:auto;font-size:11px;font-weight:500;letter-spacing:.03em}.ds-step-current svg{width:18px;height:18px} @media(prefers-reduced-motion:reduce){.ds-step-current{transition:none}}"
+    },
+    {
+      "name": "Selected pair",
+      "kind": "chip",
+      "refersTo": "pair-selected",
+      "description": "Show the two frame numbers and inlier count.",
+      "html": "<button type=\"button\" class=\"ds-pair-selected\" aria-pressed=\"true\" title=\"verified &#183; 80 inliers\">1&#8211;2<small>80</small></button>",
+      "css": ".ds-pair-selected{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:33px;padding:5px 12px;font:500 13px/1.45 \"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--text,#edf0f1);background:var(--surface,#282c30);border:1px solid transparent;border-radius:var(--radius,6px);cursor:pointer;white-space:nowrap;transition:background-color .12s ease-out,color .12s ease-out,border-color .12s ease-out;background:var(--active,#2b3727);color:var(--accent,#c3f36a);gap:5px;padding:5px;min-width:74px;font-size:12px;border-color:#7b9947} .ds-pair-selected:enabled:hover{background:var(--hover,#32373c);color:var(--text,#edf0f1)} .ds-pair-selected:enabled:active{background:var(--edge,#43494f)} .ds-pair-selected:focus-visible{outline:2px solid var(--accent,#c3f36a);outline-offset:2px} .ds-pair-selected:disabled{color:var(--disabled,#838b92);cursor:default} .ds-pair-selected small{font:400 11px/1.45 \"Segoe UI\",system-ui,sans-serif;color:var(--muted,#a0a8af)} @media(prefers-reduced-motion:reduce){.ds-pair-selected{transition:none}}"
+    },
+    {
+      "name": "Selected source",
+      "kind": "card",
+      "refersTo": "source-card",
+      "description": "Show the frame index and filename beneath a fitted image area.",
+      "html": "<button type=\"button\" class=\"ds-source-card\" aria-pressed=\"true\" aria-label=\"Frame 1, img_00.png\"><span class=\"ds-number\">1</span><span class=\"ds-caption\">img_00.png<small>Ring</small></span></button>",
+      "css": ".ds-source-card{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:33px;padding:5px 12px;font:500 13px/1.45 \"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--text,#edf0f1);background:var(--surface,#282c30);border:1px solid transparent;border-radius:var(--radius,6px);cursor:pointer;white-space:nowrap;transition:background-color .12s ease-out,color .12s ease-out,border-color .12s ease-out;position:relative;width:190px;height:148px;overflow:hidden;padding:0;background:#0c0e0f;border-color:var(--accent,#c3f36a);align-items:end} .ds-source-card:enabled:hover{background:#1b1d20} .ds-source-card:enabled:active{background:#1b1d20} .ds-source-card:focus-visible{outline:2px solid var(--accent,#c3f36a);outline-offset:2px} .ds-source-card:disabled{color:var(--disabled,#838b92);cursor:default} .ds-number{position:absolute;top:6px;left:6px;min-width:22px;line-height:22px;background:var(--accent,#c3f36a);color:var(--ink,#18210d);font-size:12px;font-weight:600;border-radius:4px}.ds-caption{display:flex;align-items:center;width:100%;padding:7px 10px;font-size:12px;background:var(--active,#2b3727);color:var(--accent,#c3f36a);}.ds-caption small{margin-left:auto;color:var(--muted,#a0a8af);font-size:11px} @media(prefers-reduced-motion:reduce){.ds-source-card{transition:none}}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The dim editing room",
+    "overview": "A neutral surround lets photographers judge the same scene as individual frames, overlapping pairs and a finished panorama. The photograph stays in the center while the inspector changes with the view.\n\nThe workflow shows what to do next. The canvas shows what the photographer is inspecting. After alignment, for example, Stitch image can be the current step while Alignment still shows the selected pair.",
+    "keyCharacteristics": [
+      "One canvas with three views.",
+      "Numbered frames shared across the contact sheet, filmstrip and editors.",
+      "Compact controls with visible selection, focus and processing status."
+    ],
+    "rules": [
+      {
+        "name": "The Pair Rule",
+        "body": "In Alignment, the pair title, pressed pair button and both highlighted filmstrip numbers must identify the same two frames.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do preserve the frame numbers when switching between Points, Match lines and Warped blend.",
+      "Do keep Save project (Ctrl+S) and Export image (Ctrl+E) separate."
+    ],
+    "donts": [
+      "Don't include seam lines, point labels or viewer transforms in the exported image.",
+      "Don't use color alone to explain a rejected pair. Show its status and a next step."
+    ]
+  }
+}

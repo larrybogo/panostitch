@@ -61,7 +61,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     import json
-    with open(args.project) as handle:
+    with open(args.project, encoding="utf-8") as handle:
         project = json.load(handle)
     cfg = _build_config(project.get("settings", {}), Path("/tmp/panostitch-sweep"))
     with open(args.cache, "rb") as handle:

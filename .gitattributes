@@ -3,3 +3,5 @@
 *.jpg binary
 *.jpeg binary
 *.png binary
+*.deb binary
+*.pdf binary

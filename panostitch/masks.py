@@ -16,6 +16,8 @@ from typing import Dict, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from .image_io import imread
+
 
 def rasterize(polygons: Sequence[np.ndarray],
               size: Tuple[int, int]) -> np.ndarray:
@@ -79,7 +81,7 @@ def load_mask_files(directory, sizes=None) -> Dict[int, np.ndarray]:
             continue
         if sizes is not None and (index < 0 or index >= len(sizes)):
             continue
-        painted = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        painted = imread(path, cv2.IMREAD_GRAYSCALE)
         if painted is None:
             continue
         # The brush saves anti-aliased edges: a stroke is white in the middle

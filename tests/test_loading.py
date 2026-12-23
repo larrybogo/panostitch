@@ -52,3 +52,14 @@ def test_a_folder_with_nothing_readable_says_so(tmp_path):
     with pytest.raises(ValueError, match="could be read"):
         _load_images_with_progress(
             str(tmp_path), {}, threading.Lock(), skipped=[])
+
+
+def test_confirmed_frame_list_excludes_new_exports_and_catches_missing_sources(tmp_path):
+    for name in ("first.jpg", "second.jpg", "exported panorama.png"):
+        _write_frame(tmp_path / name)
+    order = ["second.jpg", "first.jpg"]
+    files, _ = _load_images_with_progress(str(tmp_path), {}, threading.Lock(), image_order=order)
+    assert [file.name for file in files] == order
+    (tmp_path / "first.jpg").unlink()
+    with pytest.raises(ValueError, match="first.jpg"):
+        _load_images_with_progress(str(tmp_path), {}, threading.Lock(), image_order=order)

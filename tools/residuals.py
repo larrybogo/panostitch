@@ -16,7 +16,6 @@ import os
 import sys
 from pathlib import Path
 
-import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,33 +27,31 @@ from panostitch.bundle_adjust import (  # noqa: E402
 from panostitch.camera import initialize_cameras  # noqa: E402
 from panostitch.detector import detect_features  # noqa: E402
 from panostitch.gui import _build_config  # noqa: E402
+from panostitch.image_io import imread  # noqa: E402
+from panostitch.services.frames import _ordered_image_files  # noqa: E402
 from panostitch.match_graph import build_topology  # noqa: E402
 from panostitch.matcher import candidate_pairs, match_all_pairs  # noqa: E402
-
-# Angular residual to pixels: the capture's focal length in pixels.
-PIXELS_PER_RADIAN = 2380.6
-
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", default="")
-    parser.add_argument("--top", type=int, default=8)
+    parser.add_argument("--top", type=int, default=0, help="Show the N worst pairs (default: all)")
     parser.add_argument("--megapix", type=float, default=1.5)
     args = parser.parse_args()
 
-    folder = os.environ.get("PANOSTITCH_SAMPLE", "")
+    project = json.loads(Path(args.project).read_text(encoding="utf-8")) if args.project else {}
+    folder = os.environ.get("PANOSTITCH_SAMPLE") or project.get("image_folder")
     if not folder:
-        print("set PANOSTITCH_SAMPLE to the folder of frames", file=sys.stderr)
+        print("set PANOSTITCH_SAMPLE or choose a project with --project", file=sys.stderr)
         return 2
-    files = sorted(Path(folder).glob("*.jpg"))
+    files = _ordered_image_files(folder, project.get("image_order"), set(project.get("excluded_images") or []))
     if not files:
-        print("no .jpg frames in", folder, file=sys.stderr)
+        print("no frames in", folder, file=sys.stderr)
         return 2
-    settings = {}
-    if args.project:
-        project = json.loads(Path(args.project).read_text())
-        settings = project.get("settings", {})
-    images = [cv2.imread(str(path)) for path in files]
+    settings = project.get("settings", {})
+    images = [imread(path) for path in files]
+    if any(image is None for image in images):
+        raise SystemExit("Could not read every source frame.")
 
     cfg = _build_config(settings, ROOT / ".cache" / "residuals")
     cfg.save_diagnostics = False
@@ -76,7 +73,7 @@ def main() -> int:
     for observation in observations:
         residual = _fisheye_residuals([cameras[key] for key in order], [observation],
                                       slot, weighted=False)
-        pixels = np.linalg.norm(residual.reshape(-1, 3), axis=1) * PIXELS_PER_RADIAN
+        pixels = np.linalg.norm(residual.reshape(-1, 3), axis=1) * cameras[observation.target].focal
         key = (min(observation.source, observation.target),
                max(observation.source, observation.target))
         per_pair.setdefault(key, []).append(pixels)
@@ -90,7 +87,7 @@ def main() -> int:
         flat = np.concatenate(values)
         rows.append((a + 1, b + 1, len(flat), float(np.median(flat)),
                      float(np.percentile(flat, 90)), float(flat.max())))
-    for row in sorted(rows, key=lambda r: -r[3]):
+    for row in sorted(rows, key=lambda r: -r[3])[:max(0, args.top) or None]:
         if row[0] >= 10 or row[1] >= 10:
             marker = "  <- patch (not solved, fills holes only)"
         elif row[0] > 6 or row[1] > 6:

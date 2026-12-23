@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import argparse
-import glob
 import os
 import sys
+from pathlib import Path
 from typing import List
 
-import cv2
 import numpy as np
 
 from .config import StitchConfig
+from .image_io import imread
+from .services.storage import write_image
 from .stitcher import PanoStitcher
 from .synthetic import SCENARIOS, generate
 
@@ -17,15 +18,16 @@ IMG_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp")
 
 
 def load_images(path: str) -> List[np.ndarray]:
-    files = sorted(
-        f for f in glob.glob(os.path.join(path, "*"))
-        if f.lower().endswith(IMG_EXTS)
-    )
+    root = Path(path).expanduser()
+    if not root.is_dir():
+        sys.exit(f"image directory not found: {path!r}")
+    files = sorted((f for f in root.iterdir() if f.is_file() and not f.name.startswith(".")
+                    and f.suffix.lower() in IMG_EXTS), key=lambda f: f.name)
     if not files:
         sys.exit(f"no images found in {path!r}")
     imgs = []
     for f in files:
-        im = cv2.imread(f, cv2.IMREAD_COLOR)
+        im = imread(f)
         if im is None:
             sys.exit(f"failed to read {f!r}")
         imgs.append(im)
@@ -89,7 +91,7 @@ def main(argv=None) -> None:
     b.add_argument("--out", default="benchmark_out")
     _add_stitch_flags(b)
 
-    ui = sub.add_parser("gui", help="start the local visual test bench")
+    ui = sub.add_parser("gui", help="open the local panorama workspace in a browser")
     ui.add_argument("--host", default="127.0.0.1")
     ui.add_argument("--port", type=int, default=8765)
     ui.add_argument("--path", default="")
@@ -113,10 +115,16 @@ def main(argv=None) -> None:
         return
 
     if args.cmd == "stitch":
+        target = Path(args.out).expanduser()
+        if target.exists() and target.parent.resolve() == Path(args.input).expanduser().resolve():
+            ap.error("Choose an output outside the source images or use a new filename.")
         images = load_images(args.input)
-        cfg = _config_from(args, os.path.splitext(args.out)[0] + "_diag")
+        cfg = _config_from(args, os.path.splitext(str(target))[0] + "_diag")
         result = PanoStitcher(cfg).stitch(images)
-        cv2.imwrite(args.out, result.panorama)
+        try:
+            write_image(target, result.panorama)
+        except OSError as error:
+            sys.exit(f"could not save {target}: {error}")
         r = result.ba_report
         print(f"\nkept {len(result.topology.kept)} images, "
               f"rejected {result.topology.rejected or 'none'}")

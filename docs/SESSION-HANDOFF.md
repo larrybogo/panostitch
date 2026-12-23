@@ -1,5 +1,9 @@
 # Session handoff — Panostitch
 
+> Historical record. For the 1.0.100.21 test build, start with the
+> [README](../README.md), [installation guide](INSTALL.md) and
+> [verification results](VERIFICATION.md).
+
 **Written:** 13 November 2026, after the long-running session died on a transport
 error at turn 271.
 **Purpose:** a new session can start here and know everything that matters,

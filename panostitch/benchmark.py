@@ -10,6 +10,7 @@ import numpy as np
 
 from .config import StitchConfig
 from .geometry import angular_distance_deg, project_to_so3
+from .image_io import imwrite
 from .match_graph import PanoramaTopology, edge_homography
 from .metrics import image_gradient_level, seam_visibility, ssim
 from .project import scaled_camera, uv_from_rays, warp_image
@@ -196,7 +197,7 @@ def run_benchmark(input_dir: str, out_dir: str, cfg: StitchConfig) -> None:
     t0 = time.perf_counter()
     result = PanoStitcher(cfg_run).stitch(images)
     t_ours = time.perf_counter() - t0
-    cv2.imwrite(os.path.join(out_dir, "pano_ours.png"), result.panorama)
+    imwrite(os.path.join(out_dir, "pano_ours.png"), result.panorama)
     cons_mean, cons_rms = _pano_consistency(result, cfg_run.surface)
     seam_ours = seam_visibility(result.panorama, result.label_map)
     grad_ours = image_gradient_level(result.panorama, result.label_map)
@@ -207,7 +208,7 @@ def run_benchmark(input_dir: str, out_dir: str, cfg: StitchConfig) -> None:
     t_chain = time.perf_counter() - t0
     chain_ok = chain is not None and not chain["failed"]
     if chain_ok:
-        cv2.imwrite(os.path.join(out_dir, "pano_chain.png"), chain["pano"])
+        imwrite(os.path.join(out_dir, "pano_chain.png"), chain["pano"])
         seam_chain = seam_visibility(chain["pano"], chain["label"])
         grad_chain = image_gradient_level(chain["pano"], chain["label"])
     else:
@@ -219,7 +220,7 @@ def run_benchmark(input_dir: str, out_dir: str, cfg: StitchConfig) -> None:
     t_cv = time.perf_counter() - t0
     cv_ok = status == cv2.Stitcher_OK
     if cv_ok:
-        cv2.imwrite(os.path.join(out_dir, "pano_cv2.png"), cv_pano)
+        imwrite(os.path.join(out_dir, "pano_cv2.png"), cv_pano)
 
     gt = score_against_gt(result, os.path.join(input_dir, "ground_truth.json"))
     r = result.ba_report

@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from .geometry import exp_so3
+from .image_io import imwrite
 
 
 def make_texture(width: int = 4096, seed: int = 7) -> np.ndarray:
@@ -152,7 +153,8 @@ def generate(scenario: str, out_dir: str, seed: int = 11) -> List[str]:
         gain, bias, gamma = _photo_params(scenario, k, rng)
         img = _photometric(img, gain, bias, gamma, noise_sigma=1.5, rng=rng)
         p = os.path.join(out_dir, f"img_{k:02d}.png")
-        cv2.imwrite(p, img)
+        if not imwrite(p, img):
+            raise OSError(f"Could not write synthetic view {p}")
         paths.append(p)
         gt["images"].append(dict(
             file=os.path.basename(p),

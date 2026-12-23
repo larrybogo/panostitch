@@ -1,10 +1,4 @@
-"""Panostitch's own desktop window.
-
-The existing local server and web interface remain the source of truth; this
-module only gives the same interface a native Qt window instead of a browser
-tab.  The browser command (``panostitch gui`` and the default desktop entry)
-is deliberately left untouched while the window is being tested.
-"""
+"""Host the same local photography workspace in Qt WebEngine."""
 from __future__ import annotations
 
 import sys
@@ -16,8 +10,9 @@ from . import __version__
 
 def _icon_path() -> str:
     candidates = [
-        Path("/usr/share/icons/hicolor/512x512/apps/panostitch.png"),
         Path(__file__).resolve().parent.parent / "assets" / "panostitch.png",
+        Path("/usr/share/icons/hicolor/512x512/apps/panostitch.png"),
+        Path(__file__).resolve().parent / "web" / "mark.svg",
     ]
     for candidate in candidates:
         if candidate.is_file():
@@ -28,7 +23,7 @@ def _icon_path() -> str:
 def main(host: str = "127.0.0.1", port: int = 8765, initial_path: str = "",
          allow_multiple: bool = False) -> None:
     try:
-        from PyQt6.QtCore import QUrl
+        from PyQt6.QtCore import Qt, QUrl
         from PyQt6.QtGui import QIcon
         from PyQt6.QtWidgets import QApplication, QMainWindow
         from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -37,6 +32,7 @@ def main(host: str = "127.0.0.1", port: int = 8765, initial_path: str = "",
             "Panostitch's desktop window needs the Qt6 WebEngine Python "
             "bindings.  Install them with:\n"
             "  sudo apt install python3-pyqt6 python3-pyqt6.qtwebengine\n"
+            "In a Python virtual environment: python -m pip install PyQt6-WebEngine\n"
             "The browser interface is still available with: panostitch gui")
 
     from . import gui
@@ -44,6 +40,13 @@ def main(host: str = "127.0.0.1", port: int = 8765, initial_path: str = "",
     app = QApplication(sys.argv)
     app.setApplicationName("Panostitch")
     app.setApplicationVersion(__version__)
+
+    def fit_screen(window, width, height):
+        screen = window.screen() or app.primaryScreen()
+        if screen:
+            area = screen.availableGeometry()
+            width, height = min(width, area.width()), min(height, max(1, area.height() - 50))
+        window.resize(width, height)
 
     # A window.open() from the interface (the Control Points editor, for
     # example) opens a second Panostitch window rather than failing.  The
@@ -58,12 +61,16 @@ def main(host: str = "127.0.0.1", port: int = 8765, initial_path: str = "",
         def createWindow(self, _window_type):
             child = View()
             self._children.append(child)
+            # Closing an editor otherwise just hides it, retaining the full
+            # resolution source images and its session message listener.
+            child.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            child.destroyed.connect(lambda: self._children.remove(child))
             # The Control Points editor closes itself with window.close().
             # Qt does not close a child QWebEngineView automatically; without
             # this the "Back to main menu" button did nothing.
             child.page().windowCloseRequested.connect(child.close)
-            child.setWindowTitle("Panostitch")
-            child.resize(1280, 860)
+            child.setWindowTitle("Control points — Panostitch")
+            fit_screen(child, 1280, 860)
             child.show()
             return child
 
@@ -75,7 +82,7 @@ def main(host: str = "127.0.0.1", port: int = 8765, initial_path: str = "",
         window.setWindowIcon(QIcon(icon))
     view = View(window)
     window.setCentralWidget(view)
-    window.resize(1440, 900)
+    fit_screen(window, 1440, 900)
 
     # Start the existing server in a thread and learn which URL it chose.
     found = threading.Event()

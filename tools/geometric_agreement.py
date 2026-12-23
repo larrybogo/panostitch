@@ -19,10 +19,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.compare_reference import equirect_crop_to_equirect
+from tools.compare_reference import crop_offsets, equirect_crop_to_equirect
+from panostitch.image_io import imread
 
 
-def shifts(a: np.ndarray, b: np.ndarray, tiles=(8, 4)) -> np.ndarray:
+def shifts(a: np.ndarray, b: np.ndarray, tiles=(8, 4), *, positions=None) -> np.ndarray:
     """Phase-correlate matching tiles and return (dx, dy, weight) rows."""
     h, w = a.shape
     tw, th = w // tiles[0], h // tiles[1]
@@ -37,6 +38,8 @@ def shifts(a: np.ndarray, b: np.ndarray, tiles=(8, 4)) -> np.ndarray:
             (dx, dy), response = cv2.phaseCorrelate(
                 pa.astype(np.float32), pb.astype(np.float32), window)
             rows.append((dx, dy, response))
+            if positions is not None:
+                positions.append((tx, ty))
     return np.asarray(rows) if rows else np.zeros((0, 3))
 
 
@@ -49,8 +52,8 @@ def main(argv=None) -> int:
                     help="width the residuals should be scaled to")
     args = ap.parse_args(argv)
 
-    ours = cv2.imread(args.ours)
-    ref = cv2.imread(args.reference)
+    ours = imread(args.ours)
+    ref = imread(args.reference)
     if ours is None or ref is None:
         raise SystemExit("could not read an image")
 
@@ -60,8 +63,7 @@ def main(argv=None) -> int:
     gray_ours = cv2.cvtColor(ours_small, cv2.COLOR_BGR2GRAY)
 
     best = None
-    for frac in np.arange(0.2, 0.81, 0.05):
-        y0 = frac * max(1.0, ref.shape[1] * 0.5 - ref.shape[0])
+    for frac, y0 in crop_offsets(ref):
         candidate = equirect_crop_to_equirect(ref, y0, w, h)
         gray = cv2.cvtColor(candidate, cv2.COLOR_BGR2GRAY).astype(np.float32)
         mask = (gray_ours > 4) & (gray > 4)
@@ -87,13 +89,14 @@ def main(argv=None) -> int:
     print(f"global yaw offset: {shift} px at {w}px "
           f"({360.0 * shift / w:.2f} deg)")
 
+    positions = []
     rows = shifts(cv2.cvtColor(rolled, cv2.COLOR_BGR2GRAY),
-                  gray_ours, tiles=(8, 4))
+                  gray_ours, tiles=(8, 4), positions=positions)
     if not len(rows):
         raise SystemExit("no correlatable tiles")
     dx, dy = rows[:, 0], rows[:, 1]
     weight = rows[:, 2]
-    good = weight > np.percentile(weight, 40)
+    good = weight >= np.percentile(weight, 40)
     residual = np.hypot(dx - np.median(dx[good]), dy - np.median(dy[good]))
     scale = (args.native_width / w) if args.native_width else 1.0
     print(f"tiles: {len(rows)} ({good.sum()} strong)")
@@ -103,11 +106,9 @@ def main(argv=None) -> int:
         print(f"                    {np.median(residual) * scale:.1f} px, "
               f"{np.percentile(residual, 90) * scale:.1f} px at "
               f"{int(args.native_width)}px width")
-    for i, (tx, ty) in enumerate(
-            [(x, y) for y in range(4) for x in range(8)]):
-        if i < len(rows):
-            print(f"  tile {tx},{ty}: dx={dx[i]:+6.2f} dy={dy[i]:+6.2f} "
-                  f"resp={weight[i]:.3f}")
+    for i, (tx, ty) in enumerate(positions):
+        print(f"  tile {tx},{ty}: dx={dx[i]:+6.2f} dy={dy[i]:+6.2f} "
+              f"resp={weight[i]:.3f}")
     return 0
 
 

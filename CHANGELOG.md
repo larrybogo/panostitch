@@ -1,5 +1,39 @@
 # Panostitch changelog
 
+## 1.0.100.22
+
+- **Desktop first.** The main Panostitch menu entry and the `panostitch` launcher now open the Qt desktop window. The browser remains available as **Panostitch (browser)** and with `panostitch gui`.
+- **The last completed panorama is always available.** The 360° view and **Open in 360 viewer** use the last completed stitch while edits are pending, instead of disabling until the next stitch. The panorama file is kept separately from the live preview; a restitch is still required before saving or exporting those edits.
+- **Control-point editor zoom.** The editor opens at 18% instead of fitting every frame down to a few percent. **Fit** and the zoom buttons remain; Ctrl + + / Ctrl + - zoom and Ctrl + 0 fits from the keyboard.
+- The studio interface from 1.0.100.21; the 1.0.100.20 release remains the rollback.
+
+## 1.0.100.21 · Local test build
+
+- The browser and Qt window share one workspace for inspecting sources,
+  alignment and the stitched panorama. The workflow, keyboard shortcuts and
+  contextual controls leave the photograph in view.
+- Save projects and export images separately. Incomplete renders, unapplied
+  manual points, provisional colour edits and stale masks block export.
+  Reordering keeps frame-specific paint, exposure and correspondences attached
+  to their photographs. Projects still use version 2 and can open version 1.
+- Correct the position of markers and warped overlays in reduced pair
+  previews. Add undo to the mask and point editors. Retain applied patches
+  across re-stitching, recover interrupted drafts and preserve the previous
+  render on cancellation. Open the 360° viewer on photographed content when
+  a partial panorama starts outside the default view.
+- **Processing fix:** the calibrated pole-offset correction now runs only
+  with a circular fisheye camera. Rectilinear handheld and near-360° tests
+  previously crashed during rendering. The circular fisheye calibration,
+  matching, bundle adjustment, seam selection and blending defaults are unchanged.
+- Support Windows paths containing non-ASCII characters. Keep browser assets
+  in the installed Python package. The Linux source launcher lets the local
+  server choose a free port without stopping other applications. Allow more
+  simultaneous connections while a workspace loads.
+- Correct a one-pixel resampling error in the standalone panorama comparison
+  tools. Identical full panoramas now report zero displacement.
+- For an isolated Linux trial, installation and rollback, see
+  [docs/INSTALL.md](docs/INSTALL.md).
+
 ## 1.0.100.20
 
 - **Desktop window.** `panostitch desktop` opens the same interface in its own
@@ -28,4 +62,10 @@
 - Stitch timer per stitch, per-image exposure re-blending, Cancel at the next
   image/seam/blend slice, and the accumulated fast-exposure work.
 
-Earlier release notes are in the README's release table.
+## Earlier packages
+
+The supplied archive retains the build history in `dist/`, including the
+photographer's chosen 1.0.81 build 2 baseline. Builds 1.0.87–1.0.95 refined
+floor coverage, masking, patch persistence and stitch map labels. The 1.0.97
+and 1.0.98 releases added reset and cancellation improvements. The previous
+release for this trial is **1.0.100.20**.

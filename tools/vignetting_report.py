@@ -29,6 +29,8 @@ from panostitch.bundle_adjust import bundle_adjust                      # noqa: 
 from panostitch.camera import initialize_cameras                       # noqa: E402
 from panostitch.fisheye import crop_radius                             # noqa: E402
 from panostitch.gui import _build_config                               # noqa: E402
+from panostitch.image_io import imread                                # noqa: E402
+from panostitch.services.frames import _ordered_image_files            # noqa: E402
 from panostitch.match_graph import build_topology                      # noqa: E402
 
 
@@ -40,12 +42,13 @@ def main(argv=None) -> int:
                     help="half-size of the intensity sampling patch")
     args = ap.parse_args(argv)
 
-    with open(args.project) as handle:
+    with open(args.project, encoding="utf-8") as handle:
         project = json.load(handle)
     cfg = _build_config(project.get("settings", {}), Path("/tmp/panostitch-vig"))
     folder = Path(project["image_folder"])
-    names = project["image_order"]
-    images = [cv2.imread(str(folder / name), cv2.IMREAD_GRAYSCALE) for name in names]
+    names = [p.name for p in _ordered_image_files(str(folder), project.get("image_order"),
+                                                 set(project.get("excluded_images") or []))]
+    images = [imread(folder / name, cv2.IMREAD_GRAYSCALE) for name in names]
     if any(image is None for image in images):
         raise SystemExit("could not read every source image")
 

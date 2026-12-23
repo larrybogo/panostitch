@@ -13,9 +13,16 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
+from pathlib import Path
 
 import cv2
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from panostitch.image_io import imread  # noqa: E402
+from panostitch.services.storage import write_image  # noqa: E402
 
 
 def cylindrical_to_equirect(ref: np.ndarray, f_c: float, cy: float,
@@ -38,20 +45,24 @@ def cylindrical_to_equirect(ref: np.ndarray, f_c: float, cy: float,
 def equirect_crop_to_equirect(ref: np.ndarray, y0: float,
                               out_w: int, out_h: int) -> np.ndarray:
     """Sample a vertically cropped equirectangular panorama onto a full grid."""
-    width = ref.shape[1]
-    full_h = width * 0.5
-    lon = (np.arange(out_w, dtype=np.float32) / out_w) * (2 * np.pi) - np.pi
-    lat = (0.5 - np.arange(out_h, dtype=np.float32) / out_h) * np.pi
-    lon_grid, lat_grid = np.meshgrid(lon, lat)
-    x = (lon_grid + np.pi) / (2 * np.pi) * (width - 1)
-    y = (0.5 - lat_grid / np.pi) * (full_h - 1) - y0
-    inside = ((x >= 0) & (x < width - 1)
-              & (y >= 0) & (y < ref.shape[0] - 1))
-    x = np.clip(x, 0, width - 1).astype(np.float32)
-    y = np.clip(y, 0, ref.shape[0] - 1).astype(np.float32)
-    out = cv2.remap(ref, x, y, cv2.INTER_AREA, borderMode=cv2.BORDER_REPLICATE)
-    out[~inside] = 0
+    # Full panoramas must use the same pixel centres and area filter as
+    # the comparison image. The old grid shrank both axes by one pixel.
+    full_h = ref.shape[1] // 2
+    if ref.shape[0] >= full_h and not y0:
+        return cv2.resize(ref, (out_w, out_h), interpolation=cv2.INTER_AREA)
+    x = (np.arange(out_w, dtype=np.float32) + 0.5) * (ref.shape[1] / out_w) - 0.5
+    y = (np.arange(out_h, dtype=np.float32) + 0.5) * (full_h / out_h) - 0.5 - y0
+    grid_x, grid_y = np.meshgrid(x, y)
+    out = cv2.remap(ref, grid_x, grid_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    out[(y < -0.5) | (y >= ref.shape[0] - 0.5)] = 0
     return out
+
+
+def crop_offsets(ref: np.ndarray):
+    """Search only real vertical crop positions, including both poles."""
+    missing = max(0, ref.shape[1] // 2 - ref.shape[0])
+    for fraction in np.linspace(0, 1, 21) if missing else (0.0,):
+        yield fraction, fraction * missing
 
 
 def masked_ssim(a: np.ndarray, b: np.ndarray) -> float:
@@ -80,8 +91,8 @@ def main(argv=None) -> int:
                     help="working width for the search")
     args = ap.parse_args(argv)
 
-    ours_full = cv2.imread(args.ours)
-    ref = cv2.imread(args.reference)
+    ours_full = imread(args.ours)
+    ref = imread(args.reference)
     if ours_full is None or ref is None:
         raise SystemExit("could not read one of the panoramas")
     print(f"ours      {ours_full.shape}  {args.ours}")
@@ -105,23 +116,16 @@ def main(argv=None) -> int:
         b = gray[both] - gray[both].mean()
         return float((a * b).sum() / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
 
-    candidates = []
-    # model 1: reference is a vertical crop of a full equirectangular sphere
-    full_h = ref.shape[1] * 0.5
-    for frac in np.arange(0.0, 1.001, 0.05):
-        y0 = frac * max(1.0, full_h - ref.shape[0])
-        candidates.append((f"equirect crop y0={frac:.2f}", 
-                           equirect_crop_to_equirect(ref, y0, out_w, out_h), None))
-    # model 2: reference is cylindrical
-    for f_scale in (0.95, 0.975, 1.0, 1.025, 1.05):
-        f_c = base_f * f_scale
-        for dy in (-0.15, -0.05, 0.0, 0.05, 0.15):
-            cy = ref.shape[0] * 0.5 + dy * ref.shape[0]
-            candidates.append((f"cylindrical f_scale={f_scale:.3f} dy={dy:+.2f}",
-                               cylindrical_to_equirect(ref, f_c, cy, out_w, out_h), None))
+    def candidates():
+        for frac, y0 in crop_offsets(ref):
+            yield f"equirect crop y0={frac:.2f}", equirect_crop_to_equirect(ref, y0, out_w, out_h)
+        for f_scale in (0.95, 0.975, 1.0, 1.025, 1.05):
+            for dy in (-0.15, -0.05, 0.0, 0.05, 0.15):
+                cy = ref.shape[0] * (0.5 + dy)
+                yield (f"cylindrical f_scale={f_scale:.3f} dy={dy:+.2f}",
+                       cylindrical_to_equirect(ref, base_f * f_scale, cy, out_w, out_h))
 
-    best = max(((score_of(c), name, c) for name, c, _ in candidates),
-               key=lambda item: item[0])
+    best = max(((score_of(c), name, c) for name, c in candidates()), key=lambda item: item[0])
     score, name, candidate = best
     print(f"\nbest fit  : {name}  corr={score:.3f}")
 
@@ -150,14 +154,14 @@ def main(argv=None) -> int:
               f"(of 255)")
 
     os.makedirs(args.out, exist_ok=True)
-    cv2.imwrite(os.path.join(args.out, "reference_equirect.jpg"), candidate_shift)
+    write_image(Path(args.out) / "reference_equirect.jpg", candidate_shift)
     stack = np.vstack([ours, candidate_shift])
-    cv2.imwrite(os.path.join(args.out, "stacked.jpg"), stack,
+    write_image(Path(args.out) / "stacked.jpg", stack,
                 [cv2.IMWRITE_JPEG_QUALITY, 88])
-    heat = cv2.applyColorMap(np.clip(diff * 3, 0, 255).astype(np.uint8),
+    heat = cv2.applyColorMap(cv2.convertScaleAbs(diff, alpha=3),
                              cv2.COLORMAP_INFERNO)
     heat[~both] = 0
-    cv2.imwrite(os.path.join(args.out, "diff_heatmap.jpg"), heat,
+    write_image(Path(args.out) / "diff_heatmap.jpg", heat,
                 [cv2.IMWRITE_JPEG_QUALITY, 90])
     print(f"wrote      : {args.out}/stacked.jpg, diff_heatmap.jpg")
     return 0

@@ -17,6 +17,7 @@ import numpy as np
 from .bundle_adjust import BAReport, bundle_adjust
 from .camera import Camera, initialize_cameras
 from .config import StitchConfig
+from .image_io import imwrite
 from .detector import ImageFeatures, detect_features
 from .diagnostics import (StageTimer, save_band_images, save_camera_layout,
                           save_error_histogram, save_inlier_matches,
@@ -476,7 +477,7 @@ def dump_warp_masks(cfg, warps) -> None:
     try:
         os.makedirs(cfg.diag_dir, exist_ok=True)
         for warped in warps:
-            cv2.imwrite(
+            imwrite(
                 os.path.join(cfg.diag_dir, f"warp_{warped.index + 1:02d}.png"),
                 (warped.mask > 0).astype(np.uint8) * 255)
             with open(os.path.join(cfg.diag_dir,
@@ -774,10 +775,13 @@ class PanoStitcher:
         # rotated.  Measure how far each is out in panorama space, so the
         # warp can put it where its neighbours expect it.
         patch_start = 9 if cfg.capture_layout == "ring6_zenith_nadir" else len(cameras)
+        # Only calibrated fisheye cameras have the lens centre and crop used
+        # by estimate_offsets. A seventh pinhole view is a regular frame.
         pole_offsets = estimate_offsets(
             cameras, topo, scale_full, cfg.surface,
             theta_c.get(topo.reference, 0.0),
-            [index for index in cameras if index >= 6])
+            [index for index in cameras if index >= 6]
+        ) if cfg.lens_model == "circular_fisheye" else {}
         patch_corrections = (
             estimate_patch_corrections(
                 cameras, topo, scale_full, cfg.surface, theta_c, patch_start,
@@ -1623,10 +1627,8 @@ class PanoStitcher:
                             owner[gy:gy + hh, gx:gx + ww],
                             tile * (warped.index + 1))
                         valid = (warped.mask > 0).astype(np.uint8) * 255
-                        cv2.imwrite(str(Path(cfg.diag_dir) /
-                                        f"warp_{warped.index + 1:02d}.png"), valid)
-                    cv2.imwrite(str(Path(cfg.diag_dir) / "ownership.png"),
-                                palette[owner])
+                        imwrite(Path(cfg.diag_dir) / f"warp_{warped.index + 1:02d}.png", valid)
+                    imwrite(Path(cfg.diag_dir) / "ownership.png", palette[owner])
                 except Exception as exc:
                     print("diag dump failed:", type(exc).__name__, exc)
             blend_warps = comp_warps

@@ -24,23 +24,35 @@ mkdir -p "$PKG/DEBIAN" \
          "$PKG/usr/share/doc/$NAME"
 
 
-cp -r "$ROOT/panostitch" "$PKG/usr/lib/panostitch/"
-rm -rf "$PKG/usr/lib/panostitch/panostitch/__pycache__"
-find "$PKG/usr/lib/panostitch" -name '*.pyc' -delete
+# Ship the same application files as the Python wheel. A developer's local
+# caches, test pictures or editor backups must never be included in the package.
+APP="$PKG/usr/lib/panostitch/panostitch"
+mkdir -p "$APP/services" "$APP/web"
+cp "$ROOT"/panostitch/*.py "$APP/"
+cp "$ROOT"/panostitch/services/*.py "$APP/services/"
+for ext in html css js svg png; do
+  for asset in "$ROOT"/panostitch/web/*."$ext"; do
+    if [ -f "$asset" ]; then cp "$asset" "$APP/web/"; fi
+  done
+done
 
 cp "$ROOT/assets/panostitch.png" "$PKG/usr/share/icons/hicolor/512x512/apps/$NAME.png"
 
 cat > "$PKG/usr/bin/$NAME" <<'WRAPPER'
 #!/bin/sh
-# Default to the browser interface, but pass an explicit subcommand through so
-# `panostitch desktop` and the other CLI commands work too.
+# Open the Qt desktop window by default. Pass an explicit subcommand through,
+# and keep the server options on the browser entry point.
 export PYTHONPATH="/usr/lib/panostitch${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONSAFEPATH=1
 case "${1:-}" in
   generate|stitch|benchmark|gui|desktop)
     exec /usr/bin/python3 -m panostitch "$@"
     ;;
-  *)
+  --host|--port|--path|--no-browser|--allow-multiple|--host=*|--port=*|--path=*)
     exec /usr/bin/python3 -m panostitch gui "$@"
+    ;;
+  *)
+    exec /usr/bin/python3 -m panostitch desktop "$@"
     ;;
 esac
 WRAPPER
@@ -50,7 +62,7 @@ cat > "$PKG/usr/share/applications/$NAME.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=Panostitch
-Comment=Stitch fisheye frames into a 360 panorama
+Comment=Stitch fisheye frames into a 360 panorama in Panostitch's own window
 Exec=/usr/bin/panostitch
 Icon=panostitch
 Terminal=false
@@ -59,18 +71,18 @@ Categories=Graphics;Photography;
 DESKTOP
 chmod 0644 "$PKG/usr/share/applications/$NAME.desktop"
 
-cat > "$PKG/usr/share/applications/$NAME-desktop.desktop" <<'DESKTOP2'
+cat > "$PKG/usr/share/applications/$NAME-browser.desktop" <<'DESKTOP2'
 [Desktop Entry]
 Type=Application
-Name=Panostitch (desktop window)
-Comment=Stitch fisheye frames into a 360 panorama in Panostitch's own window
-Exec=/usr/bin/panostitch desktop
+Name=Panostitch (browser)
+Comment=Stitch fisheye frames into a 360 panorama in the browser
+Exec=/usr/bin/panostitch gui
 Icon=panostitch
 Terminal=false
 StartupNotify=true
 Categories=Graphics;Photography;
 DESKTOP2
-chmod 0644 "$PKG/usr/share/applications/$NAME-desktop.desktop"
+chmod 0644 "$PKG/usr/share/applications/$NAME-browser.desktop"
 
 # Earlier packages installed the Python modules under a directory named after
 # the program's former name.  Remove it, or an upgrade leaves two copies on
@@ -83,6 +95,12 @@ exit 0
 POSTINST
 chmod 0755 "$PKG/DEBIAN/postinst"
 
+cp "$ROOT/LICENSE" "$PKG/usr/share/doc/$NAME/copyright"
+gzip -9n -c "$ROOT/README.md" > "$PKG/usr/share/doc/$NAME/README.md.gz"
+for doc in EDITING nadir-workflow INSTALL; do
+  gzip -9n -c "$ROOT/docs/$doc.md" > "$PKG/usr/share/doc/$NAME/$doc.md.gz"
+done
+
 SIZE=$(du -sk "$PKG/usr" | cut -f1)
 cat > "$PKG/DEBIAN/control" <<CONTROL
 Package: $NAME
@@ -93,7 +111,7 @@ Architecture: all
 Installed-Size: $SIZE
 Depends: python3 (>= 3.10), python3-numpy, python3-opencv, python3-matplotlib, python3-pyqt6, python3-pyqt6.qtwebengine
 Maintainer: Panostitch <panostitch@users.noreply.github.com>
-Recommends: python3-scipy
+Recommends: python3-scipy, python3-tk
 Description: 360 degree panorama stitcher for fisheye captures
  Aligns circular fisheye frames of a panohead capture, solves every camera
  against the rig, blends them into an exact 2:1 equirectangular panorama and
@@ -101,7 +119,6 @@ Description: 360 degree panorama stitcher for fisheye captures
  patch workflow.
 CONTROL
 
-cp "$ROOT/LICENSE" "$PKG/usr/share/doc/$NAME/copyright" 2>/dev/null || true
 {
   echo "$NAME ($VERSION) unstable; urgency=medium"
   echo
@@ -120,9 +137,16 @@ cp "$ROOT/LICENSE" "$PKG/usr/share/doc/$NAME/copyright" 2>/dev/null || true
         }
         print line
       }'
+  else
+    echo "   * Install the Panostitch photography workspace and command-line tools."
   fi
   echo
-  echo " -- Panostitch <panostitch@users.noreply.github.com>  $(date -R)"
+  if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+    stamp=$(date -u -R -d "@$SOURCE_DATE_EPOCH")
+  else
+    stamp=$(date -R)
+  fi
+  echo " -- Panostitch <panostitch@users.noreply.github.com>  $stamp"
 } | gzip -9n > "$PKG/usr/share/doc/$NAME/changelog.gz"
 
 mkdir -p "$PKG/usr/share/man/man1"
@@ -144,33 +168,39 @@ result in the built-in 360 view before saving a 2:1 equirectangular image.
 Address to bind (default 127.0.0.1).
 .TP
 .B \-\-port PORT
-Port to listen on (default 8766).
+Port to listen on (default 8765).
 .TP
 .B \-\-no-browser
 Do not open a browser window.
+.TP
+.B \-\-path DIRECTORY
+Load the source photographs in DIRECTORY at startup.
+.TP
+.B desktop
+Open the workspace in a Qt WebEngine window.
+.TP
+.B stitch, generate, benchmark
+Command-line tools. Run each with \-\-help for its options.
 .SH FILES
 .I ~/.local/state/panostitch
 holds sessions, masks and the timing history.
+.SH ENVIRONMENT
+.B PANOSTITCH_STATE_DIR
+overrides the local state directory. Set it to a separate writable directory
+for a trial session.
 .SH AUTHOR
 Panostitch contributors.
 MANPAGE
 
 # a Debian package has 0755 directories, 0644 data files and one executable
 gzip -9n "$PKG/usr/share/man/man1/$NAME.1"
+(cd "$PKG" && find usr -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 find "$PKG" -type d -exec chmod 0755 {} +
 find "$PKG" -type f -exec chmod 0644 {} +
 chmod 0755 "$PKG/usr/bin/$NAME"
 # The sweep above makes every file 0644; maintainer scripts have to stay
 # executable or dpkg-deb refuses to build the package.
 [ -f "$PKG/DEBIAN/postinst" ] && chmod 0755 "$PKG/DEBIAN/postinst"
-gzip -9n -c "$ROOT/README.md" > "$PKG/usr/share/doc/$NAME/README.md.gz" 2>/dev/null || true
-chmod 0644 "$PKG/usr/share/doc/$NAME/README.md.gz"
-for doc in EDITING nadir-workflow; do
-  if [ -f "$ROOT/docs/$doc.md" ]; then
-    gzip -9n -c "$ROOT/docs/$doc.md" > "$PKG/usr/share/doc/$NAME/$doc.md.gz"
-    chmod 0644 "$PKG/usr/share/doc/$NAME/$doc.md.gz"
-  fi
-done
 
 mkdir -p "$OUT"
 dpkg-deb --root-owner-group --build "$PKG" "$OUT/${NAME}_${VERSION}_all.deb" >/dev/null
@@ -185,7 +215,6 @@ dpkg-deb --root-owner-group --build "$PKG" "$OUT/${NAME}_${VERSION}_all.deb" >/d
 # release.  Everything else older than the newest two is removed.
 PINNED=""
 [ -f "$OUT/.fallback" ] && PINNED=$(tr -d '\r\n' < "$OUT/.fallback")
-TOTAL=$(ls -1 "$OUT"/${NAME}_*_all.deb 2>/dev/null | wc -l)
 ls -1 "$OUT"/${NAME}_*_all.deb 2>/dev/null | sort -V | head -n -2 \
     | while IFS= read -r stale; do
         case "$(basename "$stale")" in

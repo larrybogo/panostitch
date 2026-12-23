@@ -1,5 +1,8 @@
 # Roadmap
 
+> Historical planning notes from before the 1.0.100.21 workspace update.
+> See [verification results](VERIFICATION.md) for the current test captures.
+
 What is worth doing next, why, and roughly what it costs. Ordered by value,
 not by how interesting the work is. Everything is Linux-only by intent.
 

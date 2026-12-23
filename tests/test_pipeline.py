@@ -86,6 +86,18 @@ def test_unrelated_image_lands_in_rejected(tmp_path):
     assert alien.issubset(set(result.topology.rejected))
 
 
+def test_seventh_rectilinear_frame_is_not_a_fisheye_pole(tmp_path):
+    """The pole correction needs a calibrated fisheye centre; pinholes have none."""
+    paths = generate("handheld", str(tmp_path), seed=11)
+    images = [cv2.imread(path) for path in paths]
+    cfg = StitchConfig(save_diagnostics=False, seam_megapix=0.05, compose_megapix=0.1)
+    result = PanoStitcher(cfg).stitch(images)
+    assert sorted(result.topology.kept) == list(range(8))
+    assert result.ba_report.rms_after < 1
+    assert result.panorama.any()
+    assert abs(result.panorama.shape[1] - 2 * result.panorama.shape[0]) <= 1
+
+
 def _overlap_mismatch(warps):
     steps = []
     x0 = min(w.corner[0] for w in warps)

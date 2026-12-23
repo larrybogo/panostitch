@@ -1,188 +1,119 @@
 # Panostitch
 
-A 360° panorama stitcher for photographers who shoot panoramas properly: a
-DSLR or mirrorless body with a fisheye or wide-angle lens on a panohead,
-rather than a one-shot 360 camera. It is aimed at real-estate work and 360°
-virtual tours, where the quality of the result is the point.
+Panostitch builds 360° panoramas from overlapping photographs. It is designed
+for a calibrated fisheye on a level panohead. You can check the camera solution
+and inspect individual matches before committing to a full-resolution stitch.
+Processing runs locally, with the same workspace in a browser or Qt window.
 
-Current version: **1.0.100.20**.
+Current version: **1.0.100.22**. The 1.0.100.21 studio interface, based on the 1.0.100.20 release, with the desktop and panorama fixes below.
 
-![The workflow, with ten fisheye frames loaded](assets/workflow.jpg)
+![Eight fisheye frames in capture order, with camera and output settings](assets/workflow.jpg)
 
-## What it is
+## Try it on Linux
 
-Panostitch takes the frames from a six-around-plus-zenith-and-nadir panohead
-capture and stitches them into one panorama. It is a working tool for that
-specific kind of capture, not a general-purpose photo stitcher, and it does not
-pretend to handle handheld or phone panoramas.
-
-It runs as a small local web application: you start it, it opens in your
-browser, and it listens on `127.0.0.1` only. Everything happens on your own
-machine, and no image ever leaves it. The same interface can also open in its
-own desktop window with `panostitch desktop`; the browser remains available.
-
-The screenshots in this README are of a terrace in southern Spain, shot as a
-six-frame ring with a zenith frame, two nadir frames and a floor patch.
-
-## Why stitch rather than use a one-shot 360 camera
-
-A consumer 360 camera carries several small sensors behind small lenses and
-stitches inside the device. A stitched capture carries the opposite set of
-compromises, and they are the ones that matter for professional work:
-
-- **Resolution.** Ten frames from a 24 MP body produce a panorama well past
-  100 MP. A pocket 360 camera produces a fraction of that, and it cannot be
-  recovered afterwards.
-- **Dynamic range.** Each frame can be bracketed on its own, so a window that
-  blows out on a consumer camera is simply another exposure here.
-- **Glass and sensor.** A prime fisheye on a full-frame body gathers far more
-  light than four tiny lenses, which shows in shadow noise, colour depth and
-  how clean the interior looks at dusk.
-- **Control before the stitch.** Manual exposure, focus and white balance, and
-  raw development, all happen before a single pixel is combined. Nothing is
-  fixed by the camera's own judgement.
-- **Seams at full resolution.** The join is computed from the photographs
-  themselves, not from a low-resolution internal preview, and the tripod can be
-  masked out and patched properly.
-
-The trade is effort: a tripod, a panohead, and a stitcher. That is what this
-is.
-
-## How it works
-
-The pipeline is deliberately plain and each stage can be inspected:
-
-1. **Detect** — SIFT keypoints, with ORB and AKAZE available, on a reduced
-   working image.
-2. **Match** — ratio test and a mutual check between candidate pairs. Pair
-   candidates are derived from the capture layout, so physically impossible
-   pairs are never attempted.
-3. **Solve** — a rotation-only model per camera, with the known ring, zenith,
-   nadir and patch roles held as constraints, refined by bundle adjustment
-   with Huber loss and analytic Jacobians.
-4. **Compensate** — vignetting and per-image gain are fitted from the
-   overlaps, so the joins do not show as brightness steps.
-5. **Seam** — a maximum-flow cut through the overlap chooses which frame owns
-   each pixel, weighted towards structure edges so cuts follow real edges.
-6. **Blend** — Burt–Adelson multiband blending across the seams.
-7. **Finish** — tone mapping, white balance and post-processing, applied live
-   to the stitched panorama before you save.
-
-Masks are supported throughout: anything you paint out never reaches matching,
-seams or the blend.
-
-The **Nadir Patch Editor** handles what stitching cannot: the tripod footprint,
-a hand in frame, a shadow across the floor. Drag a box in the 360 view and the
-program cuts that direction out as a flat picture — undistorted, because it is
-looked at straight on — from the full-resolution panorama. Paint over what
-should not be there and the brush fills it from the surrounding floor; or send
-it to your own editor. Nothing changes until you press **Save patch**: opening
-the editor to look, and then deciding to add control points instead, leaves the
-panorama exactly as it was.
-
-![Match lines and numbered control points for a verified pair](assets/pair-overlay.jpg)
-
-Every pair can be inspected. Green points are the correspondences the solver
-kept, and the counts beside each pair are RANSAC inliers. The pair list here
-includes the closure pair 1–6, the one that ties the ring together.
-
-For a pair the automatic solver cannot verify, **Control Points** opens a
-separate editor: choose the pair, zoom to the same feature in the left and
-right frames, and click the match. Manual points are kept with the project and
-re-solve the alignment when you apply them. If you add points after a stitch,
-the 360 view is held until you restitch, and leaving the editor reminds you.
-
-![The stitched panorama with the seam map shown](assets/stitch-map.jpg)
-
-The seam map is diagnostic only: it shows which frame owns each pixel and
-where the cuts run. It never alters the saved panorama.
-
-## Speed
-
-Last measured on 1.0.99; re-measure before quoting these as current. The
-ten-frame terrace set, 1.5 MP detection, preview output:
-
-| stage | two-core laptop | notes |
-|---|---|---|
-| align (detect, match, solve) | about 50 s | 20 pairs verified including the ring closure |
-| stitch, 6 MP preview | about 2 min | warp, vignetting, seam finding, blend |
-| stitch, 30 MP | 5 min 36 s, 4.2 GB peak | measured on this build |
-| stitch, full resolution | not yet measured | about 112 MP; memory no longer grows with the output |
-
-The blend now works through the panorama a horizontal band at a time instead of
-holding the whole canvas in floating point. On a 30 MP stitch that took the peak
-from 6.5 GB to 4.2 GB and brought the total from 6 min 15 s to 5 min 36 s, with
-0.011 % of pixels differing by at most 2 levels out of 255.
-
-Alignment is separate from stitching on purpose: you see whether the cameras
-solved before committing to the slow step, so you can stop early if the cameras
-did not solve.
-
-Output size is a choice in **Setup Camera**. Preview composes at about 6 MP and
-is meant for judging the result; Full resolution composes the capture at its
-native size, which is what Save writes.
-
-These figures were last measured on 1.0.99. Re-measure them for a release
-before treating them as current.
-
-## Installing
-
-The repository carries the built package:
+Close the previous version and keep a backup of your project and photos.
+Run these commands from the extracted source directory on Debian 12:
 
 ```sh
-git clone https://github.com/larrybogo/panostitch.git
-cd Panostitch
-sudo apt install ./dist/panostitch_1.0.100.20_all.deb
+sudo apt install ./dist/panostitch_1.0.100.22_all.deb
+/usr/bin/python3 tools/install_check.py
+export PANOSTITCH_STATE_DIR="$HOME/.local/state/panostitch-trial"
+panostitch
 ```
 
-Full instructions, dependencies and uninstall steps are in
-[docs/INSTALL.md](docs/INSTALL.md).
+The self-test uses temporary images. The last command opens the desktop window.
+Use `panostitch gui` to open the browser. Start either as a normal user.
+For Ubuntu, Windows, the Python wheel, source builds and a tested downgrade
+procedure, see [Installation and rollback](docs/INSTALL.md).
 
-## Releases
+## Stitch a capture
 
-`dist/` carries the release packages. The current release is **1.0.100.20**. The
-known-good baseline is **1.0.81 build 2**: it is the build the photographer
-chose to work from, and it is kept for that reason rather than because it is
-the newest.
+1. **Load images** and check capture order. Drag frames or select a frame and
+   move it with the arrows. Excluding an image leaves the original on disk.
+2. In **Camera setup**, confirm the lens and layout. Automatic recognizes a
+   six-frame ring, with optional extra views for eight, nine or ten frames.
+   Use **Unconstrained** for other sequences. Start with **Preview**.
+3. Choose **Align images**. In **Alignment**, select overlapping pairs,
+   including **1–6** for a ring. Matching numbers identify one feature on both
+   sides. Switch to **Match lines** or **Warped blend** to investigate a mismatch.
+4. Choose **Stitch image**. Inspect the flat panorama, follow the seams in
+   **Stitch map** and check the floor and ceiling in **360° view**.
+5. Use **Control points**, **Mask images** or **Nadir patch** for corrections.
+   Follow the prompts to refine or stitch again. Check exposure and colour.
+6. **Save project** keeps settings and edits in a `.panostitch` document.
+   **Export image** writes the last completed photograph at the resolution
+   shown below it. For native output, choose **Full resolution** and stitch
+   before exporting. A JPEG export copies the rendered JPEG byte for byte.
 
-| build | package | what changed |
-|---|---|---|
-| 1.0.100.20 | `panostitch_1.0.100.20_all.deb` | native desktop window; manual control points; restitch reminder; themed dialogs; 360 viewer wording; update checker for four-part versions |
-| 1.0.99 | `panostitch_1.0.99_all.deb` | the stitch timer freezes at each stitch and lists repeated stitches; per-image exposure re-blends instead of re-cutting the seams |
-| 1.0.98 | `panostitch_1.0.98_all.deb` | Cancel stops at the next image, seam pair or blend slice and never says it is finishing the step |
-| 1.0.97 | `panostitch_1.0.97_all.deb` | Reset and Start fresh clear the server session; a removed image stays removed; Cancel is exposed on Align and Stitch |
-| 1.0.95 | `panostitch_1.0.99_all.deb` | the stitch map keeps its lines after a patch; per-image exposure sliders |
-| 1.0.94 | `panostitch_1.0.99_all.deb` | an applied nadir patch survives a later preview and is not deleted |
-| 1.0.93 | `panostitch_1.0.99_all.deb` | the stitch map numbers every separate owned section |
-| 1.0.92 | `panostitch_1.0.92_all.deb` | the nadir pair stops at the ring's edge, so the sofa arm stays with the ring |
-| 1.0.91 | `panostitch_1.0.91_all.deb` | the nadir cap returns the plant pot and the floor to the ring |
-| 1.0.89 | `panostitch_1.0.89_all.deb` | the nadir pair and the floor patch are limited to the panohead footprint |
-| 1.0.88 | `panostitch_1.0.88_all.deb` | masking after Align, step timers, Check for updates |
-| 1.0.87 | `panostitch_1.0.87_all.deb` | the floor patch no longer claims the sofa |
-| 1.0.81 build 2 | `panostitch_1.0.81_build2_all.deb` | the known-good baseline |
+[Editing guide, shortcuts and a real-capture checklist](docs/EDITING.md)
 
-Earlier packages (1.0.49 to 1.0.86) remain in `dist/` as build history, not as
-recommendations. 1.0.90 was withdrawn before release and is not kept. The
-1.0.101–1.0.104 experiments were withdrawn and are not part of this release.
+![Matched features in the first two frames](assets/pair-overlay.jpg)
 
-## Known limits
+![The stitched panorama and its adjustment controls](assets/panorama.jpg)
 
-- Built and tested for circular fisheye on a level six-around ring. Other rigs
-  can be described as unconstrained, but the result will be worse.
-- No GPU acceleration. Stitching takes minutes, not seconds.
-- The interface runs in a browser or in its own desktop window
-  (`panostitch desktop`). The desktop window needs the PyQt6 Qt WebEngine
-  packages; the browser page needs only a web browser.
-- Large panoramas are limited by memory, not by disk.
+![The diagnostic seam map, with numbers showing which frame supplies each region](assets/stitch-map.jpg)
 
-## Roadmap
+![The built-in spherical viewer](assets/viewer.jpg)
 
-What is planned and why: [docs/ROADMAP.md](docs/ROADMAP.md), or as a
-finished document: [Panostitch-improvement-plan.pdf](docs/Panostitch-improvement-plan.pdf).
+The screenshots show the actual workspace using eight views reprojected from
+Poly Haven's **Boma** panorama. [Image credits and reproduction](assets/README.md).
+
+## What was verified
+
+The eight-frame Boma comparison against 1.0.100.20 produced identical camera
+layouts, pair counts, seam maps, coverage, decoded pixels and exported JPEGs
+at **3324 × 1662** and **5983 × 2991**. Seven synthetic tests also matched the
+original renders. Two rectilinear cases that crashed during rendering now
+finish with their original camera solutions.
+
+These comparisons measure changes to the software. A reprojected scene cannot
+establish the quality of a real shoot with lens variation, moving subjects or
+parallax. The original terrace source frames were unavailable for this build.
+See [Verification results and limitations](docs/VERIFICATION.md).
+
+## Processing and limits
+
+The engine detects features, matches candidate pairs, estimates camera
+rotations and focal lengths, and refines them with bundle adjustment. It then
+warps the sources, compensates exposure, chooses seam ownership with graph
+cuts and blends in multiple frequency bands. Tone mapping and final colour
+adjustments run on the panorama. Masks exclude source pixels. The diagnostic
+map stays separate from the exported photo.
+
+- A level six-frame ring leaves gaps at the poles. Supply actual coverage
+  where possible. The [nadir and zenith notes](docs/nadir-workflow.md)
+  describe the optional views.
+- The engine uses the CPU. Time and memory depend on source size, overlap and
+  output resolution. **Last run** shows alignment and stitch times. Open the
+  status line for recent run times and detailed messages.
+- The browser may receive a display copy up to 4096 pixels wide. Export
+  uses the rendered file on disk. Check it in a full-resolution viewer.
+- Project files reference the source folder. Keep the original frames,
+  filenames and folder available. Make a new project copy for trial edits.
+
+## Development
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+python -m ruff check
+python tools/install_check.py --checkout
+```
+
+The browser tests need Chrome or Playwright Chromium. If neither is available,
+run `python -m playwright install chromium`. The optional Qt check uses
+`python tools/desktop_check.py` after installing `PyQt6-WebEngine`.
+
+The local HTTP entry point is `panostitch/gui.py`. Session coordination,
+storage and processing jobs are in `panostitch/services/`. The same packaged
+HTML, CSS, JavaScript and SVGs in `panostitch/web/` serve the checkout, wheel
+and Debian application. The CLI remains available via `python -m panostitch`.
+
+[Changes](CHANGELOG.md) · [Design](DESIGN.md) · [Release notes for maintainers](docs/RELEASING.md)
+· [Earlier roadmap](docs/ROADMAP.md) · [Original improvement plan](docs/Panostitch-improvement-plan.pdf)
 
 ## Licence
 
-MIT. This is derived work: the original Panostitch was written by Adarsh
-Ranjan, and the copyright notice in [LICENSE](LICENSE) is his. The capture
-workflow, the constrained solver, the seam and blend stages and the Debian
-packaging here were developed on top of that foundation.
+MIT. The original Panostitch was written by Adarsh Ranjan. The capture
+workflow, constrained solver, seam and blend stages and Debian packaging were
+developed on that foundation. See [LICENSE](LICENSE).
