@@ -9,7 +9,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$ROOT/panostitch/__init__.py")
+VERSION=${PANOSTITCH_VERSION:-$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$ROOT/panostitch/__init__.py")}
 OUT=${1:-$ROOT/dist}
 NAME=panostitch
 STAGE=$(mktemp -d)
@@ -32,9 +32,17 @@ cp "$ROOT/assets/panostitch.png" "$PKG/usr/share/icons/hicolor/512x512/apps/$NAM
 
 cat > "$PKG/usr/bin/$NAME" <<'WRAPPER'
 #!/bin/sh
-# Start the local Panostitch server and open it in the default browser.
+# Default to the browser interface, but pass an explicit subcommand through so
+# `panostitch desktop` and the other CLI commands work too.
 export PYTHONPATH="/usr/lib/panostitch${PYTHONPATH:+:$PYTHONPATH}"
-exec /usr/bin/python3 -m panostitch gui "$@"
+case "${1:-}" in
+  generate|stitch|benchmark|gui|desktop)
+    exec /usr/bin/python3 -m panostitch "$@"
+    ;;
+  *)
+    exec /usr/bin/python3 -m panostitch gui "$@"
+    ;;
+esac
 WRAPPER
 chmod 0755 "$PKG/usr/bin/$NAME"
 
@@ -50,6 +58,19 @@ StartupNotify=true
 Categories=Graphics;Photography;
 DESKTOP
 chmod 0644 "$PKG/usr/share/applications/$NAME.desktop"
+
+cat > "$PKG/usr/share/applications/$NAME-desktop.desktop" <<'DESKTOP2'
+[Desktop Entry]
+Type=Application
+Name=Panostitch (desktop window)
+Comment=Stitch fisheye frames into a 360 panorama in Panostitch's own window
+Exec=/usr/bin/panostitch desktop
+Icon=panostitch
+Terminal=false
+StartupNotify=true
+Categories=Graphics;Photography;
+DESKTOP2
+chmod 0644 "$PKG/usr/share/applications/$NAME-desktop.desktop"
 
 # Earlier packages installed the Python modules under a directory named after
 # the program's former name.  Remove it, or an upgrade leaves two copies on
@@ -70,7 +91,7 @@ Section: graphics
 Priority: optional
 Architecture: all
 Installed-Size: $SIZE
-Depends: python3 (>= 3.10), python3-numpy, python3-opencv, python3-matplotlib
+Depends: python3 (>= 3.10), python3-numpy, python3-opencv, python3-matplotlib, python3-pyqt6, python3-pyqt6.qtwebengine
 Maintainer: Panostitch <panostitch@users.noreply.github.com>
 Recommends: python3-scipy
 Description: 360 degree panorama stitcher for fisheye captures
@@ -144,6 +165,12 @@ chmod 0755 "$PKG/usr/bin/$NAME"
 [ -f "$PKG/DEBIAN/postinst" ] && chmod 0755 "$PKG/DEBIAN/postinst"
 gzip -9n -c "$ROOT/README.md" > "$PKG/usr/share/doc/$NAME/README.md.gz" 2>/dev/null || true
 chmod 0644 "$PKG/usr/share/doc/$NAME/README.md.gz"
+for doc in EDITING nadir-workflow; do
+  if [ -f "$ROOT/docs/$doc.md" ]; then
+    gzip -9n -c "$ROOT/docs/$doc.md" > "$PKG/usr/share/doc/$NAME/$doc.md.gz"
+    chmod 0644 "$PKG/usr/share/doc/$NAME/$doc.md.gz"
+  fi
+done
 
 mkdir -p "$OUT"
 dpkg-deb --root-owner-group --build "$PKG" "$OUT/${NAME}_${VERSION}_all.deb" >/dev/null

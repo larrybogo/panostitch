@@ -148,7 +148,12 @@ def _finalise_mask(img: np.ndarray, cam: Camera, map_x: np.ndarray,
             sx = np.clip(map_x, 0, img.shape[1] - 1).astype(np.int32)
             sy = np.clip(map_y, 0, img.shape[0] - 1).astype(np.int32)
             luminance = img.sum(axis=2)[sy, sx]
-            mask[outer & (luminance < 6)] = 0
+            # The outer rim of this fisheye is dark but not always black.
+            # A threshold of 6 only caught the last row of the rim at preview
+            # scales; at native scale the same rim passed as valid and the
+            # orphan fill handed it to a frame as black wedges.  Exclude the
+            # unusable rim consistently.
+            mask[outer & (luminance < 30)] = 0
     if source_mask is not None:
         excluded = cv2.remap(source_mask.astype(np.uint8), map_x, map_y,
                              cv2.INTER_NEAREST,
@@ -161,7 +166,8 @@ def warp_image(img: np.ndarray, cam: Camera, scale: float,
                surface: str, theta_center: float | None = None,
                source_mask: np.ndarray | None = None,
                shift: Tuple[float, float] = (0.0, 0.0),
-               strip_rows: int = 512) -> WarpedImage:
+               strip_rows: int = 512,
+               correction: np.ndarray | None = None) -> WarpedImage:
     if theta_center is None:
         theta_center = camera_longitude(cam)
     x0, y0, x1, y1 = _roi(cam, scale, surface, theta_center)
@@ -172,7 +178,8 @@ def warp_image(img: np.ndarray, cam: Camera, scale: float,
         for top in range(y0, y1, strip_rows):
             bottom = min(y1, top + strip_rows)
             corner, map_x, map_y, valid = _warp_maps(
-                cam, scale, surface, theta_center, shift, rows=(top, bottom))
+                cam, scale, surface, theta_center, shift, rows=(top, bottom),
+                correction=correction)
             row = top - y0
             count = map_x.shape[0]
             warped[row:row + count] = cv2.remap(
@@ -183,7 +190,7 @@ def warp_image(img: np.ndarray, cam: Camera, scale: float,
         return WarpedImage(index=cam.index, corner=(x0, y0),
                            image=warped, mask=mask)
     corner, map_x, map_y, valid = _warp_maps(
-        cam, scale, surface, theta_center, shift)
+        cam, scale, surface, theta_center, shift, correction=correction)
     warped = cv2.remap(img, map_x, map_y, cv2.INTER_LINEAR,
                        borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     mask = _finalise_mask(img, cam, map_x, map_y, valid, source_mask)
@@ -223,7 +230,8 @@ def _warp_maps(cam: Camera, scale: float, surface: str,
                theta_center: float | None = None,
                shift: Tuple[float, float] = (0.0, 0.0),
                map_step: int | None = None,
-               rows: Tuple[int, int] | None = None):
+               rows: Tuple[int, int] | None = None,
+               correction: np.ndarray | None = None):
     if theta_center is None:
         theta_center = camera_longitude(cam)
     x0, y0, x1, y1 = _roi(cam, scale, surface, theta_center)
@@ -257,6 +265,21 @@ def _warp_maps(cam: Camera, scale: float, surface: str,
 
     if cam.projection == "circular_fisheye":
         camera_rays = np.einsum("ab,ijb->ija", cam.R.T, d)
+        if correction is not None:
+            # Plane-induced homography in the camera's pinhole.  The patch is
+            # carried over a close floor, so its image is not a rotation of
+            # the panorama; a homography between pinholes represents that
+            # plane exactly, before the fisheye projection.
+            z = camera_rays[..., 2]
+            z_safe = np.where(np.abs(z) > 1e-9, z, 1.0)
+            q = np.stack([camera_rays[..., 0] / z_safe,
+                          camera_rays[..., 1] / z_safe], axis=-1)
+            q = cv2.perspectiveTransform(
+                q.reshape(-1, 1, 2).astype(np.float64), correction).reshape(
+                    q.shape)
+            camera_rays = np.stack(
+                [q[..., 0], q[..., 1], np.ones_like(q[..., 0])], axis=-1)
+            camera_rays[..., 2][np.abs(z) <= 1e-9] = 0.0
         points, valid_model = rays_to_pixels(
             camera_rays.reshape(-1, 3), cam.focal, cam.center,
             cam.fisheye_factor, cam.size, cam.fisheye_distortion,

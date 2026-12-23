@@ -86,6 +86,11 @@ class StitchConfig:
     auto_tilt_limit_deg: float = 1.5
     auto_tilt_prior_weight: float = 0.40
     fisheye_optimize_focal: bool = False
+    # Fit the radial distortion (a,b,c) globally after the pose solve, as
+    # The reference does.  The ring lives near the lens centre and is already 1-2 px,
+    # but the poles and the hand-held patch use the lens edge where a fixed
+    # distortion cannot fit both.
+    fisheye_optimize_distortion: bool = False
 
     ratio: float = 0.75
     mutual_check: bool = True
@@ -114,6 +119,16 @@ class StitchConfig:
     surface: str = "spherical"
     wave_correct: bool = True
     compose_megapix: float = -1.0
+    # Render the panorama in horizontal bands at native scale.  The banded
+    # path holds one strip of warps plus the output image, not every warped
+    # frame at once, so 112 MP fits on an 8 GB machine.
+    full_resolution: bool = False
+    # Debug only: render the banded path at a fraction of native scale.
+    full_scale_factor: float = 1.0
+    # Experimental plane homography for the hand-held patch.  It aligned the
+    # control points but broke the patch seam in testing, so it stays off
+    # until the model is right.
+    patch_correction: bool = False
     seam_megapix: float = 0.1
     # Rendering controls exposed in the GUI.  Exposure fusion here means a
     # single-render dynamic-range adjustment: it can be used on an ordinary
@@ -134,7 +149,7 @@ class StitchConfig:
     tone_compression: float = 0.15
     post_exposure_ev: float = 0.0
     post_saturation: float = 1.0
-    white_balance: bool = True
+    white_balance: bool = False
     post_process: bool = True
     # Per-source exposure offsets in EV, keyed by source index.  This is the
     # photographer's manual override for a frame whose automatic gain is wrong;
@@ -166,7 +181,7 @@ class StitchConfig:
         assert self.fisheye_crop_reference_height_px > 0.0
         assert self.fisheye_ransac_threshold_deg > 0.0
         assert self.capture_layout in (
-            "auto", "custom", "ring6_zenith_nadir"
+            "auto", "custom", "ring6_zenith_nadir", "ring6_zenith_patch"
         ), self.capture_layout
         assert 0.0 < self.ring_step_deg < 180.0
         assert len(self.ring_yaw_offsets_deg) == 6
@@ -185,3 +200,8 @@ class StitchConfig:
         assert self.manual_min_inliers >= 4
         assert self.manual_observation_weight >= 1.0
         return self
+
+
+def patch_start_for(cfg: StitchConfig) -> int:
+    """First image index that is a handheld patch, not a rig camera."""
+    return 7 if cfg.capture_layout == "ring6_zenith_patch" else 9

@@ -44,6 +44,22 @@ def build_masks(polygons: Optional[Dict[int, Sequence[np.ndarray]]],
     return masks
 
 
+def _fill_enclosed_holes(mask: np.ndarray) -> np.ndarray:
+    """Fill unpainted pockets completely enclosed by the mask.
+
+    A brush outline plus a bucket fill leaves the outline's anti-aliased inner
+    rim unpainted.  At the 127 threshold that rim is a ring-shaped hole
+    between the fill and the stroke; it is fully enclosed, so it can be
+    filled without moving the mask's outer edge.  The outer soft rim stays
+    outside and is handled by the two-pixel grow.
+    """
+    inv = (~mask).astype(np.uint8)
+    padded = np.pad(inv, 1, mode="constant", constant_values=1)
+    cv2.floodFill(padded, None, (0, 0), 2)
+    holes = padded[1:-1, 1:-1] == 1
+    return mask | holes
+
+
 def load_mask_files(directory, sizes=None) -> Dict[int, np.ndarray]:
     """Load painted ``mask_<index>.png`` files for one project.
 
@@ -66,7 +82,21 @@ def load_mask_files(directory, sizes=None) -> Dict[int, np.ndarray]:
         painted = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         if painted is None:
             continue
+        # The brush saves anti-aliased edges: a stroke is white in the middle
+        # and falls off to grey at its rim.  Thresholding at 127 threw that
+        # rim away, which left a dotted fringe of the tripod behind at full
+        # resolution.  Any painted pixel is a painted pixel; one small
+        # dilation also closes the hairline gaps where two strokes meet.
         array = painted > 127
+        if array.any():
+            array = _fill_enclosed_holes(array)
+            # Three pixels: the remaining tripod rim is at the very edge of the
+            # painted area and the two-pixel grow still left a dotted line at
+            # full resolution.  This is still a grow, not the 1.0.103 5x5
+            # morphological close that expanded the mask into the floor.
+            array = cv2.dilate(array.astype(np.uint8),
+                               np.ones((3, 3), np.uint8),
+                               iterations=3) > 0
         if sizes is not None:
             array = resize_mask(array, sizes[index])
         if array.any():

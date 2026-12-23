@@ -11,17 +11,17 @@ Read this first, then `git log --oneline -12` and `docs/ROADMAP.md`.
 
 ## 1. What the project is
 
-A Linux-native alternative to PTGUI Pro for stitching 360° panoramas from
+A Linux-native alternative to the reference stitcher for stitching 360° panoramas from
 circular fisheye frames. The user dual-boots and was booting Windows only for
-PTGUI and Pano2VR; the aim is to never need Windows for this.
+the reference stitcher and Pano2VR; the aim is to never need Windows for this.
 
-The standard to beat is PTGUI's automatic 10-image result — **1.29 px average
+The standard to beat is the reference stitcher's automatic 10-image result — **1.29 px average
 control-point distance**.
 
 The user's standing ambition, in their words:
 
 > "our goal is to perfect the stitch with no nadir or zenith artifacts so
-> panostitch becomes a valid ptgui alternative."
+> panostitch becomes a valid the reference stitcher alternative."
 > "No compromises. We go forward until we solve this panorama perfectly."
 
 The work order they set, and which has held for the whole project:
@@ -79,7 +79,7 @@ The user's 17.6 MB, 29.8 MP result on the 16 GB machine:
 | bytes per panorama pixel | **244** |
 | time | 274 s = **9.2 s/MP** |
 
-PTGUI on the same machine: 112 MP in 152 s = **1.4 s/MP**, ~**31 bytes/px**.
+the reference stitcher on the same machine: 112 MP in 152 s = **1.4 s/MP**, ~**31 bytes/px**.
 
 So we are **~7× slower per pixel and ~8× hungrier**. That is the honest gap and
 it is now the main engineering problem — not nadir artifacts, not seams.
@@ -113,10 +113,10 @@ Two consequences the user has been told plainly:
 
 ---
 
-## 4. What the last investigation found (why PTGUI fits in 16 GB)
+## 4. What the last investigation found (why the reference stitcher fits in 16 GB)
 
-Evidence from PTGUI's own binary and a 4.3 GB core dump it left in
-`/home/des/.local/share/ptgui/`:
+Evidence from the reference stitcher's own binary and a 4.3 GB core dump it left in
+`[reference stitcher work folder]/`:
 
 | evidence | meaning |
 |---|---|
@@ -216,7 +216,7 @@ Then: bump the version (a number is never reused for changed content — use
   implemented. Residuals: ring 1.3–1.9 px, poles 8–12 px, patch 26–52 px.
 - **The missing side of the panohead**: the patch frame (image 10) is given
   ownership of the nadir by design, which removes both sides of the tripod in
-  the result. PTGUI shows both because it does not give that frame special
+  the result. the reference stitcher shows both because it does not give that frame special
   ownership. One-run test: exclude image 10 and re-stitch — both sides should
   reappear. Then it is a design decision.
 - **Preview vs export resolution**: Save should re-render at native
@@ -245,7 +245,7 @@ Then: bump the version (a number is never reused for changed content — use
 - **Machine**: 15.5 GB RAM, **2 cores**, Debian, `DISPLAY=:0`.
   `strace`, `xdotool`, `gdb`, `perf` are available; there is no `rea` CLI and no
   registered REA server.
-- **PTGUI**: `/home/des/.local/share/ptgui/PTGui`, plus `core.4` (4.3 GB) — a
+- **the reference stitcher**: `[reference stitcher work folder]`, plus `core.4` (4.3 GB) — a
   ready-made snapshot of its memory layout.
 - **Disk**: tight. `~` was 93 % full; free space must be checked before
   stitching at size, and `_prune_sessions(keep=2)` exists for a reason.
@@ -270,7 +270,7 @@ These are corrections they have made, and they are not optional:
 - **Do not hammer the CPU** while they are working. Long background jobs die;
   run stitches in the foreground with generous timeouts or through the app API.
 - **Do not push** unless asked.
-- No proprietary references in the repo (PTGUI/FSPViewer names removed from
+- No proprietary references remain in the repo (third-party viewer names removed from
   code, docs and README) and no borrowed photographs.
 
 ---
@@ -294,7 +294,7 @@ The lesson is not "retry harder". It is:
 
 ## 10. One-line summary
 
-Stitching quality is at PTGUI level; **speed and memory are not** (7× slower,
+Stitching quality is at the reference stitcher level; **speed and memory are not** (7× slower,
 8× hungrier per pixel). The measured culprit is the blend (+873 MB at 8.3 MP,
 ~12 GB at 112 MP), and the fix is to band it by rows and free frames after
 vignetting — after which 112 MP should fit in this machine.

@@ -10,6 +10,7 @@ import os
 import pickle
 import re
 import shutil
+import tempfile
 import subprocess
 import threading
 import time
@@ -20,7 +21,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 import cv2
 import numpy as np
@@ -35,7 +36,7 @@ from .bundle_adjust import bundle_adjust
 from .match_graph import build_topology
 from .matcher import PairMatch
 from .masks import load_mask_files
-from .matcher import candidate_pairs, lowe_matches, match_pair
+from .matcher import candidate_pairs, lowe_matches, match_missing_manual_pairs, match_pair
 from .stitcher import PanoStitcher, alignment_quality
 
 
@@ -46,25 +47,34 @@ HTML = r"""<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Panostitch — 360º image stitching — v__APP_VERSION__</title>
 <style>
-:root { color-scheme: dark; --bg:#101318; --panel:#191e26; --line:#303846;
-        --muted:#9aa6b5; --text:#edf2f7; --good:#45d483; --bad:#ff7272;
-        --warn:#f0bd58; }
+:root {
+  color-scheme: dark;
+  /* Palette sampled from the Panostitch app icon: deep teal, lime,
+     sky blue, sunset orange and warm white. */
+  --bg:#032f32; --panel:#04464a; --line:#0b6a6e;
+  --muted:#9cc9c7; --text:#f4fbf8; --good:#a8da15; --bad:#ff7a6b;
+  --warn:#fbab47; --accent:#31a2f3;
+  --surface:#075458; --surface-2:#06494d; --field:#02292c;
+  --deep:#011d1f; --on-good:#08250a;
+}
 * { box-sizing:border-box; }
 /* The hidden attribute must win over a display rule: a flex or grid container
    kept its layout and its padding while "hidden", which made gaps appear from
    nowhere. */
 [hidden] { display:none !important; }
-body { margin:0; background:var(--bg); color:var(--text); font:14px system-ui,sans-serif; }
-header { padding:18px 24px; border-bottom:1px solid var(--line); }
+body { margin:0; border-top:3px solid var(--good); background:var(--bg); color:var(--text); font:14px system-ui,sans-serif; }
+header { padding:18px 24px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#04565a,#033a3d); }
 h1 { margin:0 0 5px; font-size:21px; }
 p { color:var(--muted); margin:5px 0; }
 .menu-bar { display:flex; gap:2px; margin:-6px -8px 14px; }
 .menu { position:relative; }
-.app-version { color:var(--muted); font-size:12px; font-weight:600;
+.save-state { font-size:12px; color:var(--muted); white-space:nowrap; }
+.save-state.dirty { color:var(--warn); font-weight:600; }
+.app-version { color:var(--good); font-size:12px; font-weight:600;
                 padding:4px 8px; border:1px solid var(--line); border-radius:5px;
                 margin-right:8px; white-space:nowrap; }
 .update-check { cursor:pointer; background:transparent; font:inherit; }
-.update-check:hover { background:#293241; }
+.update-check:hover { background:var(--surface); }
 .update-panel { position:fixed; z-index:60; top:74px; right:24px;
                 width:min(470px, calc(100vw - 32px)); background:var(--panel);
                 border:1px solid var(--line); border-radius:8px; padding:14px 16px;
@@ -75,18 +85,18 @@ p { color:var(--muted); margin:5px 0; }
             line-height:1; cursor:pointer; padding:0 4px; }
 .update-panel p { margin:8px 0; color:var(--text); }
 .update-panel code { display:block; margin:8px 0 0; padding:8px;
-                     background:#11161d; border:1px solid var(--line);
+                     background:var(--field); border:1px solid var(--line);
                      border-radius:6px; font-size:12px; white-space:pre-wrap;
                      word-break:break-all; }
 .update-actions { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
 .menu > button { color:var(--text); background:transparent; padding:5px 9px; font-weight:500; }
-.menu > button:hover { background:#293241; }
+.menu > button:hover { background:var(--surface); }
 .dropdown { display:none; position:absolute; z-index:5; min-width:170px; padding:5px;
-            background:#202733; border:1px solid var(--line); border-radius:6px; box-shadow:0 8px 20px #0008; }
+            background:var(--surface-2); border:1px solid var(--line); border-radius:6px; box-shadow:0 8px 20px #0008; }
 .menu:hover .dropdown, .menu:focus-within .dropdown { display:block; }
 .dropdown button { display:block; width:100%; text-align:left; color:var(--text);
                    background:transparent; padding:8px 9px; font-weight:500; }
-.dropdown button:hover { background:#303a4a; }
+.dropdown button:hover { background:var(--surface); }
 dialog { width:min(420px, calc(100vw - 32px)); color:var(--text); background:var(--panel);
          border:1px solid var(--line); border-radius:10px; padding:22px;
          box-shadow:0 14px 44px #000b; }
@@ -94,14 +104,14 @@ dialog::backdrop { background:#0009; }
 dialog h2 { margin:0 0 10px; }
 dialog p { margin:8px 0; }
 dialog form { display:flex; flex-direction:column; gap:12px; }
-dialog form button { align-self:flex-end; background:#293241; color:var(--text); }
+dialog form button { align-self:flex-end; background:var(--surface); color:var(--text); }
 .assistant-tabs { display:flex; flex-direction:column; gap:6px; margin-bottom:16px; }
-.assistant-tabs button { flex:1; background:#293241; color:var(--text); }
-.assistant-tabs button.active { background:#536783; }
-.step { border-left:3px solid #657997; padding:0 0 14px 12px; margin:0 0 15px; }
+.assistant-tabs button { flex:1; background:var(--surface); color:var(--text); }
+.assistant-tabs button.active { background:var(--surface); color:var(--good); }
+.step { border-left:3px solid var(--line); padding:0 0 14px 12px; margin:0 0 15px; }
 .step-title { font-weight:700; margin-bottom:8px; }
 .step-number { display:inline-grid; place-items:center; width:22px; height:22px;
-               margin-right:5px; border-radius:50%; background:#9eafd2; color:#17202e; }
+               margin-right:5px; border-radius:50%; background:var(--good); color:var(--on-good); }
 /* Hover explanation for a button: the label names the task, this says what
    the task is and, where it matters, that it is the slow one. */
 .tip { position:relative; }
@@ -109,7 +119,7 @@ dialog form button { align-self:flex-end; background:#293241; color:var(--text);
   content: attr(data-tip);
   position:absolute; left:0; top:calc(100% + 10px);
   width:280px; padding:9px 11px; border-radius:8px; pointer-events:none;
-  background:#0b0f14; color:#e8eef6; border:1px solid #2c3a4d;
+  background:var(--deep); color:var(--text); border:1px solid var(--line);
   font-size:12px; line-height:1.45; font-weight:400; text-align:left;
   box-shadow:0 10px 24px #000a; z-index:120; white-space:normal;
 }
@@ -117,37 +127,37 @@ dialog form button { align-self:flex-end; background:#293241; color:var(--text);
 .recovery-bar {
   display:flex; gap:10px; align-items:center; flex-wrap:wrap;
   margin:0 0 14px; padding:10px 12px; border-radius:8px;
-  background:#1d2733; border:1px solid var(--line); font-size:13px;
+  background:var(--surface-2); border:1px solid var(--line); font-size:13px;
 }
 .recovery-bar button { padding:8px 12px; }
 .workflow-step {
   display:grid; grid-template-columns:26px 260px auto;
   align-items:center; column-gap:12px; margin:0;
 }
-.step-done { color:#8ee89b; font-size:12px; font-weight:700; letter-spacing:.02em; }
-.workflow-step button.dragover { outline:2px dashed #8ee89b; outline-offset:2px; }
+.step-done { color:var(--good); font-size:12px; font-weight:700; letter-spacing:.02em; }
+.workflow-step button.dragover { outline:2px dashed var(--good); outline-offset:2px; }
 .workflow-step .step-number { justify-self:end; }
 .workflow-step button { width:100% !important; margin:0 !important; text-align:center;
-                        background:var(--good); color:#07120b; }
+                        background:var(--good); color:var(--on-good); }
 /* Unavailable steps stay obviously green but paler, so the row reads as one
    set rather than mixing a green button with grey ones. */
-.workflow-step button:disabled { background:#86b98d; color:#0d1f12; opacity:1; cursor:default; }
+.workflow-step button:disabled { background:#6f9d24; color:#0a2406; opacity:1; cursor:default; }
 @media (max-width: 700px) {
   .workflow-step { grid-template-columns:26px 1fr; }
 }
 .setup-grid { display:grid; grid-template-columns:1fr; gap:8px; }
 .setup-grid label { font-size:12px; }
 .setup-grid input, .setup-grid select { width:100%; margin-top:4px; padding:7px; color:var(--text);
-                                         background:#0d1015; border:1px solid var(--line); border-radius:5px; }
+                                         background:var(--field); border:1px solid var(--line); border-radius:5px; }
 .setup-note { color:var(--muted); font-size:12px; margin-top:8px; }
 .folder-row { display:flex; flex-direction:column; gap:6px; align-items:stretch; }
 .folder-row input { min-width:0; flex:1; }
-.folder-button { width:100%; flex:0 0 auto; padding:8px 10px; background:#293241; color:var(--text); }
-.drop-target { margin-top:7px; padding:9px; border:1px dashed #657997; border-radius:6px;
+.folder-button { width:100%; flex:0 0 auto; padding:8px 10px; background:var(--surface); color:var(--text); }
+.drop-target { margin-top:7px; padding:9px; border:1px dashed var(--line); border-radius:6px;
                color:var(--muted); text-align:center; font-size:12px; }
-.drop-target.dragover { border-color:var(--good); background:#183226; color:var(--text); }
+.drop-target.dragover { border-color:var(--good); background:#123f3a; color:var(--text); }
 .progress-actions { display:flex; justify-content:flex-end; margin-top:12px; }
-.progress-actions button { background:#293241; color:var(--text); padding:7px 12px; }
+.progress-actions button { background:var(--surface); color:var(--text); padding:7px 12px; }
 .advanced-panel { display:none; }
 .advanced-panel.visible { display:block; }
 .settings-group { margin-top:14px; padding-top:10px; border-top:1px solid var(--line); }
@@ -160,24 +170,31 @@ dialog form button { align-self:flex-end; background:#293241; color:var(--text);
 .assistant-panel.hidden { display:none; }
 .result-panel[hidden] { display:none; }
 main { display:block; min-height:calc(100vh - 76px); }
-aside { padding:10px; border-right:1px solid var(--line); background:#14181f; }
+aside { padding:10px; border-right:1px solid var(--line); background:var(--surface-2); }
 section { padding:18px 24px 32px; min-width:0; }
 label { display:block; color:var(--muted); margin:0 0 6px; }
-input { width:100%; padding:10px; color:var(--text); background:#0d1015; border:1px solid var(--line); border-radius:6px; }
-button { cursor:pointer; color:#07120b; background:var(--good); border:0; border-radius:6px; padding:10px 13px; font-weight:700; }
+input { width:100%; padding:10px; color:var(--text); background:var(--field); border:1px solid var(--line); border-radius:6px; }
+button { cursor:pointer; color:var(--on-good); background:var(--good); border:0; border-radius:6px; padding:10px 13px; font-weight:700; }
 button:disabled { cursor:default; opacity:.5; }
 #run { margin:0; }
 #status { margin-top:10px; padding:6px 0; border:0; color:var(--muted); white-space:pre-wrap; }
 /* The flat panorama image gives the panel its height.  When the 360 view
    replaces it there is nothing left to size the box, so the canvas used to
    collapse to the 160px minimum.  Give the sphere its own height. */
-#sphereWrap { position:relative; width:100%; height:62vh; background:#000; }
-.patch-box { position:absolute; border:2px dashed #7fd1ff; background:rgba(127,209,255,.16);
+.app-dialog-backdrop { position:fixed; inset:0; z-index:120; display:flex; align-items:center; justify-content:center; background:rgba(1,20,22,.68); }
+.app-dialog { width:min(560px, calc(100vw - 36px)); background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:18px 20px; box-shadow:0 18px 50px #000a; }
+.app-dialog h3 { margin:0 0 10px; font-size:16px; color:var(--good); }
+.app-dialog p { margin:0 0 16px; line-height:1.5; }
+.app-dialog-actions { display:flex; justify-content:flex-end; }
+.app-dialog-actions button { background:var(--good); color:var(--on-good); border:0; border-radius:6px; padding:8px 18px; font-weight:600; cursor:pointer; }
+.app-dialog-actions #appDialogCancel { background:transparent; color:var(--text); border:1px solid var(--line); margin-right:8px; }
+#sphereWrap { position:relative; width:100%; height:62vh; background:var(--deep); }
+.patch-box { position:absolute; border:2px dashed var(--accent); background:rgba(127,209,255,.16);
   pointer-events:none; }
 .patch-panel { margin-bottom:8px; }
 .patch-panel .patch-body { padding:8px 10px 10px; }
 .patch-canvas { display:block; margin:0 auto 7px; max-width:100%; max-height:18vh;
-  background:#000; border-radius:6px; touch-action:none; cursor:crosshair; }
+  background:var(--deep); border-radius:6px; touch-action:none; cursor:crosshair; }
 .patch-brush { display:flex; align-items:center; gap:8px; margin:0 0 7px; }
 .patch-brush label { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--muted); }
 .patch-brush input[type=range] { width:84px; }
@@ -186,7 +203,7 @@ button:disabled { cursor:default; opacity:.5; }
 /* Fullscreen editing: the sphere takes the window and the controls float over
    it, fading out of the way while the floor is being worked on. */
 #panoPanel.patch-fullscreen { position:fixed; inset:0; z-index:40; margin:0; border:0;
-  border-radius:0; background:#0b0d10; padding:6px 10px; overflow:hidden; }
+  border-radius:0; background:var(--deep); padding:6px 10px; overflow:hidden; }
 #panoPanel.patch-fullscreen .toolbar { margin-bottom:6px; }
 #panoPanel.patch-fullscreen .pano-editor-shell { grid-template-columns:minmax(0,1fr);
   height:calc(100vh - 58px); }
@@ -205,7 +222,7 @@ button:disabled { cursor:default; opacity:.5; }
 #patchSavePano { flex:1 1 100%; }
 #sphereCanvas { width:100%; height:100%; display:block; cursor:grab; }
 #sphereWrap .sphere-hint { position:absolute; left:10px; bottom:8px; font-size:11px;
-  color:#cfd8e3; background:rgba(0,0,0,0.45); padding:3px 7px; border-radius:5px; pointer-events:none; }
+  color:var(--muted); background:rgba(0,0,0,0.45); padding:3px 7px; border-radius:5px; pointer-events:none; }
 #progressModal { display:none; position:fixed; inset:0; z-index:20; align-items:center;
                 justify-content:center; background:#0009; }
 #progressModal.visible { display:flex; }
@@ -213,7 +230,7 @@ button:disabled { cursor:default; opacity:.5; }
                  border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 40px #000b; }
 .progress-card h3 { margin:0 0 8px; }
 .progress-card p { min-height:36px; margin:8px 0 12px; }
-.progress-track { height:14px; overflow:hidden; background:#0b0e13; border:1px solid var(--line); border-radius:8px; }
+.progress-track { height:14px; overflow:hidden; background:var(--deep); border:1px solid var(--line); border-radius:8px; }
 .progress-fill { width:0%; height:100%; background:var(--good); transition:width .2s ease; }
 .progress-meta { display:flex; justify-content:space-between; margin-top:8px; color:var(--muted); }
 .summary { display:none !important; }
@@ -221,27 +238,30 @@ button:disabled { cursor:default; opacity:.5; }
 .card b { display:block; font-size:21px; margin-top:4px; }
 .muted { color:var(--muted); }
 .toolbar { display:flex; gap:8px; align-items:center; margin-bottom:12px; }
-.toolbar button { background:#293241; color:var(--text); }
+.toolbar button { background:var(--surface); color:var(--text); }
 #pairList { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
-.pair { padding:7px 9px; font-weight:600; border:1px solid var(--line); background:#242b35; color:var(--text); }
+.pair { padding:7px 9px; font-weight:600; border:1px solid var(--line); background:var(--surface-2); color:var(--text); }
 .pair.good { border-color:var(--good); }
 .pair.bad { border-color:var(--bad); }
 .pair.selected { outline:2px solid white; }
-.viewer { background:#090b0e; border:1px solid var(--line); border-radius:8px; padding:8px; text-align:center; min-height:160px; }
+.viewer { background:var(--deep); border:1px solid var(--line); border-radius:8px; padding:8px; text-align:center; min-height:160px; }
 .viewer img { max-width:100%; max-height:62vh; object-fit:contain; }
 #panoPanel .viewer { padding:0; }
 #panoPanel .viewer img { display:block; width:100%; max-width:none; max-height:none; height:auto; object-fit:contain; }
 .pano-editor-shell { display:grid; grid-template-columns:minmax(0,1fr) 280px; gap:12px; align-items:start; }
-.pano-editor-sidebar { background:#14181f; border:1px solid var(--line); border-radius:8px; padding:8px; align-self:start; }
-.pano-editor-sidebar details { border:1px solid var(--line); border-radius:6px; margin-bottom:8px; background:#202631; }
+/* Keep the picture in view while the right-hand menus scroll past it. */
+.pano-editor-shell .viewer { position:sticky; top:12px; }
+.pano-editor-sidebar { background:var(--surface-2); border:1px solid var(--line); border-radius:8px; padding:8px; align-self:start; }
+.pano-editor-sidebar details { border:1px solid var(--line); border-radius:6px; margin-bottom:8px; background:var(--surface-2); }
 .pano-editor-sidebar details:last-child { margin-bottom:0; }
 .pano-editor-sidebar summary { cursor:pointer; padding:9px 10px; color:var(--text); font-weight:700; }
 .pano-editor-sidebar .pano-settings-body { padding:2px 10px 10px; }
+.pano-sep { border:0; border-top:1px solid var(--line); margin:10px 0; }
 .pano-editor-sidebar label { margin-top:8px; font-size:12px; }
 .pano-editor-sidebar label:first-child { margin-top:2px; }
 .pano-editor-sidebar input[type="range"] { width:100%; padding:0; accent-color:var(--good); }
 .pano-range { display:grid; grid-template-columns:minmax(0,1fr) 54px; gap:8px; align-items:center; margin-top:4px; }
-.pano-range output { padding:6px 7px; color:var(--text); background:#0d1015; border:1px solid var(--line); border-radius:5px; text-align:center; font-variant-numeric:tabular-nums; }
+.pano-range output { padding:6px 7px; color:var(--text); background:var(--field); border:1px solid var(--line); border-radius:5px; text-align:center; font-variant-numeric:tabular-nums; }
 .pano-editor-sidebar .check-label { display:flex; gap:7px; align-items:center; color:var(--text); }
 .pano-editor-sidebar .check-label input { width:auto; }
 .pano-editor-sidebar .settings-note { font-size:11px; line-height:1.35; }
@@ -275,28 +295,28 @@ button:disabled { cursor:default; opacity:.5; }
 .source-card { position:relative; flex:0 0 108px; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:5px; }
 .source-card[draggable="true"] { cursor:grab; }
 .source-card.dragging { opacity:.45; border-color:var(--good); }
-.source-card img { display:block; width:96px; height:112px; object-fit:contain; background:#090b0e; border-radius:4px; }
-.source-number { position:absolute; top:8px; left:8px; min-width:18px; padding:1px 4px; border-radius:3px; background:#fff; color:#111; font-weight:800; line-height:17px; text-align:center; }
-.source-remove { position:absolute; top:5px; right:5px; width:20px; height:20px; margin:0; padding:0; border-radius:50%; background:#3a2530; color:#ffd8df; font-size:16px; line-height:18px; }
-.editor { background:#090b0e; border:1px solid var(--line); border-radius:8px; padding:8px; }
+.source-card img { display:block; width:96px; height:112px; object-fit:contain; background:var(--deep); border-radius:4px; }
+.source-number { position:absolute; top:8px; left:8px; min-width:18px; padding:1px 4px; border-radius:3px; background:#fff; color:var(--deep); font-weight:800; line-height:17px; text-align:center; }
+.source-remove { position:absolute; top:5px; right:5px; width:20px; height:20px; margin:0; padding:0; border-radius:50%; background:#4a2028; color:#ffe1e4; font-size:16px; line-height:18px; }
+.editor { background:var(--deep); border:1px solid var(--line); border-radius:8px; padding:8px; }
 .editor-help { color:var(--muted); margin:8px 0; }
 .pair-picker { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:10px 0; }
 .image-choice-strip { display:flex; gap:6px; overflow-x:auto; padding:4px 0 8px; }
-.image-choice { position:relative; flex:0 0 74px; padding:3px; background:#242b35; color:var(--text); border:2px solid var(--line); }
-.image-choice.active { border-color:#fff; outline:2px solid #6d8fd1; }
-.image-choice img { display:block; width:64px; height:48px; object-fit:contain; background:#090b0e; }
-.image-choice span { position:absolute; top:5px; left:5px; min-width:18px; padding:1px 4px; border-radius:3px; background:#fff; color:#111; font-weight:800; }
+.image-choice { position:relative; flex:0 0 74px; padding:3px; background:var(--surface-2); color:var(--text); border:2px solid var(--line); }
+.image-choice.active { border-color:#fff; outline:2px solid var(--accent); }
+.image-choice img { display:block; width:64px; height:48px; object-fit:contain; background:var(--deep); }
+.image-choice span { position:absolute; top:5px; left:5px; min-width:18px; padding:1px 4px; border-radius:3px; background:#fff; color:var(--deep); font-weight:800; }
 .control-workbench { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; }
-.control-pane { min-width:0; background:#090b0e; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+.control-pane { min-width:0; background:var(--deep); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
 .control-pane-title { padding:7px 9px; font-weight:700; border-bottom:1px solid var(--line); }
-.control-viewport { height:58vh; overflow:auto; background:#050608; }
+.control-viewport { height:58vh; overflow:auto; background:var(--deep); }
 .control-viewport img { display:block; max-width:none; cursor:crosshair; }
 .control-stage { position:relative; width:max-content; min-width:100%; }
 .control-stage img { position:relative; display:block; z-index:1; }
 .editor-overlay { position:absolute; inset:0; z-index:2; pointer-events:none; }
 .editor-point { position:absolute; transform:translate(-50%,-50%); width:14px; height:14px;
                 padding:0; border:0; background:transparent;
-                color:#ffe45c; font-family:Arial,sans-serif; font-size:11px;
+                color:var(--warn); font-family:Arial,sans-serif; font-size:11px;
                 font-weight:700; line-height:14px; text-align:left;
                 text-shadow:0 1px 1px #000; -webkit-font-smoothing:antialiased;
                 pointer-events:auto; cursor:grab; touch-action:none; z-index:4; }
@@ -307,26 +327,26 @@ button:disabled { cursor:default; opacity:.5; }
 .editor-point-label { position:absolute; left:10px; top:50%;
                       transform:translateY(-50%); white-space:nowrap;
                       pointer-events:none; }
-.editor-point.manual { color:#19e6a0; cursor:grab; }
-.editor-point.pending { color:#70a7ff; cursor:grab; font-size:11px; }
+.editor-point.manual { color:var(--good); cursor:grab; }
+.editor-point.pending { color:var(--accent); cursor:grab; font-size:11px; }
 .editor-point:active { cursor:grabbing; }
 .editor-sight { position:absolute; display:none; transform:translate(-50%,-50%);
                 color:#fff; font-size:18px; font-weight:900; text-shadow:0 0 3px #000;
                 pointer-events:none; }
 .editor-magnifier { position:absolute; display:none; width:96px; height:96px;
                     border:2px solid #fff; border-radius:50%; overflow:hidden;
-                    box-shadow:0 2px 12px #000b; background:#111; pointer-events:none; z-index:3; }
+                    box-shadow:0 2px 12px #000b; background:var(--deep); pointer-events:none; z-index:3; }
 .editor-magnifier canvas { display:block; width:96px; height:96px; }
 .control-tools { display:flex; align-items:center; justify-content:center; gap:8px; margin-top:8px; }
-.control-tools button { padding:6px 10px; background:#293241; color:var(--text); }
+.control-tools button { padding:6px 10px; background:var(--surface); color:var(--text); }
 .control-tools span { min-width:58px; text-align:center; color:var(--muted); }
 .editor-actions { display:flex; justify-content:flex-end; margin-top:10px; }
-.editor-actions button { background:var(--good); color:#07120b; padding:8px 14px; font-weight:700; }
+.editor-actions button { background:var(--good); color:var(--on-good); padding:8px 14px; font-weight:700; }
 .editor-help { color:var(--muted); margin:8px 0; }
 .editor-topbar { display:flex; align-items:center; gap:12px; padding:0 0 10px; }
 .editor-topbar strong { flex:1; font-size:18px; }
-.editor-topbar button { background:#293241; color:var(--text); padding:7px 11px; }
-.editor-topbar #editorMerge { background:var(--good); color:#07120b; }
+.editor-topbar button { background:var(--surface); color:var(--text); padding:7px 11px; }
+.editor-topbar #editorMerge { background:var(--good); color:var(--on-good); }
 body.editor-page { overflow-y:auto; overflow-x:hidden; }
 body.editor-page header, body.editor-page > main > aside,
 body.editor-page section > :not(#controlEditor) { display:none !important; }
@@ -351,18 +371,18 @@ td:first-child { color:var(--muted); width:42%; }
   .inline-project-controls .setup-grid { grid-template-columns:1fr 1fr; }
 }
 
-#maskEditor { position:fixed; inset:0; z-index:60; background:#0b0e13f2; display:flex; flex-direction:column; padding:14px 18px; gap:10px; }
+#maskEditor { position:fixed; inset:0; z-index:60; background:#011d1ff2; display:flex; flex-direction:column; padding:14px 18px; gap:10px; }
 #maskEditor[hidden] { display:none; }
 .mask-head { display:flex; align-items:center; gap:14px; }
 .mask-head strong { font-size:16px; }
 .mask-head span { color:var(--muted); font-size:13px; flex:1; }
 .mask-body { flex:1; display:flex; gap:12px; min-height:0; }
 .mask-strip { width:120px; overflow:auto; display:flex; flex-direction:column; gap:6px; }
-.mask-strip button { padding:0; border:2px solid transparent; background:#111; }
+.mask-strip button { padding:0; border:2px solid transparent; background:var(--deep); }
 .mask-strip button.active { border-color:var(--good); }
 .mask-strip img { display:block; width:100%; }
 .mask-canvas-wrap { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; overflow:auto; }
-#maskCanvas { cursor:none; background:#000; }
+#maskCanvas { cursor:none; background:var(--deep); }
 #maskCursor { position:fixed; border:1.5px solid #fff; border-radius:50%; pointer-events:none; z-index:70; display:none; box-shadow:0 0 0 1px #0008 inset; }
 .mask-tools { width:170px; display:flex; flex-direction:column; gap:8px; }
 .mask-tools button.active { background:var(--bad); color:#fff; }
@@ -378,7 +398,7 @@ td:first-child { color:var(--muted); width:42%; }
    gap value instead of nine blocks with their own margins. */
 #inlineProjectControls {
   display:flex; flex-direction:column; gap:10px;
-  border-left:3px solid #657997; padding-left:12px;
+  border-left:3px solid var(--line); padding-left:12px;
 }
 #inlineProjectControls > .step {
   border-left:0; border-top:0; padding:0; margin:0; max-width:none;
@@ -391,6 +411,13 @@ td:first-child { color:var(--muted); width:42%; }
 </style>
 </head>
 <body>
+<div id="appDialog" class="app-dialog-backdrop" hidden>
+  <div class="app-dialog" role="dialog" aria-modal="true" aria-labelledby="appDialogTitle">
+    <h3 id="appDialogTitle"></h3>
+    <p id="appDialogMessage"></p>
+    <div class="app-dialog-actions"><button id="appDialogCancel" type="button" hidden>Cancel</button><button id="appDialogOk" type="button">OK</button></div>
+  </div>
+</div>
 <div id="progressModal" role="status" aria-live="polite">
   <div class="progress-card">
     <h3 id="progressTitle">Working…</h3>
@@ -422,6 +449,7 @@ td:first-child { color:var(--muted); width:42%; }
   <p id="updateSummary">Checking…</p>
   <code id="updateCommand" hidden></code>
   <div class="update-actions">
+    <button id="updateInstall" hidden>Install update</button>
     <button id="updateCopy" hidden>Copy install command</button>
     <button id="updateFolder">Choose build folder…</button>
   </div>
@@ -462,15 +490,13 @@ td:first-child { color:var(--muted); width:42%; }
         <div class="workflow-step"><span class="step-number">4</span>
           <button id="preview" class="tip" data-tip="Stitch the solved cameras into the panorama. This is the slow step: warping, seam finding and blending." disabled>Stitch Image</button><span class="step-done" id="done4" hidden>-done</span></div>
         <div class="workflow-step"><span class="step-number">5</span>
-          <button id="openViewer" class="tip" data-tip="Open the stitched panorama in SphereView and look around it in 360 degrees." disabled>Open in SphereView</button><span class="step-done" id="done5" hidden>-done</span></div>
+          <button id="openViewer" class="tip" data-tip="Open the stitched panorama in the 360 viewer and look around it." disabled>Open in 360 viewer</button><span class="step-done" id="done5" hidden>-done</span></div>
         <div class="workflow-step"><span class="step-number">6</span>
           <button id="controlEditorButton" class="tip" data-tip="Add manual control points where automatic matching struggled. Choose a pair, then click the same feature in both images." disabled>Control Points</button><span class="step-done" id="done6" hidden>-done</span></div>
         <div class="workflow-step"><span class="step-number">7</span>
           <button id="maskButton" class="tip" data-tip="Paint over the tripod, pano head or hands in the frames that see them. Available once the cameras are aligned; the masks are applied by the next Stitch Image." disabled>Masking</button><span class="step-done" id="done7" hidden>-done</span></div>
         <div class="workflow-step"><span class="step-number">8</span>
-          <button id="mergeImages" class="tip" data-tip="Re-solve the cameras with the current masks and control points, without stitching. Use it after masking to check the alignment improved." disabled>Refine Image</button><span class="step-done" id="done8" hidden>-done</span></div>
-        <div class="workflow-step"><span class="step-number">9</span>
-          <button id="save" class="tip" data-tip="Write the finished panorama as a 2:1 equirectangular image. You choose the location in the save dialog." disabled>Save Finished Panorama</button><span class="step-done" id="done9" hidden>-done</span></div>
+          <button id="save" class="tip" data-tip="Write the panorama as it looks now, including colour edits. You choose the location; no re-stitch is needed." disabled>Save Finished Panorama</button><span class="step-done" id="done8" hidden>-done</span></div>
         <input id="savePath" type="hidden" value="__DEFAULT_SAVE__">
       </div>
     </div>
@@ -493,7 +519,7 @@ td:first-child { color:var(--muted); width:42%; }
       <label>Compression<input id="toneCompression" type="number" min="0" max="1" step="0.01" value="0.15"></label>
     </details>
     <details class="settings-group" hidden><summary>Colour and finish</summary>
-      <label class="check-label"><input id="whiteBalance" type="checkbox" checked> Automatic white balance</label>
+      <label class="check-label"><input id="whiteBalance" type="checkbox"> Automatic white balance</label>
       <label class="check-label"><input id="postProcess" type="checkbox" checked> Apply post process</label>
       <label>Final exposure (EV)<input id="postExposure" type="number" min="-3" max="3" step="0.01" value="0"></label>
       <label>Saturation<input id="postSaturation" type="number" min="0" max="2" step="0.01" value="1.0"></label>
@@ -526,7 +552,7 @@ td:first-child { color:var(--muted); width:42%; }
     <table id="pairTable" hidden></table>
   </div>
   <div id="controlEditor" hidden>
-    <div class="editor-topbar"><button id="editorBack" type="button">← Project</button><strong>Control Points</strong></div>
+    <div class="editor-topbar"><button id="editorBack" type="button">← Back to main menu</button><strong>Control Points</strong></div>
     <h3>Manual control points</h3>
     <p class="editor-help">Choose any image number on each side. Detected inlier points are numbered in both views. Zoom stays synchronized; pan each image independently with its scrollbars. Click the exact feature on the left, then click the exact matching feature on the right to save it as M1, M2, and so on. No automatic right-side guess is used. A click never moves a point; drag only after moving the pointer at least 5 pixels.</p>
     <div class="pair-picker">
@@ -545,7 +571,8 @@ td:first-child { color:var(--muted); width:42%; }
     <div class="toolbar"><strong>Panorama</strong><button id="sphereToggle" disabled>360 view</button>
     <button id="nadirPatch" disabled>Nadir Patch Editor</button>
     <button id="panoFullscreen" disabled>Fullscreen</button>
-    <button id="panoMapToggle" disabled>Show stitch map</button><span class="muted">red lines = seam ownership · labels = source image numbers</span></div>
+    <button id="panoMapToggle" disabled>Show stitch map</button>
+    <button id="panoSave" disabled>Save image…</button><span id="saveState" class="save-state"></span><span class="muted">red lines = seam ownership · labels = source image numbers</span></div>
     <div class="pano-editor-shell">
       <div class="viewer">
         <div id="panoEmpty" class="empty">A panorama will appear here after stitching.</div>
@@ -578,38 +605,38 @@ td:first-child { color:var(--muted); width:42%; }
             <p class="muted" id="patchHint">Drag a corner to resize, the middle to move.</p>
           </div>
         </details>
-        <details open><summary>Display</summary><div class="pano-settings-body">
-          <label class="check-label"><input id="panoShowMap" type="checkbox" disabled> Show red stitch map</label>
-          <p class="settings-note">The map is diagnostic only. It does not alter the clean saved panorama.</p>
+        <details open><summary>Optimizer — exposure &amp; colour</summary><div class="pano-settings-body">
+          <label class="check-label"><input id="panoExposureCompensation" type="checkbox" checked> Optimize exposure</label>
+          <label class="check-label"><input id="panoWhiteBalance" type="checkbox"> Optimize white balance</label>
+          <p class="settings-note">Fits each frame's brightness (and, if
+            ticked, its colour) to its neighbours from the pixels they share.
+            It never changes geometry. Off means the frames' own exposure and
+            white balance. The per-image sliders below are added on top.</p>
         </div></details>
-        <details open><summary>Blending</summary><div class="pano-settings-body">
-          <label class="check-label"><input id="panoExposureCompensation" type="checkbox" checked> Exposure compensation</label>
-          <p class="settings-note">Evens out brightness between frames when it
-            re-renders. Leave it on unless one side of a join looks brighter.</p>
-        </div></details>
-        <details id="panoImageExposure" open><summary>Per-image exposure</summary><div class="pano-settings-body">
-          <p class="settings-note">EV offset for each source image. Use it when one frame is brighter than its neighbours; 0 leaves the automatic gain alone.</p>
+        <details id="panoImageExposure"><summary>Image exposure (EV)</summary><div class="pano-settings-body">
+          <p class="settings-note">One slider per image; 0 = no offset. This
+            offsets that frame's exposure on top of the Optimizer and applies
+            immediately. Use it to fix one frame that is too bright or too
+            dark.</p>
           <div id="imageExposureList"></div>
           <button id="imageExposureReset" type="button">Reset all to 0</button>
         </div></details>
-        <p class="settings-note">Seam finding and blend width are tuned
-            during stitching and are not exposed here, because changing them
-            mid-session breaks an alignment that has already been solved.</p>
         <details><summary>Tone mapping</summary><div class="pano-settings-body">
-          <label class="check-label"><input id="panoToneMapping" type="checkbox"> Apply tone mapping</label>
-          <label>Brightness<div class="pano-range"><input id="panoToneBrightness" type="range" min="-1" max="1" step="0.01"><output data-value-for="panoToneBrightness">0.20</output></div></label>
+          <label class="check-label"><input id="panoToneMapping" type="checkbox" checked> Apply tone mapping</label>
+          <label>Target brightness<div class="pano-range"><input id="panoToneBrightness" type="range" min="-1" max="1" step="0.01"><output data-value-for="panoToneBrightness">0.20</output></div></label>
           <label>Boost shadows<div class="pano-range"><input id="panoToneShadows" type="range" min="0" max="1" step="0.01"><output data-value-for="panoToneShadows">0.18</output></div></label>
-          <label>Reduce highlights<div class="pano-range"><input id="panoToneHighlights" type="range" min="0" max="1" step="0.01"><output data-value-for="panoToneHighlights">0.12</output></div></label>
+          <label>Reduce highlights<div class="pano-range"><input id="panoToneHighlights" type="range" min="0" max="0.8" step="0.01"><output data-value-for="panoToneHighlights">0.12</output></div></label>
           <label>Compression<div class="pano-range"><input id="panoToneCompression" type="range" min="0" max="1" step="0.01"><output data-value-for="panoToneCompression">0.15</output></div></label>
-        </div></details>
-        <details><summary>White balance</summary><div class="pano-settings-body">
-          <label class="check-label"><input id="panoWhiteBalance" type="checkbox"> Automatic white balance</label>
-        </div></details>
-        <details><summary>Post process</summary><div class="pano-settings-body">
-          <label class="check-label"><input id="panoPostProcess" type="checkbox"> Apply post process</label>
-          <label>Exposure (EV)<div class="pano-range"><input id="panoPostExposure" type="range" min="-3" max="3" step="0.01"><output data-value-for="panoPostExposure">0.00</output></div></label>
+          <p class="settings-note">This is applied to the finished panorama —
+            one look for the whole image, not a per-frame exposure fix. A
+            slider only changes the image while <b>Apply tone mapping</b> is
+            ticked.</p>
+          <hr class="pano-sep">
+          <label class="check-label"><input id="panoPostProcess" type="checkbox" checked> Apply final adjustment</label>
+          <label>Post exposure (EV)<div class="pano-range"><input id="panoPostExposure" type="range" min="-3" max="3" step="0.01"><output data-value-for="panoPostExposure">0.00</output></div></label>
           <label>Saturation<div class="pano-range"><input id="panoPostSaturation" type="range" min="0" max="2" step="0.01"><output data-value-for="panoPostSaturation">1.00</output></div></label>
-          <p class="settings-note">Changes are rendered automatically after you move a control.</p>
+          <p class="settings-note">Final exposure and saturation, applied to
+            the finished panorama after tone mapping.</p>
         </div></details>
       </div>
     </div>
@@ -632,7 +659,7 @@ td:first-child { color:var(--muted); width:42%; }
       <label class="check-label"><input id="maskShow" type="checkbox" checked> Show mask</label>
       <button id="maskInvert">Invert mask</button>
       <button id="maskClear">Clear mask</button>
-      <button id="maskOptimize" style="background:#536783;color:var(--text);">Save &amp; re-stitch</button>
+      <button id="maskOptimize" style="background:var(--surface);color:var(--text);">Save &amp; re-stitch</button>
       <p class="settings-note" id="maskReadout">Hidden: 0.0%</p>
       <p class="settings-note">Saved automatically when you release the brush.</p>
     </div>
@@ -654,6 +681,7 @@ const stepSeconds = {};
 let alignStartedAt = 0;
 let stitchStartedAt = 0;
 let stitchActive = false;
+let pendingStitchAfterMerge = false;
 let stitchTimes = [];
 let alignSeconds = null;
 function clockTime(seconds) {
@@ -719,7 +747,7 @@ function applyStepGating(data) {
   // cameras, otherwise there is nothing to mask against.
   $("maskButton").disabled = !aligned;
   $("save").disabled = !stitched;
-  $("mergeImages").disabled = !needsOptimization;
+  if ($("mergeImages")) if ($("mergeImages")) $("mergeImages").disabled = !needsOptimization;
   $("editorMerge").disabled = !needsOptimization;
 }
 const $ = id => document.getElementById(id);
@@ -733,6 +761,7 @@ let selectedIndex = -1;
 let viewMode = "points";
 let manualPoints = {};
 let pendingPoint = null;
+let manualPointBroadcastTimer = null;
 const editorParams = new URLSearchParams(window.location.search);
 const editorPage = editorParams.get("control-editor") === "1";
 let editorLeftIndex = Number.isInteger(Number(editorParams.get("left"))) ? Number(editorParams.get("left")) : -1;
@@ -927,7 +956,7 @@ function sphereDraw() {
   const cy = Math.cos(sphere.yaw), sy = Math.sin(sphere.yaw);
   const cp = Math.cos(sphere.pitch), sp = Math.sin(sphere.pitch);
   for (let y = 0; y < h; y++) {
-    const vy = (y - h / 2) / focal;
+    const vy = (h / 2 - y) / focal;
     for (let x = 0; x < w; x++) {
       const vx = (x - w / 2) / focal;
       // camera space ray, then yaw/pitch
@@ -1044,7 +1073,7 @@ function patchProject(d) {
   if (dz2 <= 1e-4) return null;
   const focal = (canvas.height / 2) / Math.tan(sphere.fov / 2);
   return [canvas.width / 2 + (dx / dz2) * focal,
-          canvas.height / 2 + (dy / dz2) * focal];
+          canvas.height / 2 - (dy / dz2) * focal];
 }
 
 function patchCorners() {
@@ -1590,6 +1619,44 @@ function showProgress(title, detail, percent = 0, cancellable = false) {
     progressTimer = setInterval(progressTick, 1000);
   }
 }
+
+let appDialogResolve = null;
+function appDialogClose(result) {
+  const dialog = $("appDialog");
+  if (dialog) dialog.hidden = true;
+  if (appDialogResolve) {
+    const resolve = appDialogResolve;
+    appDialogResolve = null;
+    resolve(result);
+  }
+}
+function showAppDialog(title, message) {
+  const dialog = $("appDialog");
+  if (!dialog) { window.alert(message); return; }
+  $("appDialogTitle").textContent = title || "Panostitch";
+  $("appDialogMessage").textContent = message || "";
+  if ($("appDialogCancel")) $("appDialogCancel").hidden = true;
+  dialog.hidden = false;
+  $("appDialogOk").focus();
+}
+function showAppConfirm(title, message) {
+  return new Promise(resolve => {
+    const dialog = $("appDialog");
+    if (!dialog) { resolve(window.confirm(message)); return; }
+    appDialogResolve = resolve;
+    $("appDialogTitle").textContent = title || "Panostitch";
+    $("appDialogMessage").textContent = message || "";
+    if ($("appDialogCancel")) $("appDialogCancel").hidden = false;
+    dialog.hidden = false;
+    $("appDialogOk").focus();
+  });
+}
+if ($("appDialogOk")) $("appDialogOk").onclick = () => appDialogClose(true);
+if ($("appDialogCancel")) $("appDialogCancel").onclick = () => appDialogClose(false);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && $("appDialog") && !$("appDialog").hidden) appDialogClose(false);
+});
+
 function updateProgress(data) {
   if (data.status !== "running") {
     hideProgress();
@@ -1624,11 +1691,11 @@ function clearAlignmentResults() {
   reports = []; selectedIndex = -1; $("pairList").innerHTML = ""; $("pairTable").hidden = true;
   $("viewerEmpty").hidden = false; $("viewerImg").hidden = true; $("viewerImg").removeAttribute("src");
   $("controlEditor").hidden = true; $("panoEmpty").hidden = false; $("panoEmpty").textContent = "A panorama will appear here after stitching."; $("panoImg").hidden = true; $("panoImg").removeAttribute("src");
-  panoramaBase = ""; panoramaOverlay = ""; showPanoramaOverlay = false; panoramaDisplayChosen = false; $("panoMapToggle").disabled = true; $("panoMapToggle").textContent = "Show stitch map"; $("panoShowMap").disabled = true; $("panoShowMap").checked = false;
+  panoramaBase = ""; panoramaOverlay = ""; showPanoramaOverlay = false; panoramaDisplayChosen = false; $("panoMapToggle").disabled = true; $("panoMapToggle").textContent = "Show stitch map";
   $("alignmentResults").hidden = false; $("panoPanel").hidden = false;
   $("postAlignActions").hidden = false;
   $("verified").textContent = "—"; $("best").textContent = "—"; $("result").textContent = "—"; $("result").className = ""; $("optimizer").textContent = "—";
-  needsOptimization = false; editorDirty = false; $("preview").textContent = "Stitch Image"; $("save").disabled = true; $("openViewer").disabled = true; $("controlEditorButton").disabled = true; $("mergeImages").disabled = true; $("editorMerge").disabled = true;
+  needsOptimization = false; editorDirty = false; $("preview").textContent = "Stitch Image"; $("save").disabled = true; $("openViewer").disabled = true; $("controlEditorButton").disabled = true; if ($("mergeImages")) if ($("mergeImages")) $("mergeImages").disabled = true; $("editorMerge").disabled = true;
   editorLeftIndex = -1; editorRightIndex = -1; editorControlPoints = []; pendingPoint = null; editorZoom = 0.14; editorFit = false;
 }
 function resetView() { sourceEntries = []; removedSources.clear(); manualPoints = {}; pendingProject = null; clearAlignmentResults(); updateProjectSteps(); $("sourceImages").innerHTML = ""; $("sourceStatus").textContent = "No images loaded."; $("images").textContent = "—"; $("preview").disabled = true; setStatus("View reset."); }
@@ -1646,7 +1713,7 @@ async function resetEverything() {
   resetSteps();
   $("preview").disabled = true; $("openViewer").disabled = true;
   $("controlEditorButton").disabled = true; $("maskButton").disabled = true;
-  $("save").disabled = true; $("mergeImages").disabled = true;
+  $("save").disabled = true; if ($("mergeImages")) if ($("mergeImages")) $("mergeImages").disabled = true;
   $("path").value = ""; folderSelected = false;
   setProjectSettings({}); $("savePath").value = DEFAULT_SAVE;
   $("recoveryBar").hidden = true;
@@ -1680,7 +1747,7 @@ function projectSnapshot() {
   return {
     ...saved,
     format: "panostitch-project",
-    version: 2,
+    version: 3,
     image_folder: $("path").value.trim(),
     excluded_images: excluded,
     image_order: selected.length ? selected : (saved.image_order || []),
@@ -1756,11 +1823,10 @@ async function loadSystemInfo() {
   const option = $("outputRes") ? $("outputRes").querySelector('option[value="full"]') : null;
   if (!option) return;
   try {
-    const data = await (await fetch("/api/system")).json();
-    if (!data.available_gb) return;
-    option.textContent = data.full_gb > data.available_gb
-      ? `Full resolution — about 112 MP, needs ${data.full_gb} GB, machine has ${data.available_gb} GB free`
-      : `Full resolution — about 112 MP, needs ${data.full_gb} GB`;
+    // Native output is composed in bands, so its working set is a strip,
+    // not the whole 112 MP panorama.  The old 16 GB warning described the
+    // all-in-memory path and is no longer the constraint.
+    option.textContent = "Full resolution — about 112 MP, banded render (about 3.5 GB, slower)";
   } catch (error) { /* leave the plain label */ }
 }
 loadEditors();
@@ -1806,13 +1872,13 @@ function setProjectSettings(settings) {
   $("exposureCompensation").checked = values.exposure_compensation ?? true;
   $("findOptimumSeams").checked = values.find_optimum_seams ?? true;
   $("blendBands").value = values.blend_bands ?? 4;
-  $("toneMapping").checked = values.tone_mapping ?? false;
+  $("toneMapping").checked = values.tone_mapping ?? true;
   $("toneBrightness").value = values.tone_brightness ?? 0.20;
   $("toneShadows").value = values.tone_shadow_boost ?? 0.18;
   $("toneHighlights").value = values.tone_highlight_reduce ?? 0.12;
   $("toneCompression").value = values.tone_compression ?? 0.15;
   $("whiteBalance").checked = values.white_balance ?? false;
-  $("postProcess").checked = values.post_process ?? false;
+  $("postProcess").checked = values.post_process ?? true;
   $("postExposure").value = values.post_exposure_ev ?? 0.0;
   $("postSaturation").value = values.post_saturation ?? 1.0;
   imageExposureEv = {...(values.image_exposure_ev || {})};
@@ -1872,7 +1938,6 @@ function updatePanoValueLabels() {
 function setPanoMapVisible(visible) {
   panoramaDisplayChosen = true;
   showPanoramaOverlay = Boolean(visible && panoramaOverlay);
-  $("panoShowMap").checked = showPanoramaOverlay;
   $("panoMapToggle").textContent = showPanoramaOverlay ? "Show panorama" : "Show stitch map";
   const stateImage = $("panoImg");
   if (stateImage && (panoramaBase || panoramaOverlay)) {
@@ -1917,8 +1982,8 @@ async function paintedMaskCount() {
 async function newProject() {
   const painted = await paintedMaskCount();
   if (painted) {
-    if (!window.confirm(`You have painted masks on ${painted} image(s). They are only kept if you save the project first. Start a new project and lose them?`)) return;
-  } else if (!window.confirm("Start a new project? Unsaved project settings and alignment results will be cleared, but image files will not be deleted.")) return;
+    if (!(await showAppConfirm("Start a new project", `You have painted masks on ${painted} image(s). They are only kept if you save the project first. Start a new project and lose them?`))) return;
+  } else if (!(await showAppConfirm("Start a new project", "Start a new project? Unsaved project settings and alignment results will be cleared, but image files will not be deleted."))) return;
   const response = await fetch("/api/new-project", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
   const data = await response.json();
   if (!response.ok) { setStatus(data.error || "Finish or cancel the current operation first."); return; }
@@ -1926,7 +1991,7 @@ async function newProject() {
   resetSteps();
   $("preview").disabled = true; $("openViewer").disabled = true;
   $("controlEditorButton").disabled = true; $("maskButton").disabled = true;
-  $("save").disabled = true; $("mergeImages").disabled = true;
+  $("save").disabled = true; if ($("mergeImages")) if ($("mergeImages")) $("mergeImages").disabled = true;
   $("path").value = ""; folderSelected = false;
   setProjectSettings({}); $("savePath").value = DEFAULT_SAVE;
   setStatus("New project ready. Choose an image folder to begin.");
@@ -2034,7 +2099,11 @@ function renderImageExposure() {
       // Exposure is a gain change, not a geometry change: reuse the solved
       // seam masks and re-blend.  A "render" re-cut the seams and took about
       // ten seconds per adjustment, which made the sliders unusable.
-      scheduleLivePreview(180, "appearance");
+      scheduleLivePreview(120, "appearance_fast");
+    };
+    input.onchange = () => {
+      // Released: replace the provisional one-band blend with the exact one.
+      scheduleLivePreview(0, "appearance");
     };
     row.append(name, input, out);
     host.append(row);
@@ -2050,7 +2119,7 @@ function renderSources(data) {
   if (!recoveryApplied && data.project) {
     recoveryApplied = true;
     pendingProject = data.project;
-    manualPoints = data.project.manual_points || {};
+    if (!Object.keys(manualPoints).length) manualPoints = data.project.manual_points || {};
     $("path").value = data.project.image_folder || $("path").value;
     $("savePath").value = data.project.save_path || $("savePath").value;
     setProjectSettings(data.project.settings || {});
@@ -2062,7 +2131,7 @@ function renderSources(data) {
   // removal is reset deliberately by a folder load, a project open or Reset.
   if (pendingProject) {
     removedSources = new Set(pendingProject.excluded_images || []);
-    manualPoints = pendingProject.manual_points || {};
+    if (!Object.keys(manualPoints).length) manualPoints = pendingProject.manual_points || {};
     const savedOrder = pendingProject.image_order || [];
     if (savedOrder.length) {
       const byName = new Map(sourceEntries.map(source => [source.name, source]));
@@ -2075,6 +2144,7 @@ function renderSources(data) {
   }
   $("images").textContent = data.images ?? sourceEntries.length ?? "—";
   $("maskButton").disabled = !hasAlignment(data);
+  updateMaskBadge(data.masked_images || []);
   renderSourceCards();
   renderImageExposure();
 }
@@ -2215,12 +2285,16 @@ function markEditorNeedsOptimization(message) {
   needsOptimization = true;
   $("preview").disabled = true;
   $("preview").textContent = "Stitch Image";
-  $("mergeImages").disabled = false;
+  if ($("mergeImages")) if ($("mergeImages")) $("mergeImages").disabled = false;
   $("editorMerge").disabled = false;
   $("save").disabled = true;
   $("openViewer").disabled = true;
   if (message) $("editorStatus").textContent = message;
   scheduleRecoveryCheckpoint();
+  clearTimeout(manualPointBroadcastTimer);
+  manualPointBroadcastTimer = setTimeout(() => {
+    broadcastSession({type: "manual-points", manualPoints});
+  }, 120);
 }
 function updateManualPoint(side, manualNumber, point) {
   const key = editorPairKey();
@@ -2272,6 +2346,12 @@ function startManualDrag(side, manualNumber, event) {
     draggingManual = null;
     if (!moved && pendingPoint && side === "right") {
       commitPendingEditorPoint(editorPointFromClient(image, endEvent.clientX, endEvent.clientY));
+    } else if (!moved && !pendingPoint && side === "left") {
+      // Clicking an existing manual marker must start a new pair just as
+      // clicking an automatic marker does; otherwise, once a few points are
+      // placed over the same features, the next left click silently does
+      // nothing and the right click never produces its pin.
+      setPendingEditorPoint(editorPointFromClient(image, endEvent.clientX, endEvent.clientY));
     } else if (!moved) {
       renderEditorPoints();
     }
@@ -2534,7 +2614,12 @@ function showEditor() {
   const rightSource = sourceByImageIndex(editorRightIndex);
   if (!r || !leftSource || !rightSource) return;
   const pairKey = `${editorLeftIndex}-${editorRightIndex}`;
-  if (pairKey !== lastEditorPair) { lastEditorPair = pairKey; editorZoom = 0.14; editorFit = false; }
+  if (pairKey !== lastEditorPair) {
+    lastEditorPair = pairKey;
+    editorZoom = 0.14;
+    editorFit = false;
+    pendingPoint = null;
+  }
   $("editorLeftLabel").textContent = `Image ${leftSource.index}: ${leftSource.name}`;
   $("editorRightLabel").textContent = `Image ${rightSource.index}: ${rightSource.name}`;
   const leftName = leftSource.editor || leftSource.thumbnail;
@@ -2611,14 +2696,117 @@ function selectPair(index) {
   $("pairTable").hidden = false; $("pairTable").innerHTML = rows.map(x => `<tr><td>${x[0]}</td><td>${x[1]}</td></tr>`).join("");
   if (!$("controlEditor").hidden) showEditor();
 }
-function render(data) {
-  const manualTotal = Object.values(data.manual_points || {}).reduce(
-    (count, list) => count + (list ? list.length : 0), 0);
-  if (manualTotal > 0) {
-    markStep(6);
-    const badge = document.getElementById("done6");
-    if (badge) badge.textContent = `- done (${manualTotal})`;
+const sessionChannel = ("BroadcastChannel" in window)
+  ? new BroadcastChannel("panostitch-session") : null;
+function broadcastSession(message) {
+  if (sessionChannel) sessionChannel.postMessage(message);
+  if (window.opener && !window.opener.closed) {
+    try { window.opener.postMessage(message, location.origin); } catch (error) {}
   }
+}
+function adoptIncomingManualPoints(points) {
+  mergeManualPoints(points || {});
+  updateControlPointBadge();
+  if (editorPage) return;
+  markStep(6);
+  editorDirty = true;
+  needsOptimization = true;
+  if ($("mergeImages")) if ($("mergeImages")) $("mergeImages").disabled = false;
+  $("editorMerge").disabled = false;
+  $("preview").disabled = false;
+  setStatus("Control points received. Stitch Image will merge them first.");
+}
+if (sessionChannel) {
+  sessionChannel.onmessage = event => {
+    const message = event.data || {};
+    if (message.type === "manual-points") adoptIncomingManualPoints(message.manualPoints);
+    if (message.type === "merged" && !editorPage) {
+      editorDirty = false;
+      needsOptimization = false;
+    }
+  };
+}
+window.addEventListener("message", event => {
+  if (event.origin !== location.origin) return;
+  const message = event.data || {};
+  if (message.type === "manual-points") adoptIncomingManualPoints(message.manualPoints);
+  if (message.type === "merged" && !editorPage) {
+    editorDirty = false;
+    needsOptimization = false;
+  }
+});
+function mergeManualPoints(incoming) {
+  // The editor runs in its own window and writes through the checkpoint
+  // endpoint.  Its points arrive here on the state poll; merge them into the
+  // local set instead of replacing it, so a point made a moment ago (whose
+  // checkpoint has not arrived yet) is never lost on the next poll.
+  if (!incoming || typeof incoming !== "object") return;
+  Object.keys(incoming).forEach(key => {
+    const values = incoming[key];
+    if (!Array.isArray(values)) return;
+    manualPoints[key] = manualPoints[key] || [];
+    values.forEach(value => {
+      if (!Array.isArray(value) || value.length < 4) return;
+      const point = [Number(value[0]), Number(value[1]), Number(value[2]), Number(value[3])];
+      if (point.some(number => !Number.isFinite(number))) return;
+      const duplicate = manualPoints[key].some(existing =>
+        Math.hypot(existing[0] - point[0], existing[1] - point[1]) < 1.0 &&
+        Math.hypot(existing[2] - point[2], existing[3] - point[3]) < 1.0);
+      if (!duplicate) manualPoints[key].push(point);
+    });
+  });
+}
+function controlPointSummary() {
+  const entries = [];
+  Object.keys(manualPoints).sort((a, b) => {
+    const [a1, a2] = a.split("-").map(Number);
+    const [b1, b2] = b.split("-").map(Number);
+    return (a1 - b1) || (a2 - b2);
+  }).forEach(key => {
+    (manualPoints[key] || []).forEach((value, index) => {
+      entries.push({key, number: index + 1});
+    });
+  });
+  if (!entries.length) return "";
+  const counts = {};
+  entries.forEach(entry => { counts[entry.key] = (counts[entry.key] || 0) + 1; });
+  const keys = Object.keys(counts);
+  const total = entries.length;
+  if (keys.length === 1) {
+    const [a, b] = keys[0].split("-").map(Number);
+    const marks = Array.from({length: counts[keys[0]]}, (_, index) => `M${index + 1}`).join(", ");
+    return `${total} control point${total === 1 ? "" : "s"} added (${marks} on pair ${a + 1}–${b + 1})`;
+  }
+  const detail = keys.map(key => {
+    const [a, b] = key.split("-").map(Number);
+    return `${a + 1}–${b + 1}: M1–M${counts[key]}`;
+  }).join("; ");
+  return `${total} control points added (${detail})`;
+}
+function updateControlPointBadge() {
+  const badge = document.getElementById("done6");
+  if (!badge) return;
+  const text = controlPointSummary();
+  if (!text) { badge.hidden = true; badge.textContent = "-done"; return; }
+  markStep(6);
+  badge.hidden = false;
+  badge.textContent = `- ${text}`;
+}
+function updateMaskBadge(masked) {
+  const badge = document.getElementById("done7");
+  if (!badge) return;
+  const list = [...new Set((masked || []).map(Number))].sort((a, b) => a - b);
+  if (!list.length) { badge.hidden = true; badge.textContent = "-done"; return; }
+  badge.hidden = false;
+  badge.textContent = `- ${list.length} image${list.length === 1 ? "" : "s"} with mask${list.length === 1 ? "" : "s"} (${list.map(index => index + 1).join(", ")})`;
+}
+function render(data) {
+  // The control-point editor is a separate window.  Adopt its points from the
+  // server and keep the local set current; otherwise Stitch Image and Save
+  // Project send the old set and discard what the user just added.
+  mergeManualPoints(data.manual_points || {});
+  updateControlPointBadge();
+  updateMaskBadge(data.masked_images || []);
   const previousReports = reports;
   if (Array.isArray(data.pairs)) reports = data.pairs;
   // A new run replaces the pair list.  Keep the selection inside it and
@@ -2627,7 +2815,7 @@ function render(data) {
 
   renderSources(data);
   needsOptimization = editorDirty || Boolean(data.recovery_pending);
-  const previewReady = Boolean(data.can_preview) && !needsOptimization;
+  const previewReady = Boolean(data.can_preview);
   const viewerReady = Boolean(data.panorama) && ["initial", "optimized"].includes(data.panorama_stage) && !needsOptimization;
   // A preview is an inspectable artifact even when the optimizer reports a
   // residual warning.  Keep Save available so the user can export a draft
@@ -2640,11 +2828,23 @@ function render(data) {
   // viewer can open can be saved.
   const panoramaReady = viewerReady;
   $("controlEditorButton").disabled = !reports.length;
-  $("mergeImages").disabled = !needsOptimization;
+  if ($("mergeImages")) if ($("mergeImages")) $("mergeImages").disabled = !needsOptimization;
   $("editorMerge").disabled = !needsOptimization;
   $("preview").textContent = "Stitch Image";
   $("preview").disabled = !previewReady;
-  $("save").disabled = !panoramaReady;
+  const busy = data.status === "running";
+  // A live colour preview must not lock the last completed panorama out of
+  // saving.  The image on disk is only replaced atomically when the new render
+  // finishes, so the previous complete panorama is always saveable.
+  $("save").disabled = !data.panorama;
+  if ($("panoSave")) $("panoSave").disabled = !data.panorama;
+  if ($("saveState")) {
+    const chip = $("saveState");
+    if (busy) { chip.textContent = "Updating…"; chip.className = "save-state"; }
+    else if (data.panorama && data.unsaved) { chip.textContent = "Edited — not saved"; chip.className = "save-state dirty"; }
+    else if (data.panorama) { chip.textContent = "Saved"; chip.className = "save-state"; }
+    else { chip.textContent = ""; chip.className = "save-state"; }
+  }
   $("openViewer").disabled = !viewerReady;
   $("images").textContent = data.images ?? "—";
   $("verified").textContent = `${data.verified ?? 0}/${reports.length}`;
@@ -2677,10 +2877,9 @@ function render(data) {
   panoramaOverlay = data.panorama_overlay || "";
   if (panoramaOverlay && !panoramaDisplayChosen) showPanoramaOverlay = false;
   $("panoMapToggle").disabled = !panoramaOverlay;
-  if ($("sphereToggle")) $("sphereToggle").disabled = !data.panorama;
+  if ($("sphereToggle")) $("sphereToggle").disabled = !data.panorama || needsOptimization || editorDirty;
   if ($("nadirPatch")) $("nadirPatch").disabled = !data.panorama;
   if ($("panoFullscreen")) $("panoFullscreen").disabled = !data.panorama;
-  $("panoShowMap").disabled = !panoramaOverlay;
   syncPanoControlsFromMain();
   if (data.panorama_stage === "stale") {
     $("panoEmpty").hidden = false;
@@ -2693,10 +2892,6 @@ function render(data) {
     $("panoImg").hidden = !$("sphereWrap").hidden;
     const panoName = showPanoramaOverlay && panoramaOverlay ? panoramaOverlay : data.panorama;
     $("panoMapToggle").textContent = showPanoramaOverlay ? "Show panorama" : "Show stitch map";
-    // The tick box and the picture come from the same flag; before this the
-    // stitch map was drawn while its box read unticked, so the first click
-    // appeared to do nothing and the second finally hid the lines.
-    $("panoShowMap").checked = showPanoramaOverlay;
     $("panoImg").src = "/artifact/" + encodeURIComponent(panoName) + "?t=" + Date.now();
     // A new panorama invalidates the decoded pixels the 360 view is holding.
     if (typeof sphere !== "undefined" && sphere) sphere.source = null;
@@ -2730,7 +2925,6 @@ $("panoMapToggle").onclick = () => {
   if (!panoramaOverlay) return;
   setPanoMapVisible(!showPanoramaOverlay);
 };
-$("panoShowMap").onchange = () => setPanoMapVisible($("panoShowMap").checked);
 $("matchesMode").onclick = () => { viewMode = "matches"; $("controlEditor").hidden = true; showSelected(); };
 $("warpMode").onclick = () => { viewMode = "warp"; $("controlEditor").hidden = true; showSelected(); };
 $("controlMode").onclick = openControlEditor;
@@ -2910,18 +3104,19 @@ async function selectMaskImage(index) {
       for (let i = 0; i < data.length; i += 4) {
         const grey = (data[i] + data[i + 1] + data[i + 2]) / 3;
         data[i] = 255; data[i + 1] = 255; data[i + 2] = 255;
-        data[i + 3] = grey > 127 ? 255 : 0;
+        data[i + 3] = grey > 0 ? 255 : 0;
       }
       tctx.putImageData(pixels, 0, 0);
       lctx.drawImage(tmp, 0, 0);
       maskState.ready = true;
       $("maskZoom").value = 100;
       applyMaskZoom();
+      updateMaskReadout();
       renderMask();
     };
     existing.onerror = () => {
       if (maskState.index !== index) return;
-      maskState.ready = true; $("maskZoom").value = 100; applyMaskZoom(); renderMask();
+      maskState.ready = true; $("maskZoom").value = 100; applyMaskZoom(); updateMaskReadout(); renderMask();
     };
     existing.src = "/api/mask/mask_" + index + ".png?t=" + Date.now();
   };
@@ -3073,6 +3268,7 @@ async function refreshMaskBadges() {
     return;
   }
   const set = new Set(masked);
+  updateMaskBadge(masked);
   [...$("maskStrip").children].forEach((button, i) => {
     button.classList.toggle("masked", set.has(i));
   });
@@ -3195,6 +3391,7 @@ function bucketFill(event) {
   const start = y * W + x;
   if (data[start * 4 + 3] > 0) return;
   const visited = new Uint8Array(W * H);
+  const filled = new Uint8Array(W * H);
   const stack = new Int32Array(W * H);
   let top = 0;
   stack[top++] = start;
@@ -3204,11 +3401,34 @@ function bucketFill(event) {
     const o = p * 4;
     if (data[o + 3] > 0) continue;
     data[o] = 255; data[o + 1] = 255; data[o + 2] = 255; data[o + 3] = 255;
+    filled[p] = 1;
     const px = p % W, py = (p / W) | 0;
     if (px > 0 && !visited[p - 1]) { visited[p - 1] = 1; stack[top++] = p - 1; }
     if (px < W - 1 && !visited[p + 1]) { visited[p + 1] = 1; stack[top++] = p + 1; }
     if (py > 0 && !visited[p - W]) { visited[p - W] = 1; stack[top++] = p - W; }
     if (py < H - 1 && !visited[p + W]) { visited[p + W] = 1; stack[top++] = p + W; }
+  }
+  // The brush outline is anti-aliased: its inner rim is semi-transparent
+  // (alpha 1..127).  The flood stops at the first painted pixel and leaves
+  // that rim unpainted; the saved mask then has a dotted seam between the
+  // outline and the fill.  Seal only the semi-transparent pixels that touch
+  // the filled interior; the opaque outline core stops it, so the outer edge
+  // of the mask does not grow.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let p = 0; p < W * H; p++) {
+      const alpha = data[p * 4 + 3];
+      if (alpha === 0 || alpha >= 128) continue;
+      const px = p % W, py = (p / W) | 0;
+      if ((px > 0 && filled[p - 1]) || (px < W - 1 && filled[p + 1]) ||
+          (py > 0 && filled[p - W]) || (py < H - 1 && filled[p + W])) {
+        data[p * 4] = 255; data[p * 4 + 1] = 255;
+        data[p * 4 + 2] = 255; data[p * 4 + 3] = 255;
+        filled[p] = 1;
+        changed = true;
+      }
+    }
   }
   ctx.putImageData(image, 0, 0);
   maskState.dirty = true;
@@ -3260,7 +3480,27 @@ async function poll() {
   if (data.status === "recovered") { render(data); setStatus(data.message); $("run").disabled = false; $("loadFolder").disabled = false; return; }
   if (data.status === "aligned") { render(data); alignSeconds = alignStartedAt ? (Date.now() - alignStartedAt) / 1000 : null; markStep(3, true, alignSeconds ?? undefined); applyStepGating(data); setStatus(data.message); $("run").disabled = false; return; }
   if (data.status === "optimized") { finishPreviewCycle(); editorDirty = false; needsOptimization = false; render(data); setStatus(data.message); $("run").disabled = false; return; }
-  if (data.status === "merged") { markStep(8); editorDirty = false; needsOptimization = false; render(data); hideProgress(); setStatus(data.message); window.alert("Your manual control points have been added and the panorama images have been recalibrated and realigned accordingly. Click Stitch Image to inspect the result."); $("run").disabled = false; return; }
+  if (data.status === "merged") {
+    // A live preview may have been in flight when the merge started.  Without
+    // clearing this flag the next Stitch click returns immediately, which is
+    // why the second stitch appeared to do nothing.
+    finishPreviewCycle();
+    editorDirty = false;
+    needsOptimization = false;
+    render(data);
+    hideProgress();
+    setStatus(data.message);
+    $("run").disabled = false;
+    broadcastSession({type: "merged"});
+    if (pendingStitchAfterMerge) {
+      pendingStitchAfterMerge = false;
+      stitchStartedAt = Date.now(); stitchActive = true;
+      buildPreview(false);
+      return;
+    }
+    showAppDialog("Refine complete", "Your manual control points have been added and the panorama images have been recalibrated and realigned accordingly. Click Stitch Image to inspect the result.");
+    return;
+  }
   if (data.status === "done") {
     finishPreviewCycle(); render(data);
     markStep(3, true, Number.isFinite(alignSeconds) ? alignSeconds : undefined);
@@ -3293,17 +3533,24 @@ async function mergeImages() {
     setStatus("No new control points need merging.");
     return;
   }
-  if (!window.confirm("Merge the manual control points into all panorama images and realign them now?")) return;
-  if (!(await persistRecoveryCheckpoint(true))) return;
-  $("mergeImages").disabled = true; $("editorMerge").disabled = true; $("preview").disabled = true;
+  if (!(await showAppConfirm("Merge control points", "Merge the manual control points into all panorama images and realign them now?"))) {
+    pendingStitchAfterMerge = false;
+    return;
+  }
+  if (!(await persistRecoveryCheckpoint(true))) {
+    pendingStitchAfterMerge = false;
+    return;
+  }
+  if ($("mergeImages")) if ($("mergeImages")) $("mergeImages").disabled = true; $("editorMerge").disabled = true; $("preview").disabled = true;
   showProgress("Merging images", "Saving points and recalculating all image positions…", 0, true);
   setStatus("Merging the control points into the full panorama alignment…");
   const response = await fetch("/api/merge", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({manual_points: manualPoints})});
   if (!response.ok) {
     const error = await response.json();
     hideProgress();
+    pendingStitchAfterMerge = false;
     setStatus(error.error || "Could not merge the panorama images.");
-    $("mergeImages").disabled = false; $("editorMerge").disabled = false;
+    if ($("mergeImages")) if ($("mergeImages")) $("mergeImages").disabled = false; $("editorMerge").disabled = false;
     return;
   }
   poll();
@@ -3378,10 +3625,14 @@ async function buildPreview(live = false, liveMode = "render") {
   const control = $(id);
   if (control) control.addEventListener("input", () => {
     syncPanoControlsFromMain();
+    if (id === "exposureCompensation") {
+      const balance = $("whiteBalance");
+      if (balance) balance.checked = control.checked;
+    }
     scheduleRecoveryCheckpoint(false);
     const appearanceOnly = new Set([
       "toneMapping", "toneBrightness", "toneShadows", "toneHighlights",
-      "toneCompression",
+      "toneCompression", "exposureCompensation", "whiteBalance",
       "postProcess", "postExposure", "postSaturation"
     ]);
     if (appearanceOnly.has(id)) {
@@ -3395,10 +3646,14 @@ panoSettingPairs.forEach(([panoId, mainId]) => {
   const control = $(panoId);
   if (control) control.addEventListener("input", () => {
     syncMainSettingsFromPano();
+    if (mainId === "exposureCompensation") {
+      const balance = $("whiteBalance");
+      if (balance) balance.checked = control.checked;
+    }
     scheduleRecoveryCheckpoint(false);
     const appearanceOnly = new Set([
       "toneMapping", "toneBrightness", "toneShadows", "toneHighlights",
-      "toneCompression",
+      "toneCompression", "exposureCompensation", "whiteBalance",
       "postProcess", "postExposure", "postSaturation"
     ]);
     if (appearanceOnly.has(mainId)) {
@@ -3411,7 +3666,7 @@ panoSettingPairs.forEach(([panoId, mainId]) => {
 if ($("resumeRecovery")) {
   $("resumeRecovery").onclick = async () => {
     $("resumeRecovery").disabled = true;
-    const response = await fetch("/api/resume-recovery", {method:"POST"});
+    const response = await fetch("/api/resume-recovery");
     $("resumeRecovery").disabled = false;
     if (!response.ok) { setStatus("There is no session to resume."); return; }
     $("recoveryBar").hidden = true;
@@ -3425,9 +3680,18 @@ if ($("dismissRecovery")) {
     setStatus("Starting fresh. Choose an image folder to begin.");
   };
 }
-$("mergeImages").onclick = mergeImages;
+if ($("mergeImages")) if ($("mergeImages")) $("mergeImages").onclick = mergeImages;
 $("editorMerge").onclick = mergeImages;
-$("preview").onclick = () => { stitchStartedAt = Date.now(); stitchActive = true; buildPreview(false); };
+$("preview").onclick = () => {
+  if (needsOptimization) {
+    // A user who adds control points and presses Stitch expects the points to
+    // take effect.  Merge them first, then stitch automatically.
+    pendingStitchAfterMerge = true;
+    mergeImages();
+    return;
+  }
+  stitchStartedAt = Date.now(); stitchActive = true; buildPreview(false);
+};
 // ---- update check ---------------------------------------------------------
 const UPDATE_FOLDER_KEY = "panostitch.updateFolder";
 function rememberedUpdateFolder() {
@@ -3443,11 +3707,36 @@ async function chooseBuildFolder(start) {
   if (!response.ok || !data.path) throw new Error(data.error || "No folder was selected.");
   return data.path;
 }
-function setUpdateResult(summary, command) {
+let updateLatest = null;
+function setUpdateResult(summary, command, latest) {
+  updateLatest = latest || null;
   $("updateSummary").textContent = summary;
   $("updateCommand").textContent = command || "";
   $("updateCommand").hidden = !command;
   $("updateCopy").hidden = !command;
+  if ($("updateInstall")) $("updateInstall").hidden = !updateLatest;
+}
+async function installUpdate() {
+  if (!updateLatest) return;
+  $("updateInstall").disabled = true;
+  setUpdateResult(`Installing ${updateLatest.version}… a password dialog may appear.`, "");
+  try {
+    const response = await fetch("/api/update-install", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const failure = new Error(data.error || "The update could not be installed.");
+      failure.command = data.command || "";
+      throw failure;
+    }
+    setUpdateResult(data.message || "Installed. Quit and reopen Panostitch to use it.", "");
+  } catch (error) {
+    // Keep the exact terminal command visible and copyable when the
+    // graphical installer cannot complete.
+    setUpdateResult(error.message || "The update could not be installed.",
+                    error.command || "", updateLatest);
+  } finally {
+    $("updateInstall").disabled = false;
+  }
 }
 async function fetchUpdateCheck(folder) {
   const response = await fetch("/api/update-check?folder=" + encodeURIComponent(folder || ""));
@@ -3477,7 +3766,7 @@ async function checkForUpdates(pickFolder = false) {
     }
     if (data.folder) rememberUpdateFolder(data.folder);
     if (data.newer && data.latest) {
-      setUpdateResult(`Panostitch ${data.latest.version} is ready in ${data.folder}. You are running ${data.current}.`, data.command);
+      setUpdateResult(`Panostitch ${data.latest.version} is ready in ${data.folder}. You are running ${data.current}.`, data.command, data.latest);
     } else if (data.latest) {
       setUpdateResult(`Up to date: ${data.current}. The newest package in ${data.folder} is ${data.latest.version}.`, "");
     } else {
@@ -3488,6 +3777,9 @@ async function checkForUpdates(pickFolder = false) {
   } finally {
     $("checkUpdates").disabled = false;
   }
+}
+if ($("updateInstall")) {
+  $("updateInstall").onclick = installUpdate;
 }
 if ($("checkUpdates")) {
   $("checkUpdates").onclick = () => checkForUpdates(false);
@@ -3504,14 +3796,28 @@ if ($("checkUpdates")) {
     }
   };
 }
-$("editorBack").onclick = () => { if (window.opener && !window.opener.closed) window.close(); else window.location.href = location.pathname; };
+$("editorBack").onclick = async () => {
+  // If points have been added since the last merge, tell the user the
+  // panorama on screen is still the old stitch before closing.
+  if (needsOptimization) {
+    await showAppConfirm("Restitch needed",
+      "The image needs to be restitched to reflect the new control points. Click Stitch Image on the main screen after this window closes.");
+  }
+  // The browser and the desktop both allow the editor to close itself.
+  // If a policy keeps the window open, load the main page in it instead.
+  if (window.opener && !window.opener.closed) {
+    try { window.opener.focus(); } catch (error) {}
+  }
+  window.close();
+  setTimeout(() => { if (window.opener && !window.opener.closed) window.location.href = location.pathname; }, 200);
+};
 $("openViewer").onclick = async () => {
   markStep(5);
-  $("openViewer").disabled = true; showProgress("Opening panorama viewer", "Starting SphereView…", 10); setStatus("Opening the available panorama in SphereView…");
+  $("openViewer").disabled = true; showProgress("Opening panorama viewer", "Starting the 360 viewer…", 10); setStatus("Opening the panorama in the 360 viewer…");
   const response = await fetch("/api/open-viewer", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
   const data = await response.json();
   hideProgress();
-  setStatus(data.message || data.error || "SphereView could not be opened.");
+  setStatus(data.message || data.error || "The 360 viewer could not be opened.");
   $("openViewer").disabled = !response.ok;
 };
 $("cancelProgress").onclick = async () => {
@@ -3520,19 +3826,33 @@ $("cancelProgress").onclick = async () => {
   setStatus("Cancelling the current operation…");
   await fetch("/api/cancel", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
 };
-$("save").onclick = async () => {
-  $("save").disabled = true; setStatus("Opening the save dialog…");
+async function saveFinished() {
+  const buttons = [$("save"), $("panoSave")].filter(Boolean);
+  buttons.forEach(button => button.disabled = true);
+  setStatus("Opening the save dialog…");
   const chooser = await fetch("/api/choose-save-path", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: $("savePath").value})});
   const choice = await chooser.json();
-  if (!chooser.ok || !choice.path) { setStatus(choice.error || "No save location was selected."); $("save").disabled = false; return; }
+  if (!chooser.ok || !choice.path) {
+    setStatus(choice.error || "No save location was selected.");
+    buttons.forEach(button => button.disabled = false);
+    return;
+  }
   $("savePath").value = choice.path;
-  showProgress("Saving panorama", "Writing the equirectangular image…", 0, true); setStatus("Saving the optimized equirectangular image…");
+  showProgress("Saving panorama", "Writing the equirectangular image…", 0, true);
+  setStatus("Saving the panorama as it looks now…");
   const response = await fetch("/api/save", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({path: $("savePath").value})});
   const data = await response.json();
-  if (!response.ok) { hideProgress(); setStatus(data.error || "Could not save the panorama."); $("save").disabled = false; return; }
-  markStep(9);
+  if (!response.ok) {
+    hideProgress();
+    setStatus(data.error || "Could not save the panorama.");
+    buttons.forEach(button => button.disabled = false);
+    return;
+  }
+  markStep(8);
   poll();
-};
+}
+$("save").onclick = saveFinished;
+if ($("panoSave")) $("panoSave").onclick = saveFinished;
 </script>
 </body>
 </html>"""
@@ -3910,6 +4230,20 @@ def _mask_dir() -> Path:
     return root
 
 
+def _masked_image_indices() -> List[int]:
+    """Which images currently have a painted mask (white pixels)."""
+    masked: List[int] = []
+    for path in sorted(_mask_dir().glob("mask_*.png")):
+        try:
+            index = int(path.stem.split("_")[1])
+        except (IndexError, ValueError):
+            continue
+        data = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if data is not None and bool((data > 127).any()):
+            masked.append(index)
+    return masked
+
+
 def _clear_masks() -> None:
     root = _mask_dir()
     for path in root.glob("mask_*.png"):
@@ -3984,10 +4318,24 @@ def _reset_recovery_for_new_build() -> None:
     except OSError:
         previous = ""
     if previous and previous != __version__:
+        # A new build starts a fresh alignment session, but manual control
+        # points are the photographer's work.  Keep a recovery that carries
+        # them so the user can resume the session and keep the points; the
+        # rest of the recovery is only offered, never auto-restored.
+        keep = False
         try:
-            _recovery_path().unlink()
-        except OSError:
-            pass
+            payload = json.loads(_recovery_path().read_text(encoding="utf-8"))
+            points = payload.get("manual_points") or {}
+            if not points:
+                points = (payload.get("project") or {}).get("manual_points") or {}
+            keep = any(bool(values) for values in points.values())
+        except (OSError, ValueError, json.JSONDecodeError):
+            keep = False
+        if not keep:
+            try:
+                _recovery_path().unlink()
+            except OSError:
+                pass
     try:
         stamp.parent.mkdir(parents=True, exist_ok=True)
         stamp.write_text(__version__, encoding="utf-8")
@@ -4199,6 +4547,8 @@ def _load_job(image_dir: str, state: Dict[str, Any],
     try:
         image_dir = os.path.abspath(os.path.expanduser(image_dir))
         _mask_folder["key"] = _mask_key(image_dir)
+        with lock:
+            state["masked_images"] = _masked_image_indices()
         out_dir = _new_session_dir("load")
         project = dict(project or {})
         project.setdefault("format", "panostitch-project")
@@ -4646,6 +4996,7 @@ def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
         # iterations to settle before rendering the baseline preview.
         ba_max_iters=12,
         compose_megapix=-1.0,
+        full_scale_factor=float(settings.get("full_scale_factor") or 1.0),
         # Seam routing needs enough spatial detail to bend around
         # furniture, roof beams, pots, and tile edges instead of producing
         # broad geometry-only cuts.  The direct six-image comparison showed
@@ -4663,10 +5014,14 @@ def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
         tone_compression=max(0.0, _number(settings, "tone_compression", 0.15)),
         post_exposure_ev=_number(settings, "post_exposure_ev", 0.0),
         post_saturation=max(0.0, _number(settings, "post_saturation", 1.0)),
-        white_balance=_flag(settings, "white_balance", True),
+        white_balance=_flag(settings, "white_balance", False),
         post_process=_flag(settings, "post_process", True),
         save_diagnostics=False,
         lens_model=str(settings.get("lens_model", "circular_fisheye")),
+        fisheye_optimize_distortion=_flag(
+            settings, "fisheye_optimize_distortion", False),
+        fisheye_optimize_focal=_flag(
+            settings, "fisheye_optimize_focal", False),
         capture_layout=str(settings.get("capture_layout", "ring6_zenith_nadir")),
         surface=str(settings.get("surface", "spherical")),
         ratio=min(max(_number(settings, "ratio", 0.75), 0.5), 0.99),
@@ -4679,6 +5034,9 @@ def _build_config(settings: Dict[str, Any], out_dir: Path) -> StitchConfig:
 def _capture_roles(settings: Dict[str, Any], count: int) -> List[str]:
     """Describe the intentional capture geometry in source-image order."""
     layout = str(settings.get("capture_layout", "ring6_zenith_nadir"))
+    if layout == "ring6_zenith_patch":
+        return (["ring"] * 6 + ["zenith", "patch"]
+                if count == 8 else ["unspecified"] * count)
     if layout != "ring6_zenith_nadir":
         return ["unspecified"] * count
     if count == 6:
@@ -4695,6 +5053,9 @@ def _capture_roles(settings: Dict[str, Any], count: int) -> List[str]:
 def _capture_role_message(roles: List[str]) -> str:
     if roles == ["ring"] * 6:
         return " Capture roles: images 1–6 form the level 360° ring."
+    if roles == ["ring"] * 6 + ["zenith", "patch"]:
+        return (" Capture roles: images 1–6 ring, image 7 Zenith, "
+                "image 8 the floor patch.")
     if roles == ["ring"] * 6 + ["zenith", "nadir"]:
         return " Capture roles: images 1–6 ring, image 7 Zenith, image 8 Nadir."
     if roles == ["ring"] * 6 + ["zenith", "nadir", "nadir"]:
@@ -4720,6 +5081,17 @@ def _save_panorama_editor_overlay(panorama: np.ndarray,
     """Save a stitch-map inspection view without changing the pano itself."""
     if panorama.shape[:2] != label_map.shape[:2]:
         raise ValueError("Panorama and stitch-label dimensions do not match")
+    # The seam map is diagnostic.  Drawing the labels and red ownership edges
+    # at 112 MP made every preview spend tens of seconds at "Writing the preview
+    # image…"; a 2400-pixel display map is plenty to read.
+    if panorama.shape[1] > 2400:
+        _scale = 2400.0 / panorama.shape[1]
+        panorama = cv2.resize(
+            panorama, (2400, max(1, int(round(panorama.shape[0] * _scale)))),
+            interpolation=cv2.INTER_AREA)
+        label_map = cv2.resize(
+            label_map, (panorama.shape[1], panorama.shape[0]),
+            interpolation=cv2.INTER_NEAREST)
     overlay = panorama.copy()
     valid = label_map >= 0
     edge = np.zeros(valid.shape, dtype=np.uint8)
@@ -4730,14 +5102,20 @@ def _save_panorama_editor_overlay(panorama: np.ndarray,
         (np.roll(valid, -1, axis=0), np.roll(label_map, -1, axis=0)),
     ):
         edge |= (valid & ((~shifted_valid) | (label_map != shifted_labels))).astype(np.uint8)
-    edge = cv2.dilate(edge, np.ones((2, 2), dtype=np.uint8)) > 0
+    height, width = label_map.shape
+    # Keep the seam lines the same apparent width at every output size.  The
+    # map is generated at the panorama's resolution; a fixed 2-pixel line is
+    # usable on the 3323-pixel preview but vanishes when the 14958-pixel save
+    # is fitted to the window.  Scale both the line and the labels with width.
+    line_px = max(2, int(round(width / 900.0)))
+    edge = cv2.dilate(edge, np.ones((line_px, line_px), dtype=np.uint8)) > 0
     overlay[edge] = (0, 0, 255)
 
-    height, width = label_map.shape
     # One number per *section*, not per image.  A frame can own several
     # disconnected patches (the poles and the nadir make this common); the
     # old single circular-mean label left most of them unnumbered.
-    base_scale = max(0.55, min(1.25, height / 900.0))
+    base_scale = (max(0.55, min(1.25, height / 900.0))
+                  * max(1.0, width / 3323.0))
     min_area = max(900, int(round(width * height * 0.00025)))
     for source_index in sorted(int(value) for value in np.unique(label_map)
                                if int(value) >= 0):
@@ -4876,7 +5254,7 @@ def _open_in_viewer(path: Path, viewer_id: str = "") -> str:
             if chosen:
                 break
     if chosen is None:
-        return (" No 360 viewer is available. Install SphereView, or choose a "
+        return (" No 360 viewer is available. Install SphereView or Panoview, or choose a "
                 "viewer under Setup Camera.")
     name, command = chosen
     try:
@@ -4932,13 +5310,79 @@ def _choose_folder(initial_path: str = "") -> Tuple[str | None, str | None]:
 
 
 _UPDATE_PACKAGE = re.compile(
-    r"^panostitch_(\d+)\.(\d+)\.(\d+)(?:_[A-Za-z0-9.]+)?_all\.deb$",
+    r"^panostitch_(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?(?:_[A-Za-z0-9.]+)?_all\.deb$",
     re.IGNORECASE)
 
 
-def _version_key(text: str) -> Tuple[int, int, int]:
-    match = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", str(text or ""))
-    return tuple(int(part) for part in match.groups()) if match else (0, 0, 0)
+def _version_key(text: str) -> Tuple[int, ...]:
+    match = re.match(r"\s*(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?", str(text or ""))
+    if not match:
+        return (0, 0, 0)
+    return tuple(int(part) for part in match.groups() if part is not None)
+
+
+def _install_update_package(package: str) -> Tuple[bool, str]:
+    """Install a package with a desktop password prompt, or report why not.
+
+    pkexec is tried first.  When there is no polkit agent (common on a remote
+    session, or if polkit is not running) it falls back to sudo with a zenity
+    askpass dialog, which is the same mechanism the desktop uses for any
+    graphical privileged action.  On failure the caller still has the exact
+    copy-paste command.
+    """
+    attempts = []
+    if shutil.which("pkexec"):
+        try:
+            done = subprocess.run(
+                ["pkexec", "apt", "install", "-y", "--reinstall",
+                 "--allow-downgrades", package],
+                capture_output=True, text=True, timeout=600)
+            if done.returncode == 0:
+                return True, ""
+            attempts.append((done.stderr or done.stdout or "").strip()[-300:])
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            attempts.append(str(exc))
+    if shutil.which("sudo") and shutil.which("zenity"):
+        askpass = None
+        try:
+            handle = tempfile.NamedTemporaryFile(
+                "w", prefix="panostitch-askpass-", suffix=".sh",
+                delete=False)
+            askpass = handle.name
+            handle.write('#!/bin/sh\nexec zenity --password '
+                         '--title="Panostitch update"\n')
+            handle.close()
+            os.chmod(askpass, 0o700)
+            env = dict(os.environ, SUDO_ASKPASS=askpass)
+            done = subprocess.run(
+                ["sudo", "-A", "apt", "install", "-y", "--reinstall",
+                 "--allow-downgrades", package],
+                capture_output=True, text=True, timeout=600, env=env)
+            if done.returncode == 0:
+                return True, ""
+            attempts.append((done.stderr or done.stdout or "").strip()[-300:])
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            attempts.append(str(exc))
+        finally:
+            if askpass:
+                try:
+                    os.unlink(askpass)
+                except OSError:
+                    pass
+    detail = " ".join(part for part in attempts if part).strip()
+    return False, detail[-400:]
+
+
+def _installed_package_version() -> str:
+    """The version dpkg has on disk; fall back to the code for a source run."""
+    try:
+        result = subprocess.run(
+            ["dpkg-query", "-W", "-f=${Version}", "panostitch"],
+            capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return __version__
+    value = (result.stdout or "").strip()
+    return value if result.returncode == 0 and value else __version__
 
 
 def _update_folder_store() -> Path:
@@ -4960,7 +5404,7 @@ def _check_for_updates(folder: str = "") -> Dict[str, Any]:
             folder = remembered.read_text(encoding="utf-8").strip()
         except OSError:
             folder = ""
-    current = __version__
+    current = _installed_package_version()
     current_key = _version_key(current)
     result: Dict[str, Any] = {"current": current, "folder": folder,
                               "newer": False, "latest": None,
@@ -4982,7 +5426,7 @@ def _check_for_updates(folder: str = "") -> Dict[str, Any]:
         match = _UPDATE_PACKAGE.match(entry.name)
         if not match:
             continue
-        version = tuple(int(part) for part in match.groups())
+        version = tuple(int(part) for part in match.groups() if part is not None)
         try:
             modified = entry.stat().st_mtime
         except OSError:
@@ -5002,7 +5446,10 @@ def _check_for_updates(folder: str = "") -> Dict[str, Any]:
         "path": str(newest),
         "size": size,
     }
-    result["newer"] = version > current_key
+    # 1.0.100 replaces 1.0.100~preview1: the same numbers, but the preview
+    # sorts first.  A plain tuple comparison alone would call them equal.
+    result["newer"] = (version > current_key
+                       or (version == current_key and "~" in current))
     result["command"] = (
         'sudo apt install --reinstall --allow-downgrades '
         f'"{newest}"')
@@ -5522,10 +5969,21 @@ def _merge_cached_alignment(cache: Dict[str, Any],
     features = cache["features"]
     cached_pairs: List[PairMatch] = cache["pairs"]
     by_key = {(int(pair.i), int(pair.j)): pair for pair in cached_pairs}
+    # A manual pair on frames the automatic matcher did not connect is not a
+    # reason to abort the merge: rebuild that pair from the cached features and
+    # the user's points (a pair missing from the saved alignment is exactly the
+    # case manual control points are meant to solve).
+    extra = match_missing_manual_pairs(features, cfg, manual_points, cached_pairs)
+    if extra:
+        cached_pairs = list(cached_pairs) + extra
+        by_key = {(int(pair.i), int(pair.j)): pair for pair in cached_pairs}
     missing = [key for key in manual_points if key not in by_key]
     if missing:
-        pairs = list(cached_pairs)
-        raise ValueError("manual points refer to a pair absent from the saved alignment")
+        labels = ", ".join(f"{int(a) + 1}–{int(b) + 1}"
+                           for a, b in sorted(missing))
+        raise ValueError(
+            f"manual points on pair {labels} could not be verified; "
+            "add at least three accurate points on each pair")
 
     pairs: List[PairMatch] = []
     for original in cached_pairs:
@@ -5972,7 +6430,9 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
         with lock:
             render_cache = state.get("render_cache") if live else None
             state.update(run_spec=spec, manual_points=manual_points)
-        appearance_only = live and live_mode == "appearance" and bool(render_cache)
+        appearance_only = (live
+                           and live_mode in ("appearance", "appearance_fast")
+                           and bool(render_cache))
         if live and render_cache:
             _set_progress(state, lock, 8,
                           ("Applying live colour settings…"
@@ -5989,24 +6449,28 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                 progress_start=2, progress_end=10, cancel=cancel)
         cfg = _build_config(settings, out_dir)
         _apply_threads(getattr(cfg, "cpu_threads", 0))
+        if live and live_mode == "appearance_fast":
+            # One band is a provisional colour preview while the slider
+            # moves; the release event asks for the exact blend.
+            cfg.blend_bands = 1
         # Preview by default, because it is for inspection.  When the output
         # size is set to full, compose at native resolution instead: the file
         # Save writes is this render, so the setting is what decides whether an
         # export is 6 MP or 112 MP.
-        if settings.get("output_full"):
-            native_mp = max(1.0, float(np.prod(images[0].shape[:2])) / 1e6)
-            cfg.compose_megapix, memory_note = _safe_compose_megapix(
-                len(images), native_mp)
-            if memory_note:
-                _set_progress(state, lock, 12, memory_note,
-                              "Stitching at reduced resolution")
+        if settings.get("output_full") and not live:
+            # Native scale is rendered in horizontal bands.  Only one strip of
+            # warps is live at a time, so the 112 MP result fits this machine
+            # instead of needing the 16 GB all-in-memory compose.
+            # Live slider edits never take this path: a slider move must be a
+            # preview-scale appearance render, not a ten-minute export.
+            cfg.full_resolution = True
+            cfg.compose_megapix = 1.0
+            _set_progress(state, lock, 12,
+                          "Rendering at full resolution in bands. This takes "
+                          "about ten minutes and about 3.5 GB of memory…",
+                          "Stitching at full resolution")
         else:
             cfg.compose_megapix = 1.0
-        if settings.get("output_full") and cfg.compose_megapix > 0:
-            _set_progress(state, lock, 12,
-                          "Rendering at full resolution. This takes a long time "
-                          "and several gigabytes of memory…",
-                          "Stitching at full resolution")
         normalized_manual = _normalize_manual_points(manual_points)
         _set_progress(state, lock, 12,
                       ("Applying live colour settings…"
@@ -6029,6 +6493,7 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                 render_cache, require_all_images=True,
                 progress=preview_progress,
                 appearance_only=appearance_only,
+                keep_base=(live and live_mode == "appearance_fast"),
                 cancel_check=lambda: _raise_if_cancelled(cancel))
         else:
             result = stitcher.stitch(
@@ -6085,21 +6550,25 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
             )
         height, width = result.panorama.shape[:2]
         size_note = f" Rendered at {width} × {height}."
-        if settings.get("output_full") and cfg.compose_megapix > 0:
-            # The guard reduced the scale, so say so where the result is
-            # announced rather than only during the run.
-            size_note += (" Full resolution was reduced to fit this machine's "
-                          "memory.")
         message = ("Panorama preview completed. Optimizer RMS: "
                    f"{report.rms_before:.2f}px → {report.rms_after:.2f}px."
                    + size_note
                    + _coverage_message(result.coverage_pixels)
                    + (" " + " ".join(warning_parts) if warning_parts else ""))
         with lock:
+            # A full-resolution export has no preview cache of its own.  Keep
+            # the previous preview cache so the next slider move is a fast
+            # appearance render instead of a fresh solve.
+            finished_cache = result.render_cache
+            if (settings.get("output_full") and not live
+                    and finished_cache is None):
+                finished_cache = state.get("render_cache")
             state.update(status="done", progress=100,
                          operation="Preview complete", message=message,
                          panorama=panorama, panorama_overlay=panorama_overlay,
                          panorama_stage="optimized", can_preview=True,
+                         preview_generation=int(
+                             state.get("preview_generation") or 0) + 1,
                          timings=(None if live else _record_timing(
                              started_at, settings, len(images),
                              int(state.get("verified") or 0),
@@ -6109,7 +6578,7 @@ def _preview_job(state: Dict[str, Any], lock: threading.Lock,
                          coverage_warnings=coverage_warnings,
                          coverage_pixels={str(index + 1): int(count) for index, count in result.coverage_pixels.items()},
                          recovery_pending=False,
-                         render_cache=result.render_cache,
+                         render_cache=finished_cache,
                          run_spec=spec,
                          manual_points=manual_points,
                          project=_project_from_spec(spec, manual_points),
@@ -6357,7 +6826,8 @@ class _SaveCancelled(Exception):
 
 
 def _save_job(target: Path, source: Path, state: Dict[str, Any],
-              lock: threading.Lock, cancel: threading.Event) -> None:
+              lock: threading.Lock, cancel: threading.Event,
+              generation: int = 0) -> None:
     temporary: Path | None = None
     try:
         if cancel.is_set():
@@ -6400,7 +6870,8 @@ def _save_job(target: Path, source: Path, state: Dict[str, Any],
         with lock:
             state.update(status="done", progress=100,
                          operation="Save complete", message=message,
-                         saved_path=str(target))
+                         saved_path=str(target),
+                         saved_generation=generation)
     except _SaveCancelled:
         with lock:
             state.update(status="cancelled", progress=100,
@@ -6457,7 +6928,8 @@ def _reap_older_instances(host: str, first: int, last: int) -> int:
 
 def launch(host: str = "127.0.0.1", port: int = 8765,
            initial_path: str = "", open_browser: bool = True,
-           allow_multiple: bool = False) -> None:
+           allow_multiple: bool = False,
+           ready: Callable[[str], None] | None = None) -> None:
     # Use the machine's cores; the setting can lower this per run.
     _apply_threads(0)
     _prune_sessions()
@@ -6499,11 +6971,16 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 return
             if parsed.path == "/api/state":
                 with lock:
+                    if "masked_images" not in state:
+                        state["masked_images"] = _masked_image_indices()
                     payload = {k: v for k, v in state.items()
                                if k not in ("artifact_dir", "render_cache")}
                     payload["recovery_available"] = bool(
                         pending_recovery and state.get("status") == "idle"
                         and state.get("recovery_offered", True))
+                    payload["unsaved"] = (
+                        int(state.get("preview_generation") or 0)
+                        > int(state.get("saved_generation") or 0))
                     body = json.dumps(payload).encode()
                 self._send(body, "application/json")
                 return
@@ -6517,6 +6994,14 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     state.clear()
                     state.update(restore)
                     state["recovery_offered"] = False
+                    project = restore.get("project") or {}
+                    folder = (project.get("image_folder")
+                              or (restore.get("run_spec") or {}).get("image_dir") or "")
+                    if folder:
+                        # Resuming a saved session must find the masks that
+                        # belong to that folder, exactly like a fresh load.
+                        _mask_folder["key"] = _mask_key(folder)
+                    state["masked_images"] = _masked_image_indices()
                 self._send(b'{"ok":true}', "application/json")
                 return
             if parsed.path == "/api/dismiss-recovery":
@@ -6560,15 +7045,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                            "application/json")
                 return
             if parsed.path == "/api/masks":
-                masked = []
-                for path in sorted(_mask_dir().glob("mask_*.png")):
-                    try:
-                        index = int(path.stem.split("_")[1])
-                    except (IndexError, ValueError):
-                        continue
-                    data = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-                    if data is not None and bool((data > 127).any()):
-                        masked.append(index)
+                masked = _masked_image_indices()
+                with lock:
+                    state["masked_images"] = masked
                 self._send(json.dumps({"masked": masked}).encode(),
                            "application/json")
                 return
@@ -6597,7 +7076,30 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 if not target.is_file():
                     self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
                     return
-                self._send(target.read_bytes(), mimetypes.guess_type(name)[0] or "application/octet-stream")
+                # The browser only needs a display copy.  Serving the native
+                # 112 MP panorama made the browser tab decode and hold a
+                # 448 MB bitmap; with the app, two app instances and Vivaldi
+                # the tab could be killed while the user left it idle.  The
+                # file on disk is unchanged, so Save still writes all 112 MP.
+                mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+                if target.suffix.lower() in (".jpg", ".jpeg", ".png"):
+                    try:
+                        import cv2 as _cv2
+                        display = _cv2.imread(str(target))
+                    except Exception:
+                        display = None
+                    if display is not None and display.shape[1] > 4096:
+                        factor = 4096.0 / display.shape[1]
+                        display = _cv2.resize(
+                            display,
+                            (4096, max(1, int(round(display.shape[0] * factor)))),
+                            interpolation=_cv2.INTER_AREA)
+                        ok, encoded = _cv2.imencode(
+                            ".jpg", display, [_cv2.IMWRITE_JPEG_QUALITY, 92])
+                        if ok:
+                            self._send(encoded.tobytes(), "image/jpeg")
+                            return
+                self._send(target.read_bytes(), mime)
                 return
             self._send(b"not found", "text/plain", HTTPStatus.NOT_FOUND)
 
@@ -6608,6 +7110,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                                 "/api/choose-folder", "/api/choose-save-path",
                                 "/api/choose-project-path", "/api/open-project", "/api/mask",
                                 "/api/save-project", "/api/new-project",
+                                "/api/update-install",
                                 "/api/cancel", "/api/cancel-save", "/api/ui-log",
                                 "/api/patch/extract", "/api/patch/apply",
                                 "/api/patch/open", "/api/patch/discard",
@@ -6621,6 +7124,32 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 _ui_log(payload.get("level") or "info",
                         str(payload.get("message") or ""))
                 self._send(b'{"ok": true}', "application/json")
+                return
+            if endpoint == "/api/update-install":
+                info = _check_for_updates("")
+                latest = info.get("latest")
+                if not info.get("newer") or not latest:
+                    self._send(json.dumps({
+                        "error": "No newer package is available in the build folder."
+                    }).encode(), "application/json", 400)
+                    return
+                package = str(latest["path"])
+                manual = (f'sudo apt install --reinstall --allow-downgrades '
+                          f'"{package}"')
+                installed, detail = _install_update_package(package)
+                if not installed:
+                    self._send(json.dumps({
+                        "error": ("The automatic installer did not finish. "
+                                  "Copy the command below into a terminal."
+                                  + ((" " + detail) if detail else "")),
+                        "command": manual,
+                    }).encode(), "application/json", 400)
+                    return
+                self._send(json.dumps({
+                    "ok": True,
+                    "message": (f"Panostitch {latest['version']} installed. "
+                                "Quit and reopen Panostitch to use it."),
+                }).encode(), "application/json")
                 return
             if endpoint == "/api/checkpoint":
                 points = payload.get("manual_points") or {}
@@ -6690,6 +7219,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 has_masks = _adopt_project_masks(project)
                 with lock:
                     state["masks_from_project"] = has_masks
+                    state["masked_images"] = _masked_image_indices()
                 self._send(json.dumps({"project": project}).encode(),
                            "application/json")
                 return
@@ -6738,6 +7268,8 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                         hidden = float((image > 127).mean() * 100.0)
                         print(f"mask saved: image {index + 1} ({hidden:.2f}% hidden)",
                               flush=True)
+                    with lock:
+                        state["masked_images"] = _masked_image_indices()
                 except (OSError, ValueError, TypeError) as exc:
                     self._send(json.dumps({"error": str(exc)}).encode(),
                                "application/json", 400)
@@ -6789,6 +7321,13 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                     panorama = state.get("panorama")
                     panorama_stage = state.get("panorama_stage")
                     quality_ok = state.get("quality_ok", True)
+                    busy = state.get("status") == "running"
+                    generation = int(state.get("preview_generation") or 0)
+                if busy:
+                    self._send(json.dumps({
+                        "error": "Wait for the current preview to finish before saving."
+                    }).encode(), "application/json", 409)
+                    return
                 # An initial panorama is a legitimate draft: the client
                 # enables Save for it, and refusing here made the save dialog
                 # complete and then silently write nothing.
@@ -6817,7 +7356,9 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                                  operation="Saving panorama",
                                  message="Preparing the panorama download…")
                 threading.Thread(target=_save_job,
-                                 args=(target, source, state, lock, cancel_event), daemon=True).start()
+                                 args=(target, source, state, lock,
+                                       cancel_event, generation),
+                                 daemon=True).start()
                 self._send(b'{"ok":true}',
                            "application/json")
                 return
@@ -6842,7 +7383,7 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
                 updated_settings = payload.get("settings")
                 live = bool(payload.get("live"))
                 live_mode = str(payload.get("live_mode") or "render")
-                if live_mode not in ("appearance", "render"):
+                if live_mode not in ("appearance", "appearance_fast", "render"):
                     live_mode = "render"
                 with lock:
                     if (isinstance(updated_settings, dict)
@@ -7227,6 +7768,8 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
             print(f"Panostitch {__version__} is already running at {where}", flush=True)
             if open_browser:
                 webbrowser.open(where)
+            if ready is not None:
+                ready(where)
             return
         print(f"Panostitch {existing.get('version')} is already running at {where}. "
               "Close it, or start this one with --port to use a different port.",
@@ -7269,6 +7812,8 @@ def launch(host: str = "127.0.0.1", port: int = 8765,
         print(f"Image folder: {initial_path}")
     if open_browser:
         webbrowser.open(url)
+    if ready is not None:
+        ready(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -7292,4 +7837,3 @@ def main(argv: List[str] | None = None) -> None:
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args(argv)
     launch(args.host, args.port, args.path, not args.no_browser)
-

@@ -5,7 +5,7 @@ DSLR or mirrorless body with a fisheye or wide-angle lens on a panohead,
 rather than a one-shot 360 camera. It is aimed at real-estate work and 360°
 virtual tours, where the quality of the result is the point.
 
-Current version: **1.0.99**.
+Current version: **1.0.100.20**.
 
 ![The workflow, with ten fisheye frames loaded](assets/workflow.jpg)
 
@@ -18,7 +18,8 @@ pretend to handle handheld or phone panoramas.
 
 It runs as a small local web application: you start it, it opens in your
 browser, and it listens on `127.0.0.1` only. Everything happens on your own
-machine, and no image ever leaves it.
+machine, and no image ever leaves it. The same interface can also open in its
+own desktop window with `panostitch desktop`; the browser remains available.
 
 The screenshots in this README are of a terrace in southern Spain, shot as a
 six-frame ring with a zenith frame, two nadir frames and a floor patch.
@@ -85,6 +86,12 @@ Every pair can be inspected. Green points are the correspondences the solver
 kept, and the counts beside each pair are RANSAC inliers. The pair list here
 includes the closure pair 1–6, the one that ties the ring together.
 
+For a pair the automatic solver cannot verify, **Control Points** opens a
+separate editor: choose the pair, zoom to the same feature in the left and
+right frames, and click the match. Manual points are kept with the project and
+re-solve the alignment when you apply them. If you add points after a stitch,
+the 360 view is held until you restitch, and leaving the editor reminds you.
+
 ![The stitched panorama with the seam map shown](assets/stitch-map.jpg)
 
 The seam map is diagnostic only: it shows which frame owns each pixel and
@@ -92,7 +99,8 @@ where the cuts run. It never alters the saved panorama.
 
 ## Speed
 
-Measured on the ten-frame terrace set, 1.5 MP detection, preview output:
+Last measured on 1.0.99; re-measure before quoting these as current. The
+ten-frame terrace set, 1.5 MP detection, preview output:
 
 | stage | two-core laptop | notes |
 |---|---|---|
@@ -114,8 +122,8 @@ Output size is a choice in **Setup Camera**. Preview composes at about 6 MP and
 is meant for judging the result; Full resolution composes the capture at its
 native size, which is what Save writes.
 
-These figures are re-measured and updated with each release. If they are stale,
-the release was not finished.
+These figures were last measured on 1.0.99. Re-measure them for a release
+before treating them as current.
 
 ## Installing
 
@@ -124,7 +132,7 @@ The repository carries the built package:
 ```sh
 git clone https://github.com/larrybogo/panostitch.git
 cd Panostitch
-sudo apt install ./dist/panostitch_1.0.99_all.deb
+sudo apt install ./dist/panostitch_1.0.100.20_all.deb
 ```
 
 Full instructions, dependencies and uninstall steps are in
@@ -132,16 +140,17 @@ Full instructions, dependencies and uninstall steps are in
 
 ## Releases
 
-`dist/` carries the release packages. The current release is **1.0.93**. The
+`dist/` carries the release packages. The current release is **1.0.100.20**. The
 known-good baseline is **1.0.81 build 2**: it is the build the photographer
 chose to work from, and it is kept for that reason rather than because it is
 the newest.
 
 | build | package | what changed |
 |---|---|---|
+| 1.0.100.20 | `panostitch_1.0.100.20_all.deb` | native desktop window; manual control points; restitch reminder; themed dialogs; 360 viewer wording; update checker for four-part versions |
 | 1.0.99 | `panostitch_1.0.99_all.deb` | the stitch timer freezes at each stitch and lists repeated stitches; per-image exposure re-blends instead of re-cutting the seams |
-| 1.0.98 | `panostitch_1.0.99_all.deb` | Cancel stops at the next image, seam pair or blend slice and never says it is finishing the step |
-| 1.0.97 | `panostitch_1.0.99_all.deb` | Reset and Start fresh clear the server session; a removed image stays removed; Cancel is exposed on Align and Stitch |
+| 1.0.98 | `panostitch_1.0.98_all.deb` | Cancel stops at the next image, seam pair or blend slice and never says it is finishing the step |
+| 1.0.97 | `panostitch_1.0.97_all.deb` | Reset and Start fresh clear the server session; a removed image stays removed; Cancel is exposed on Align and Stitch |
 | 1.0.95 | `panostitch_1.0.99_all.deb` | the stitch map keeps its lines after a patch; per-image exposure sliders |
 | 1.0.94 | `panostitch_1.0.99_all.deb` | an applied nadir patch survives a later preview and is not deleted |
 | 1.0.93 | `panostitch_1.0.99_all.deb` | the stitch map numbers every separate owned section |
@@ -153,14 +162,17 @@ the newest.
 | 1.0.81 build 2 | `panostitch_1.0.81_build2_all.deb` | the known-good baseline |
 
 Earlier packages (1.0.49 to 1.0.86) remain in `dist/` as build history, not as
-recommendations. 1.0.90 was withdrawn before release and is not kept.
+recommendations. 1.0.90 was withdrawn before release and is not kept. The
+1.0.101–1.0.104 experiments were withdrawn and are not part of this release.
 
 ## Known limits
 
 - Built and tested for circular fisheye on a level six-around ring. Other rigs
   can be described as unconstrained, but the result will be worse.
 - No GPU acceleration. Stitching takes minutes, not seconds.
-- The interface is a browser page; there is no native window yet.
+- The interface runs in a browser or in its own desktop window
+  (`panostitch desktop`). The desktop window needs the PyQt6 Qt WebEngine
+  packages; the browser page needs only a web browser.
 - Large panoramas are limited by memory, not by disk.
 
 ## Roadmap

@@ -97,6 +97,14 @@ def main(argv=None) -> None:
     ui.add_argument("--allow-multiple", action="store_true",
                     help="start another server even if one is already running")
 
+    desk = sub.add_parser("desktop",
+                          help="open the same interface in a Panostitch window")
+    desk.add_argument("--host", default="127.0.0.1")
+    desk.add_argument("--port", type=int, default=8765)
+    desk.add_argument("--path", default="")
+    desk.add_argument("--allow-multiple", action="store_true",
+                      help="start another server even if one is already running")
+
     args = ap.parse_args(argv)
 
     if args.cmd == "generate":
@@ -131,6 +139,10 @@ def main(argv=None) -> None:
         from .gui import launch
         launch(args.host, args.port, args.path, not args.no_browser,
                args.allow_multiple)
+
+    if args.cmd == "desktop":
+        from .desktop import main as desktop_main
+        desktop_main(args.host, args.port, args.path, args.allow_multiple)
 
 
 if __name__ == "__main__":

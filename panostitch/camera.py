@@ -64,6 +64,9 @@ def known_ring_layout(indices, cfg: StitchConfig) -> bool:
     complete ring plus the two labelled polar images.
     """
     ids = set(int(index) for index in indices)
+    if cfg.capture_layout == "ring6_zenith_patch":
+        # Ring, zenith, handheld patch.  No nadir pair.
+        return ids == set(range(8))
     if cfg.capture_layout != "ring6_zenith_nadir":
         return False
     # 6 ring only, 8 with zenith+nadir, 9 with two nadir frames, 10 adding the
@@ -163,8 +166,9 @@ def initialize_cameras(features: List[ImageFeatures],
             # level steps around the ring and fixed polar axes.  The optimizer
             # is allowed to make small yaw corrections later.
             step = np.radians(cfg.ring_step_deg)
+            patch_start = 7 if cfg.capture_layout == "ring6_zenith_patch" else 9
             for index in topo.kept:
-                if index >= 9:
+                if index >= patch_start:
                     # The handheld floor patch has an arbitrary rotation: it is
                     # not on the panohead, so neither its yaw nor its roll is
                     # known.  Seed it from a verified edge instead of inventing
@@ -181,12 +185,12 @@ def initialize_cameras(features: List[ImageFeatures],
                 else:
                     yaw = np.radians(cfg.polar_yaw_deg[1]) + np.pi
                 cams[index].R = layout_rotation(index, yaw, cfg)
-            for index in [i for i in topo.kept if i >= 9]:
+            for index in [i for i in topo.kept if i >= patch_start]:
                 for (a, b), pair in sorted(topo.edges.items()):
                     if index not in (a, b):
                         continue
                     other = b if a == index else a
-                    if other >= 9:
+                    if other >= patch_start:
                         continue
                     try:
                         relative = edge_rotation(topo, other, index)

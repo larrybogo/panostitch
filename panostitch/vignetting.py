@@ -163,3 +163,87 @@ def apply_vignetting(image: np.ndarray, coefficients: np.ndarray, size,
     merged = cv2.merge([quantised, quantised, quantised])
     del gain
     return cv2.multiply(image, merged, scale=1.0 / 128.0, dtype=cv2.CV_8U)
+
+
+def estimate_vignetting_from_pairs(pairs, images, cameras, masks, cfg: StitchConfig,
+                                   max_samples_per_pair: int = 24000) -> np.ndarray:
+    """Fit the radial falloff from matched control points instead of overlaps.
+
+    The overlap version has the same weakness as the overlap exposure solve:
+    the two frames see different mixtures of the scene, so a radial fit can
+    absorb the content.  Each matched point is the same surface at known
+    radii in both frames, which is exactly the observation the model wants
+    (log I_i - log I_j = gain_i - gain_j + log V(r_i) - log V(r_j)).
+    """
+    identities = np.zeros(3)
+    if not cfg.vignetting_correction:
+        return identities
+    n = len(images)
+    if n < 2:
+        return identities
+
+    rows = []
+    rhs = []
+    for pair in pairs:
+        ai = np.asarray(pair.pts_i, dtype=np.float64)
+        aj = np.asarray(pair.pts_j, dtype=np.float64)
+        if ai.ndim != 2 or aj.ndim != 2 or len(ai) < 2 or len(aj) < 2:
+            continue
+        count = min(len(ai), len(aj))
+        if count > max_samples_per_pair:
+            step = max(1, count // max_samples_per_pair)
+            ai, aj = ai[::step], aj[::step]
+            count = len(ai)
+        xi = np.rint(ai[:count, 0]).astype(np.int64)
+        yi = np.rint(ai[:count, 1]).astype(np.int64)
+        xj = np.rint(aj[:count, 0]).astype(np.int64)
+        yj = np.rint(aj[:count, 1]).astype(np.int64)
+        hi, wi = images[pair.i].shape[:2]
+        hj, wj = images[pair.j].shape[:2]
+        ok = ((xi >= 0) & (xi < wi) & (yi >= 0) & (yi < hi)
+              & (xj >= 0) & (xj < wj) & (yj >= 0) & (yj < hj))
+        mi = (masks or {}).get(pair.i)
+        mj = (masks or {}).get(pair.j)
+        if mi is not None:
+            ok &= ~np.asarray(mi, dtype=bool)[yi, xi]
+        if mj is not None:
+            ok &= ~np.asarray(mj, dtype=bool)[yj, xj]
+        if int(ok.sum()) < 20:
+            continue
+        xi, yi, xj, yj = xi[ok], yi[ok], xj[ok], yj[ok]
+        ci = cameras[pair.i]
+        cj = cameras[pair.j]
+        ri = np.hypot(xi - ci.center[0], yi - ci.center[1]) / ci.fisheye_crop_radius
+        rj = np.hypot(xj - cj.center[0], yj - cj.center[1]) / cj.fisheye_crop_radius
+        ii = images[pair.i][yi, xi].reshape(-1, 3).astype(np.float32).mean(axis=1)
+        jj = images[pair.j][yj, xj].reshape(-1, 3).astype(np.float32).mean(axis=1)
+        keep = (ii > 8) & (jj > 8) & np.isfinite(ri) & np.isfinite(rj)
+        if int(keep.sum()) < 20:
+            continue
+        ii, jj, ri, rj = ii[keep], jj[keep], ri[keep], rj[keep]
+        delta = np.log(ii) - np.log(jj)
+        keep = np.abs(delta) < np.log(2.0)
+        if int(keep.sum()) < 20:
+            continue
+        ii, jj, ri, rj, delta = ii[keep], jj[keep], ri[keep], rj[keep], delta[keep]
+        block = np.zeros((len(delta), n + 2))
+        block[:, int(pair.i)] += 1.0
+        block[:, int(pair.j)] -= 1.0
+        block[:, n - 1] = -(ri ** 2) + (rj ** 2)
+        block[:, n] = -(ri ** 4) + (rj ** 4)
+        block[:, n + 1] = -(ri ** 6) + (rj ** 6)
+        rows.append(block)
+        rhs.append(delta)
+
+    if not rows:
+        return identities
+    A = np.vstack(rows)
+    b = np.concatenate(rhs)
+    solution, *_ = np.linalg.lstsq(A, b, rcond=None)
+    coefficients = solution[n - 1:]
+    if not np.all(np.isfinite(coefficients)):
+        return identities
+    at_rim = float(np.exp(-(coefficients[0] + coefficients[1] + coefficients[2])))
+    if not (_MIN_CORRECTION <= at_rim <= _MAX_CORRECTION):
+        return identities
+    return coefficients

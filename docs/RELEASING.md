@@ -69,8 +69,8 @@ moves. What changes here is that cosmetic edits are not packaged at all.
 
 ## Cutting a release
 
-1. **Bump the version** in `panostitch/__init__.py` and
-   `desktop/start-panostitch.sh`, and in the README's "Current version" line.
+1. **Bump the version** in `panostitch/__init__.py`, `pyproject.toml`, and
+   the README's "Current version" line.
 2. **Build**: `./packaging/build-deb.sh`. This writes
    `dist/panostitch_<version>_all.deb` and removes any package older than the
    previous release.

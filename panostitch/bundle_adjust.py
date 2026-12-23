@@ -197,12 +197,100 @@ class _Problem:
         return J
 
 
+def refine_lens_distortion(cameras: Dict[int, Camera],
+                           topo: PanoramaTopology,
+                           cfg: StitchConfig,
+                           iterations: int = 5) -> np.ndarray:
+    """Fit the global radial distortion with every pose frozen.
+
+    The ring sees the lens centre; the pole frames and the hand-held patch
+    see its edge.  A single fixed (a,b,c) cannot serve both, and a reference optimizer does
+    optimise them.  Rebuilding the rays for each evaluation is cheap at a few
+    hundred control points, so this is a small robust Gauss-Newton around the
+    solved cameras.
+    """
+    order = sorted(cameras)
+    slot = {image: position for position, image in enumerate(order)}
+    cams = [cameras[image] for image in order]
+    radii = [float(c.fisheye_crop_radius or 0.0) for c in cams]
+    centers = [c.center for c in cams if c.center is not None]
+    # The crop radius stays fixed: changing it changes how many observations
+    # are valid and makes the residual vector change length mid-fit.
+    base_radius = float(np.median([r for r in radii if r > 0] or [1.0]))
+    for camera in cameras.values():
+        camera.fisheye_crop_radius = base_radius
+    base = np.array([cfg.fisheye_a, cfg.fisheye_b, cfg.fisheye_c,
+                     cfg.fisheye_factor,
+                     float(np.median([c.focal for c in cams])),
+                     float(np.median([p[0] for p in centers] or [cams[0].size[0] * 0.5])),
+                     float(np.median([p[1] for p in centers] or [cams[0].size[1] * 0.5]))],
+                    dtype=np.float64)
+    x = np.zeros(7, dtype=np.float64)
+
+    def evaluate(delta: np.ndarray) -> np.ndarray:
+        values = base + delta
+        for camera in cameras.values():
+            camera.fisheye_distortion = tuple(float(v) for v in values[:3])
+            camera.fisheye_factor = float(values[3])
+            camera.focal = float(values[4])
+            camera.center = (float(values[5]), float(values[6]))
+        observations = _fisheye_observations(
+            cameras, topo, cfg.manual_observation_weight)
+        if known_ring_layout(cameras.keys(), cfg):
+            # Fit the ring's lens from the ring observations only: the pole
+            # and patch observations sit at the lens edge and, while their
+            # viewpoint/pose is unresolved, dominate the robust cost and stop
+            # the fit from taking any step.
+            observations = [o for o in observations
+                            if o.target < 6 and o.source < 6]
+        return _fisheye_residuals(cams, observations, slot, weighted=False)
+
+    residual = evaluate(x)
+    initial_scale = max(1.0, float(np.median([c.focal for c in cams])))
+    huber = max(0.5, cfg.ba_huber_delta_px) / initial_scale
+    for _ in range(iterations):
+        norms = np.linalg.norm(residual.reshape(-1, 3), axis=1)
+        weights = np.minimum(1.0, huber / np.maximum(norms, 1e-12))
+        sqrt_weights = np.sqrt(np.repeat(weights, 3))
+        jacobian = np.zeros((len(residual), 7), dtype=np.float64)
+        epsilon = 1e-5
+        for parameter in range(7):
+            step = np.zeros(7, dtype=np.float64)
+            step[parameter] = epsilon
+            jacobian[:, parameter] = (
+                evaluate(x + step) - residual) / epsilon
+        try:
+            step, *_ = np.linalg.lstsq(
+                jacobian * sqrt_weights[:, None], -residual * sqrt_weights,
+                rcond=None)
+        except np.linalg.LinAlgError:
+            break
+        accepted = False
+        for _ in range(8):
+            candidate = evaluate(x + step)
+            if (np.linalg.norm(candidate * sqrt_weights)
+                    < np.linalg.norm(residual * sqrt_weights)):
+                x = x + step
+                residual = candidate
+                accepted = True
+                break
+            step *= 0.5
+        if not accepted or np.linalg.norm(step) < 1e-7:
+            break
+    evaluate(x)
+    return x
+
+
 def bundle_adjust(cameras: Dict[int, Camera], topo: PanoramaTopology,
                   cfg: StitchConfig) -> BAReport:
     if cameras and next(iter(cameras.values())).projection == "circular_fisheye":
         if known_ring_layout(cameras.keys(), cfg):
-            return _bundle_adjust_known_layout(cameras, topo, cfg)
-        return _bundle_adjust_fisheye(cameras, topo, cfg)
+            report = _bundle_adjust_known_layout(cameras, topo, cfg)
+        else:
+            report = _bundle_adjust_fisheye(cameras, topo, cfg)
+        if cfg.fisheye_optimize_distortion:
+            refine_lens_distortion(cameras, topo, cfg)
+        return report
     order = sorted(cameras.keys())
     slot = {img: k for k, img in enumerate(order)}
     cams = [cameras[i] for i in order]
@@ -537,7 +625,8 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
     # Images from index 9 on are photographed off the panohead (the handheld
     # floor patch).  Their full orientation comes from their own matches, and
     # only a rotation about the world vertical is refined here.
-    patch_images = [image for image in order if image >= 9]
+    patch_start = 7 if cfg.capture_layout == "ring6_zenith_patch" else 9
+    patch_images = [image for image in order if image >= patch_start]
     patch_basis = {image: cameras_by_id[image].R.copy() for image in patch_images}
 
     def set_poses() -> None:
@@ -704,8 +793,8 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
         polar_observations = [observation for observation in all_observations
                               if (observation.target >= 6
                                   or observation.source >= 6)
-                              and observation.target < 9
-                              and observation.source < 9]
+                              and observation.target < patch_start
+                              and observation.source < patch_start]
         if polar_slots and polar_observations:
             def polar_retract(update: np.ndarray) -> None:
                 for parameter, slot_index in enumerate(polar_slots):
@@ -782,7 +871,7 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
             iterations = max(iterations, polar_iterations)
             converged = converged and polar_converged
 
-    _fit_patch_rotations(cameras_by_id, topo)
+    _fit_patch_rotations(cameras_by_id, topo, patch_start)
     # set_poses() rebuilds every pose from its basis, so the fitted patch
     # rotations have to become the new basis before it runs; otherwise the
     # registration is silently thrown away and the patch keeps the seed pose.
@@ -801,14 +890,20 @@ def _bundle_adjust_known_layout(cameras_by_id: Dict[int, Camera],
     # brings them to 3.8 px.  The cost is a hairline of uncovered pixels in the
     # top rows, which the pole closure now absorbs, so the ceiling registers
     # and the cap closes.
+    # The reference project for this capture puts the second nadir frame at pitch
+    # -85.0 degrees, five degrees off the pole, with a large roll.  A 3-degree
+    # allowance cannot represent that, so the pole stays misregistered and its
+    # floor/ceiling patch is soft.  The bound is only a guard against a false
+    # match taking the frame for a walk; the free fit still minimises all of
+    # its observations.
     _fit_free_rotations(cameras_by_id, topo,
-                        [image for image in order if 6 <= image < 9],
-                        max_tilt_deg=3.0)
+                        [image for image in order if 6 <= image < patch_start],
+                        max_tilt_deg=10.0)
     # Patches are fitted afterwards so they can use the pole frames as well as
     # the ring; fitting them together with the poles would hide one free
     # camera behind another and lose the nadir-to-patch correspondences.
     _fit_free_rotations(cameras_by_id, topo,
-                        [image for image in order if image >= 9])
+                        [image for image in order if image >= patch_start])
     base_after = _fisheye_residuals(
         cameras, all_observations, slot, weighted=False)
     before_px = (np.linalg.norm(base_before.reshape(-1, 3), axis=1)

@@ -382,7 +382,13 @@ def match_pair(fi: ImageFeatures, fj: ImageFeatures,
         inl = mask.ravel().astype(bool)
     n_in = int(inl.sum())
     conf = n_in / (8.0 + 0.3 * num_raw)
-    manual_override = bool(manual) and n_in >= cfg.manual_min_inliers
+    # A manual correspondence is user evidence.  Three good points fix a
+    # rotation, so a pair that the automatic matcher missed must be allowed
+    # to exist from three manual points alone.  Automatic points still need
+    # the full minimum-inlier count.
+    manual_required = (min(cfg.manual_min_inliers, max(3, len(manual)))
+                       if manual else cfg.manual_min_inliers)
+    manual_override = bool(manual) and n_in >= manual_required
     if (n_in < cfg.min_inliers or conf < cfg.min_confidence) and not manual_override:
         _dbg('acceptance', n_in=n_in, conf=round(conf,2), min_inliers=cfg.min_inliers, min_conf=cfg.min_confidence)
         return None
@@ -392,7 +398,10 @@ def match_pair(fi: ImageFeatures, fj: ImageFeatures,
         return None
 
     selected = _curate_inliers(fi, fj, ii, jj, inl, manual, cfg)
-    if len(selected) < 4:
+    # Three manual points are enough to anchor a rotation (they are the
+    # user's own evidence and the reason this pair is being built at all).
+    minimum_selected = 3 if manual and len(manual) >= 3 else 4
+    if len(selected) < minimum_selected:
         _dbg('curation rejected', selected=len(selected))
         return None
 
@@ -414,6 +423,23 @@ def candidate_pairs(num_images: int, layout: str):
     only ever waste a descriptor match.  Returns None when the layout is not
     known, which keeps the generic path on all pairs.
     """
+    if layout == "ring6_zenith_patch" and num_images == 8:
+        zenith, patch = 6, 7
+        pairs = []
+        for i in range(8):
+            for j in range(i + 1, 8):
+                i_ring, j_ring = i < 6, j < 6
+                if i_ring and j_ring:
+                    delta = abs(i - j)
+                    if min(delta, 6 - delta) <= 2:
+                        pairs.append((i, j))
+                    continue
+                if i == zenith or j == zenith:
+                    pairs.append((i, j))
+                elif i == patch or j == patch:
+                    if (j if i == patch else i) < 6:
+                        pairs.append((i, j))
+        return pairs
     if layout != "ring6_zenith_nadir" or num_images not in (6, 8, 9, 10):
         return None
     zenith = 6
@@ -442,6 +468,35 @@ def candidate_pairs(num_images: int, layout: str):
     return pairs
 
 
+def match_missing_manual_pairs(
+        features: List[ImageFeatures], cfg: StitchConfig,
+        manual_points: Dict[Tuple[int, int], List[Tuple[float, float, float, float]]],
+        existing_pairs: List[PairMatch]) -> List[PairMatch]:
+    """Build pairs for manual-point keys that the alignment did not contain.
+
+    The 1.0.100 baseline has no viewpoint/plane-homography matching, so this
+    uses the same match_pair as match_all_pairs.  A pair the user has pointed
+    out by hand is accepted on its manual evidence even when the automatic
+    layout rules would have skipped it.
+    """
+    present = {(int(pair.i), int(pair.j)) for pair in existing_pairs}
+    extra: List[PairMatch] = []
+    for key, values in sorted((manual_points or {}).items()):
+        a, b = int(key[0]), int(key[1])
+        if a == b or a < 0 or b < 0 or a >= len(features) or b >= len(features):
+            continue
+        if a > b:
+            a, b = b, a
+            values = [(v[2], v[3], v[0], v[1]) for v in values]
+        if (a, b) in present:
+            continue
+        pm = match_pair(features[a], features[b], cfg, list(values), a, b)
+        if pm is not None:
+            extra.append(pm)
+            present.add((a, b))
+    return extra
+
+
 def match_all_pairs(
         features: List[ImageFeatures], cfg: StitchConfig,
         manual_points: Optional[Dict[Tuple[int, int], List[Tuple[float, float, float, float]]]] = None,
@@ -451,8 +506,11 @@ def match_all_pairs(
     out: List[PairMatch] = []
     combinations = (list(candidates) if candidates is not None
                     else list(itertools.combinations(range(len(features)), 2)))
-    known_layout = (cfg.capture_layout == "ring6_zenith_nadir"
-                    and len(features) in (6, 8, 9, 10))
+    known_layout = (cfg.capture_layout in ("ring6_zenith_nadir",
+                                           "ring6_zenith_patch")
+                    and len(features) in ((6, 8, 9, 10)
+                                          if cfg.capture_layout == "ring6_zenith_nadir"
+                                          else (8,)))
 
     def layout_compatible(pm: PairMatch) -> bool:
         """Reject a geometrically plausible but layout-impossible edge.
@@ -465,6 +523,11 @@ def match_all_pairs(
         advance.
         """
         if not known_layout or pm.R is None:
+            return True
+        if (cfg.capture_layout == "ring6_zenith_patch"
+                and 7 in (pm.i, pm.j)):
+            # The handheld patch has an arbitrary orientation; its ray fit is
+            # the only geometric test that applies.
             return True
         if pm.i >= 6 or pm.j >= 6:
             # A ring-to-pole rotation must turn the source optical axis onto

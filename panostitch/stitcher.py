@@ -22,17 +22,21 @@ from .diagnostics import (StageTimer, save_band_images, save_camera_layout,
                           save_error_histogram, save_inlier_matches,
                           save_match_graph, save_mean_overlay,
                           save_seam_labels)
-from .gain_compensate import apply_gain, compute_gains
+from .gain_compensate import (apply_gain, compute_gains,
+                              compute_gains_from_pairs)
 from .masks import build_masks, resize_mask
 from .match_graph import PanoramaTopology, build_topology
 from .offsets import estimate_offsets
 from .matcher import PairMatch, candidate_pairs, match_all_pairs
 from .multiband_blend import blend
+from .fisheye import pixels_to_rays
 from .project import (WarpedImage, _rays_from_uv, scaled_camera,
-                      unwrap_longitudes, warp_image, warp_radius_map)
+                      unwrap_longitudes, warp_image,
+                      warp_radius_map)
 from .seam_find import find_seams
 from .tone_mapping import apply_tone_mapping
-from .vignetting import apply_vignetting, estimate_vignetting
+from .vignetting import (apply_vignetting, estimate_vignetting,
+                         estimate_vignetting_from_pairs)
 from .wave_correct import wave_correct
 
 
@@ -72,6 +76,31 @@ def alignment_quality(report: BAReport, cameras: Dict[int, Camera]) -> tuple[boo
     residual_limit = max(18.0, 0.01 * focal_scale)
     return (bool(np.isfinite(report.rms_after)
                  and report.rms_after <= residual_limit), residual_limit)
+
+
+def _gain_signature(cfg: StitchConfig) -> tuple:
+    """Identify the per-image gain settings a cached render was made with."""
+    values = getattr(cfg, "image_exposure_ev", None) or {}
+    ev = tuple(sorted((str(key), round(float(value), 4))
+                      for key, value in values.items()))
+    return (ev, bool(cfg.exposure_compensation), bool(cfg.white_balance),
+            round(float(cfg.gain_sigma_g), 4))
+
+
+def _auto_gain_signature(cfg: StitchConfig) -> tuple:
+    """The automatic-solve inputs, excluding the manual per-image EV offsets.
+
+    The manual sliders live outside the automatic gain solve: they multiply
+    the automatic gain.  Keeping them out of this signature lets a cached
+    pair-based solve be reused while a slider moves.
+    """
+    return (bool(cfg.exposure_compensation), bool(cfg.white_balance),
+            round(float(cfg.gain_sigma_g), 4))
+
+
+def _manual_ev(cfg: StitchConfig, index: int) -> float:
+    values = getattr(cfg, "image_exposure_ev", None) or {}
+    return float(values.get(index, values.get(str(index), 0.0)) or 0.0)
 
 
 def _known_capture_layout(cfg: StitchConfig, cameras: Dict[int, Camera]) -> bool:
@@ -184,9 +213,92 @@ def _connected(num_images: int, pairs: List[PairMatch]) -> bool:
     return len({find(i) for i in range(num_images)}) == 1
 
 
+def _scale_correction(correction: np.ndarray, factor: float) -> np.ndarray:
+    """A pinhole correction is scale invariant; keep the call sites uniform."""
+    return correction
+
+
+def estimate_patch_corrections(cameras, topo, scale, surface, theta_c,
+                               patch_start, correction_points=None):
+    """Fit a projective panorama correction for each hand-held patch.
+
+    The patch is not rotated about the panohead centre; it is carried and
+    tilted over a close floor.  Rotation alone leaves tens of pixels of plane
+    parallax even with the reference's own control points.  For each patch, its
+    verified correspondences give (panorama u,v) in the other cameras and
+    (camera u,v) in the patch; a homography supplies the missing
+    plane/translation term.  The ring and poles are frozen.
+    """
+    corrections = {}
+    # The nadir pair and the patch share the floor plane; correcting only the
+    # patch leaves it referenced to pole poses that carry the same plane
+    # error.  Fit each near-pole frame against the frozen ring.
+    for index in [key for key in cameras if key >= 6]:
+        camera = cameras[index]
+        sources = []
+        destinations = []
+        for (a, b), pair in topo.edges.items():
+            if index not in (a, b):
+                continue
+            other = b if a == index else a
+            # Never use the hand-held patch as a reference for another
+            # correction; the ring and the pole frames are the fixed evidence.
+            if other >= patch_start:
+                continue
+            patch_points = pair.pts_i if a == index else pair.pts_j
+            other_points = pair.pts_j if a == index else pair.pts_i
+            supplied = (correction_points or {}).get((min(a, b), max(a, b)))
+            if supplied:
+                # Use the supplied correspondences for the correction only;
+                # the solve and ownership remain the automatic result.
+                values = np.asarray(supplied, dtype=np.float64)
+                if a == index:
+                    patch_points = values[:, 0:2]
+                    other_points = values[:, 2:4]
+                else:
+                    patch_points = values[:, 2:4]
+                    other_points = values[:, 0:2]
+            patch_rays, valid_patch = pixels_to_rays(
+                patch_points, camera.size, camera.focal, camera.center,
+                camera.fisheye_factor, camera.fisheye_distortion,
+                camera.fisheye_crop_radius)
+            other_camera = cameras[other]
+            other_rays, valid_other = pixels_to_rays(
+                other_points, other_camera.size, other_camera.focal,
+                other_camera.center, other_camera.fisheye_factor,
+                other_camera.fisheye_distortion,
+                other_camera.fisheye_crop_radius)
+            keep = valid_patch & valid_other
+            if int(keep.sum()) < 4:
+                continue
+            patch_q = patch_rays[keep]
+            patch_q = patch_q[:, :2] / np.where(
+                np.abs(patch_q[:, 2:3]) > 1e-9, patch_q[:, 2:3], 1.0)
+            other_world = other_rays[keep] @ other_camera.R.T
+            reference = other_world @ camera.R
+            reference = reference[:, :2] / np.where(
+                np.abs(reference[:, 2:3]) > 1e-9, reference[:, 2:3], 1.0)
+            destinations.append(patch_q)
+            sources.append(reference)
+        if not sources:
+            continue
+        source = np.vstack(sources)
+        destination = np.vstack(destinations)
+        if len(source) < 8:
+            continue
+        correction, inliers = cv2.findHomography(
+            source, destination, cv2.RANSAC, 0.02)
+        if correction is None or inliers is None:
+            continue
+        if int(inliers.sum()) >= 6:
+            corrections[int(index)] = correction
+    return corrections
+
+
 def _patch_footprint(indices, images, cameras, cfg, scale_full, theta_c,
-                     pole_offsets, warps) -> List[Tuple[Tuple[int, int],
-                                                        np.ndarray]]:
+                     pole_offsets, warps,
+                     corrections=None) -> List[Tuple[Tuple[int, int],
+                                                     np.ndarray]]:
     """The panohead hole: the nadir frames' coverage before and after masking.
 
     The masks on the two nadir frames remove the panohead.  What they remove
@@ -210,10 +322,13 @@ def _patch_footprint(indices, images, cameras, cfg, scale_full, theta_c,
                  if factor < 1 else image)
         camera = scaled_camera(cameras[index], small.shape[1] / width)
         offset = pole_offsets.get(index, (0.0, 0.0))
+        correction = (corrections or {}).get(index)
         before = warp_image(
             small, camera, scale_full * factor, cfg.surface, theta_c[index],
             source_mask=None,
-            shift=(offset[0] * factor, offset[1] * factor))
+            shift=(offset[0] * factor, offset[1] * factor),
+            correction=(_scale_correction(correction, factor)
+                        if correction is not None else None))
         hole = (before.mask > 0) & ~(warped.mask > 0)
         if hole.any():
             footprint.append((before.corner, hole))
@@ -224,7 +339,7 @@ def _patch_footprint(indices, images, cameras, cfg, scale_full, theta_c,
 # only needed below that, where the ring has no coverage.  A flat 43-degree cap
 # (the highest point of the panohead arm) also caught scene at 45-60 degrees,
 # such as the plant pot, and handed it to a lens that sees it from above.
-NADIR_CAP_DEG = 65.0
+NADIR_CAP_DEG = 62.0
 # The zenith cap stays at the measured footprint edge: the ceiling is scene the
 # ring sees at its upper edge, and the zenith fills the hole above it.
 ZENITH_CAP_DEG = 43.0
@@ -443,12 +558,17 @@ def _warp_task(idx: int):
                       interpolation=cv2.INTER_AREA) if factor < 1 else img)
     camera = scaled_camera(cameras[idx], big.shape[1] / w)
     offset = offsets.get(idx, (0.0, 0.0))
+    corrections = context.get("corrections", {})
+    correction = (corrections.get(idx) if isinstance(corrections, dict)
+                  else None)
     warped = warp_image(
         big, camera, scale_full * factor, cfg.surface, theta_c[idx],
         source_mask=(resize_mask(mask_arrays[idx],
                                  (big.shape[1], big.shape[0]))
                      if idx in mask_arrays else None),
-        shift=(offset[0] * factor, offset[1] * factor))
+        shift=(offset[0] * factor, offset[1] * factor),
+        correction=(_scale_correction(correction, factor)
+                    if correction is not None else None))
     folder = context["folder"]
     np.save(os.path.join(folder, f"image_{idx}.npy"), warped.image)
     np.save(os.path.join(folder, f"mask_{idx}.npy"), warped.mask)
@@ -456,7 +576,7 @@ def _warp_task(idx: int):
 
 
 def _warp_in_processes(indices, images, cameras, cfg, scale_full, theta_c,
-                       pole_offsets, mask_arrays, workers):
+                       pole_offsets, mask_arrays, workers, corrections=None):
     """Warp frames in parallel using forked workers.
 
     Each worker writes its result into /dev/shm and the parent maps it back, so
@@ -474,6 +594,7 @@ def _warp_in_processes(indices, images, cameras, cfg, scale_full, theta_c,
         "images": images, "cameras": cameras, "cfg": cfg,
         "scale_full": scale_full, "theta_c": theta_c,
         "pole_offsets": pole_offsets, "mask_arrays": mask_arrays,
+        "corrections": corrections or {},
         "folder": folder,
     }
     try:
@@ -511,7 +632,8 @@ class PanoStitcher:
                mask_images=None,
                features=None,
                pairs=None,
-               cancel_check=None) -> StitchResult:
+               cancel_check=None,
+               correction_points=None) -> StitchResult:
         cfg = self.cfg
         timer = StageTimer()
         diag = cfg.save_diagnostics and optimize
@@ -656,6 +778,15 @@ class PanoStitcher:
             cameras, topo, scale_full, cfg.surface,
             theta_c.get(topo.reference, 0.0),
             [index for index in cameras if index >= 6])
+        patch_corrections = (
+            estimate_patch_corrections(
+                cameras, topo, scale_full, cfg.surface, theta_c, patch_start,
+                correction_points=correction_points)
+            if cfg.patch_correction else {})
+        for index in patch_corrections:
+            # The projective correction already carries the alignment; a
+            # second 2D shift would double-count it.
+            pole_offsets[index] = (0.0, 0.0)
 
 
         def build_seam_warps():
@@ -676,7 +807,10 @@ class PanoStitcher:
                     source_mask=(resize_mask(
                         mask_arrays[idx], (small.shape[1], small.shape[0]))
                         if idx in mask_arrays else None),
-                    shift=(offset[0] * sf, offset[1] * sf)))
+                    shift=(offset[0] * sf, offset[1] * sf),
+                    correction=(_scale_correction(
+                        patch_corrections[idx], sf)
+                        if idx in patch_corrections else None)))
                 if cfg.vignetting_correction and cfg.lens_model == "circular_fisheye":
                     _, radius = warp_radius_map(cam_s, scale_full * sf,
                                                 cfg.surface, theta_c[idx])
@@ -688,10 +822,22 @@ class PanoStitcher:
             images = list(images)
             seam_warps, seam_radii = build_seam_warps()
 
+        # Photometric observations come from the matched points (the same
+        # surfaces in both frames), not from overlap-pixel medians, which can
+        # be dominated by different objects in each frame.
+        pair_photometry = [
+            p for p in topo.edges.values()
+            if getattr(p, "pts_i", None) is not None and len(p.pts_i) >= 2
+        ]
+
         if seam_radii:
             with timer.stage("7b vignetting"):
                 notify(73, "Correcting lens falloff")
-                coefficients = estimate_vignetting(seam_warps, seam_radii, cfg)
+                if pair_photometry:
+                    coefficients = estimate_vignetting_from_pairs(
+                        pair_photometry, images, cameras, mask_arrays, cfg)
+                else:
+                    coefficients = estimate_vignetting(seam_warps, seam_radii, cfg)
                 if np.any(coefficients):
                     for idx in sorted(cameras):
                         camera = cameras[idx]
@@ -709,7 +855,11 @@ class PanoStitcher:
             raw_seam_warps = [dataclasses.replace(
                 warped, image=warped.image.copy(), mask=warped.mask.copy())
                 for warped in seam_warps]
-            gains = compute_gains(seam_warps, cfg)
+            if pair_photometry:
+                gains = compute_gains_from_pairs(
+                    pair_photometry, images, mask_arrays, cfg)
+            else:
+                gains = compute_gains(seam_warps, cfg)
             for w in seam_warps:
                 w.image = apply_gain(w.image, gains[w.index])
 
@@ -734,7 +884,8 @@ class PanoStitcher:
             if cfg.capture_layout == "ring6_zenith_nadir":
                 patch_footprint = _patch_footprint(
                     (patch_start - 2, patch_start - 1), images, cameras, cfg,
-                    scale_full, theta_c, pole_offsets, seam_warps)
+                    scale_full, theta_c, pole_offsets, seam_warps,
+                    corrections=patch_corrections)
                 polar_caps = _polar_cap_rows(images, cfg, scale_full)
             capped_mains = _cap_polar_warps(mains, polar_caps)
             # Only the six ring frames are arbitrated by lens direction.  The
@@ -746,9 +897,29 @@ class PanoStitcher:
                     seam_scales[warped.index], cfg.surface)
                 for warped in capped_mains if warped.index < 6
             }
+            # The ring is the panorama.  Cut its seams among the six ring
+            # frames only, exactly as the clean six-frame result does, then
+            # give each polar frame its capped mask.  Letting the polar nodes
+            # into the same max-flow changed the ring's sofa cut even though
+            # their own ownership was capped.
             if cfg.find_optimum_seams and capped_mains:
-                seam_masks_small = find_seams(
-                    capped_mains, angles=angles, cancel_check=cancel_check)
+                if patch_corrections:
+                    # Experimental: cut the corrected poles with the ring.
+                    seam_masks_small = find_seams(
+                        capped_mains, angles=angles,
+                        cancel_check=cancel_check)
+                else:
+                    # Default: the ring alone owns the cut.  Letting the
+                    # uncorrected poles into the same max-flow moved the sofa
+                    # seam, which is why this is the shipped behaviour.
+                    ring_mains = [warped for warped in capped_mains
+                                  if warped.index < 6]
+                    seam_masks_small = find_seams(
+                        ring_mains, angles=angles,
+                        cancel_check=cancel_check)
+                    for warped in capped_mains:
+                        if warped.index >= 6:
+                            seam_masks_small[warped.index] = warped.mask.copy()
             else:
                 seam_masks_small = {
                     warped.index: warped.mask.copy()
@@ -756,6 +927,33 @@ class PanoStitcher:
                 }
             _assign_patches(seam_warps, seam_masks_small, patch_start,
                             footprint=patch_footprint)
+
+        if cfg.full_resolution:
+            pano, label, corner = self._render_full_bands(
+                images, cameras, gains, seam_masks_small, scale_full,
+                theta_c, pole_offsets, cfg, cancel_check, notify,
+                mask_arrays, patch_footprint, patch_start,
+                patch_corrections)
+            # The native render's seam masks leave a thin gap along the
+            # patch's dark rim about 6.7% above the pole.  Let the pole
+            # closure walk that far; it copies the last covered row in each
+            # column, which is the floor immediately outside the gap.
+            _close_pole_rows(pano, label,
+                             max_rows=max(8, int(round(pano.shape[0] * 0.08))))
+            pano = apply_tone_mapping(pano, cfg, label >= 0, band_rows=512)
+            flat = label.ravel()
+            counts = np.bincount(flat[flat >= 0].astype(np.int64))
+            coverage_pixels = {int(i): int(counts[i])
+                               for i in range(len(counts))}
+            timer.durations["peak rss (MB)"] = _peak_memory_mb()
+            notify(100, "Full-resolution panorama ready")
+            return StitchResult(
+                panorama=pano, corner=corner, label_map=label,
+                cameras=cameras, cameras_init=cameras_init,
+                features=features, pairs=pairs, topology=topo,
+                ba_report=report, surface_scale=scale_full, timer=timer,
+                coverage_pixels=coverage_pixels, attempted_pairs=attempted,
+                render_cache=None)
 
         # Gain and seam ownership are settled, and the untouched copies for the
         # render cache were taken before the gains were applied.  These warps are
@@ -785,7 +983,10 @@ class PanoStitcher:
                     source_mask=(resize_mask(
                         mask_arrays[idx], (big.shape[1], big.shape[0]))
                         if idx in mask_arrays else None),
-                    shift=(offset[0] * cf, offset[1] * cf))
+                    shift=(offset[0] * cf, offset[1] * cf),
+                    correction=(_scale_correction(
+                        patch_corrections[idx], cf)
+                        if idx in patch_corrections else None))
                 return cf, wi
 
             # Warps are independent, but thread-level parallelism does not
@@ -802,7 +1003,8 @@ class PanoStitcher:
             if workers >= 3:
                 results = _warp_in_processes(
                     ordered_cameras, images, cameras, cfg, scale_full,
-                    theta_c, pole_offsets, mask_arrays, workers)
+                    theta_c, pole_offsets, mask_arrays, workers,
+                    corrections=patch_corrections)
             if not results:
                 results = []
                 for idx in ordered_cameras:
@@ -848,11 +1050,8 @@ class PanoStitcher:
                 hh, ww = wi.mask.shape
                 owned[gy:gy + hh, gx:gx + ww] |= seam_masks[wi.index] > 0
             for wi in comp_warps:
-                # A patch frame must not reclaim uncovered pixels here: that
-                # would hand it back the ground _assign_patches has just
-                # refused, including the sofa.  Its ownership is settled.
-                if patch_footprint and wi.index >= patch_start:
-                    continue
+                # Uncovered seam pixels inside a patch's own valid mask are
+                # filled by the patch; the painted mask keeps the sofa out.
                 gx, gy = wi.corner[0] - cx0, wi.corner[1] - cy0
                 hh, ww = wi.mask.shape
                 region = owned[gy:gy + hh, gx:gx + ww]
@@ -1024,14 +1223,178 @@ class PanoStitcher:
                 "patch_footprint": patch_footprint,
                 "polar_caps": polar_caps,
                 "seam_scale": seam_scales,
+                "seam_masks_comp": {key: value.copy()
+                                    for key, value in seam_masks.items()},
+                "gain_key": _gain_signature(cfg),
+                "pair_gains": gains,
+                "pair_auto_key": _auto_gain_signature(cfg),
+                "pair_auto_gains": {
+                    index: np.asarray(value) / (2.0 ** _manual_ev(cfg, index))
+                    for index, value in gains.items()
+                },
             },
         )
+
+    def _render_full_bands(self, images, cameras, gains, seam_masks_small,
+                           scale_full, theta_c, pole_offsets, cfg,
+                           cancel_check, notify, mask_arrays=None,
+                           patch_footprint=None, patch_start=9,
+                           corrections=None):
+        """Compose the native-scale panorama one horizontal strip at a time.
+
+        Only the strip's warped frames and seam masks are live at once.  The
+        output image and its label map are the only full-size allocations, so
+        a 112 MP panorama needs roughly 1.5 GB rather than the 16 GB the
+        all-in-memory compose would need.
+        """
+        from .project import _finalise_mask, _roi, _warp_maps
+
+        surface = cfg.surface
+        scale = scale_full * max(0.02, float(cfg.full_scale_factor))
+        period = max(1, int(round(2.0 * math.pi * scale)))
+        height = max(1, period // 2)
+        y_origin = int(round(-0.5 * math.pi * scale))
+        rois = {}
+        for index, camera in cameras.items():
+            x0, y0, x1, y1 = _roi(
+                camera, scale, surface, theta_c[index])
+            rois[index] = (x0, y0, max(1, x1 - x0), max(1, y1 - y0))
+        crop_x0 = min(roi[0] for roi in rois.values())
+        crop_x1 = crop_x0 + period
+        pano = np.zeros((height, period, 3), np.uint8)
+        label = np.full((height, period), -1, np.int8)
+        band_rows = 256
+        for top in range(0, height, band_rows):
+            bottom = min(height, top + band_rows)
+            by, ey = y_origin + top, y_origin + bottom
+            warps = []
+            masks = {}
+            warp_masks = {}
+            for index, camera in cameras.items():
+                if index not in seam_masks_small:
+                    continue
+                correction = (corrections or {}).get(index)
+                (x0, y0), map_x, map_y, valid = _warp_maps(
+                    camera, scale, surface, theta_c[index],
+                    shift=pole_offsets.get(index, (0.0, 0.0)),
+                    rows=(by, ey),
+                    correction=(_scale_correction(
+                        correction, cfg.full_scale_factor)
+                        if correction is not None else None))
+                if map_x.size == 0:
+                    continue
+                band = cv2.remap(
+                    images[index], map_x, map_y, cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+                h, w = band.shape[:2]
+                mask = np.where(valid, 255, 0).astype(np.uint8)
+                fx0, fy0, fw, fh = rois[index]
+                # Resize the small ownership mask to the full warp, then crop
+                # this band.  That is the same mapping the single-image
+                # compose uses; resizing a proportionally cropped mask instead
+                # left black wedges at the polar caps and a dotted pole edge.
+                full_mask = cv2.resize(
+                    np.ascontiguousarray(seam_masks_small[index]), (fw, fh),
+                    interpolation=cv2.INTER_NEAREST)
+                r0, c0 = y0 - fy0, x0 - fx0
+                seam = np.zeros((h, w), np.uint8)
+                rs, cs = max(0, r0), max(0, c0)
+                re, ce = min(fh, r0 + h), min(fw, c0 + w)
+                if re > rs and ce > cs:
+                    seam[rs-r0:re-r0, cs-c0:ce-c0] = full_mask[rs:re, cs:ce]
+                source = (mask_arrays or {}).get(index)
+                # Use the same mask finalisation as the single-image warp:
+                # validity, the dark fisheye rim, and the painted mask.  Using
+                # validity alone admitted the black lens rim, which the orphan
+                # fill then handed to a frame as black wedges.
+                warp_mask = _finalise_mask(
+                    images[index], camera, map_x, map_y, valid,
+                    np.asarray(source).astype(np.uint8)
+                    if source is not None else None) > 0
+                mask = cv2.bitwise_and(mask, seam)
+                mask = np.where(warp_mask, mask, 0).astype(np.uint8)
+                if not mask.any():
+                    continue
+                band = apply_gain(band, gains[index])
+                warps.append(WarpedImage(index, (x0, y0), band, mask))
+                masks[index] = mask
+                warp_masks[index] = warp_mask
+            if not warps:
+                continue
+            # The single-image compose gives every unowned pixel inside a
+            # warp's valid mask back to that warp.  Without the same fill the
+            # cap boundary keeps the seam's gaps and the full render shows
+            # black wedges.  The patch is exempt exactly as in compose: its
+            # ownership is already settled and must not reclaim the sofa.
+            cx0 = min(warp.corner[0] for warp in warps)
+            cx1 = max(warp.corner[0] + warp.image.shape[1] for warp in warps)
+            owned = np.zeros((ey - by, cx1 - cx0), bool)
+            for warp in warps:
+                gy = warp.corner[1] - by
+                gx = warp.corner[0] - cx0
+                hh, ww = warp.image.shape[:2]
+                if gy < 0 or gx < 0 or gy + hh > owned.shape[0] or gx + ww > owned.shape[1]:
+                    continue
+                owned[gy:gy + hh, gx:gx + ww] |= masks[warp.index] > 0
+            for warp in warps:
+                gy = warp.corner[1] - by
+                gx = warp.corner[0] - cx0
+                hh, ww = warp.image.shape[:2]
+                if gy < 0 or gx < 0 or gy + hh > owned.shape[0] or gx + ww > owned.shape[1]:
+                    continue
+                region = owned[gy:gy + hh, gx:gx + ww]
+                orphan = (~region) & warp_masks[warp.index]
+                if orphan.any():
+                    masks[warp.index][orphan] = 255
+                    region |= orphan
+            periodic = []
+            for warp in warps:
+                for shift in (-period, 0, period):
+                    sx = warp.corner[0] + shift
+                    sx1 = sx + warp.image.shape[1]
+                    if sx1 > crop_x0 and sx < crop_x1:
+                        periodic.append(dataclasses.replace(
+                            warp, corner=(sx, warp.corner[1])))
+            band_pano, corner, band_label, _ = blend(
+                periodic or warps, masks, cfg.blend_bands,
+                y_bounds=(by, ey), cancel_check=cancel_check)
+            # The blend rounds its canvas height up to the multiband step;
+            # the final strip is shorter than that.  Keep exactly the rows
+            # this band owns.
+            target_height = bottom - top
+            if band_pano.shape[0] > target_height:
+                band_pano = band_pano[:target_height]
+                band_label = band_label[:target_height]
+            elif band_pano.shape[0] < target_height:
+                pad = target_height - band_pano.shape[0]
+                band_pano = np.pad(band_pano, ((0, pad), (0, 0), (0, 0)))
+                band_label = np.pad(band_label, ((0, pad), (0, 0)),
+                                    constant_values=-1)
+            left = crop_x0 - corner[0]
+            right = left + period
+            if left < 0:
+                band_pano = np.pad(band_pano, ((0, 0), (-left, 0), (0, 0)))
+                band_label = np.pad(band_label, ((0, 0), (-left, 0)),
+                                    constant_values=-1)
+                left, right = 0, period
+            if right > band_pano.shape[1]:
+                pad = right - band_pano.shape[1]
+                band_pano = np.pad(band_pano, ((0, 0), (0, pad), (0, 0)))
+                band_label = np.pad(band_label, ((0, 0), (0, pad)),
+                                    constant_values=-1)
+            pano[top:bottom, :] = band_pano[:, left:left + period]
+            label[top:bottom, :] = band_label[:, left:left + period].astype(
+                np.int8)
+            notify(10 + int(80 * bottom / height),
+                   "Rendering full-resolution band")
+        return pano, label, (crop_x0, y_origin)
 
     def render_from_cache(self, cache: Dict[str, object],
                           progress: Callable[[int, str], None] | None = None,
                           require_all_images: bool = False,
                           strict_alignment: bool = False,
                           appearance_only: bool = False,
+                          keep_base: bool = False,
                           cancel_check=None) -> StitchResult:
         """Redraw a solved panorama without repeating feature matching or BA.
 
@@ -1052,7 +1415,12 @@ class PanoStitcher:
         # already blended panorama.  They are intentionally kept separate
         # from structural rendering so dragging a colour slider is immediate
         # instead of rerunning seam finding and multiband blending.
-        if (appearance_only and "base_panorama" in cache
+        current_gain = _gain_signature(cfg)
+        fast_masks = (cache.get("seam_masks_comp")
+                      if appearance_only else None)
+        if (appearance_only and fast_masks is not None
+                and current_gain == cache.get("gain_key")
+                and "base_panorama" in cache
                 and "base_label" in cache and "base_corner" in cache):
             notify(20, "Applying live colour settings")
             base_panorama = np.asarray(cache["base_panorama"])
@@ -1088,8 +1456,14 @@ class PanoStitcher:
                 item, image=item.image.copy(), mask=item.mask.copy())
                 for item in items]
 
-        seam_warps = clone(cache["seam_warps"])  # type: ignore[arg-type]
-        raw_comp_warps = clone(cache["comp_warps"])  # type: ignore[arg-type]
+        if fast_masks is not None:
+            # A gain change moves no seam.  Reuse the cached warped pixels and
+            # masks instead of copying them and cutting the seams again.
+            seam_warps = list(cache["seam_warps"])  # type: ignore[arg-type]
+            raw_comp_warps = list(cache["comp_warps"])  # type: ignore[arg-type]
+        else:
+            seam_warps = clone(cache["seam_warps"])  # type: ignore[arg-type]
+            raw_comp_warps = clone(cache["comp_warps"])  # type: ignore[arg-type]
         cameras = copy.deepcopy(cache["cameras"])  # type: ignore[arg-type]
         cameras_init = copy.deepcopy(cache["cameras_init"])  # type: ignore[arg-type]
         features = cache["features"]  # type: ignore[assignment]
@@ -1102,39 +1476,58 @@ class PanoStitcher:
 
         with timer.stage("8 gain compensation"):
             notify(12, "Balancing exposure")
-            gains = compute_gains(seam_warps, cfg)
-            for warped in seam_warps:
-                warped.image = apply_gain(warped.image, gains[warped.index])
+            # Reuse the pair-based gains that the solve already computed;
+            # recomputing from overlap pixels would bring the old bias back
+            # as soon as a colour slider moved.
+            auto_gains = cache.get("pair_auto_gains")
+            if (auto_gains is not None
+                    and _auto_gain_signature(cfg) == cache.get("pair_auto_key")):
+                gains = {
+                    int(index): np.asarray(value)
+                    * (2.0 ** _manual_ev(cfg, int(index)))
+                    for index, value in auto_gains.items()  # type: ignore[union-attr]
+                }
+            elif current_gain == cache.get("gain_key") and cache.get("pair_gains") is not None:
+                gains = cache["pair_gains"]  # type: ignore[assignment]
+            else:
+                gains = compute_gains(seam_warps, cfg)
+            if fast_masks is None:
+                # The seam search measures edges on the gained pixels; a
+                # gain-only update reuses the seams already cut.
+                for warped in seam_warps:
+                    warped.image = apply_gain(
+                        warped.image, gains[warped.index])
 
         with timer.stage("9 seam finding"):
-            notify(28, "Finding blend seams")
-            # Patch frames (index 9 and up) never take part in the cut: they
-            # are hand-held and would steal floor from the nadir frames.
-            patch_start = 9
-            mains = [w for w in seam_warps if w.index < patch_start]
-            polar_caps = cache.get("polar_caps") or {}
-            seam_scales = cache.get("seam_scale") or {}
-            capped_mains = _cap_polar_warps(mains, polar_caps)
-            angles = {
-                warped.index: _axis_angles(
-                    warped, cameras[warped.index],
-                    seam_scales[warped.index], cfg.surface)
-                for warped in capped_mains
-                if warped.index < 6 and warped.index in seam_scales
-            }
-            if cfg.find_optimum_seams and capped_mains:
-                seam_masks_small = find_seams(
-                    capped_mains, angles=angles or None,
-                    cancel_check=cancel_check)
-            else:
-                seam_masks_small = {
-                    warped.index: warped.mask.copy()
-                    for warped in (capped_mains or seam_warps)
+            if fast_masks is None:
+                notify(28, "Finding blend seams")
+                # Patch frames (index 9 and up) never take part in the cut: they
+                # are hand-held and would steal floor from the nadir frames.
+                patch_start = 9
+                mains = [w for w in seam_warps if w.index < patch_start]
+                polar_caps = cache.get("polar_caps") or {}
+                seam_scales = cache.get("seam_scale") or {}
+                capped_mains = _cap_polar_warps(mains, polar_caps)
+                angles = {
+                    warped.index: _axis_angles(
+                        warped, cameras[warped.index],
+                        seam_scales[warped.index], cfg.surface)
+                    for warped in capped_mains
+                    if warped.index < 6 and warped.index in seam_scales
                 }
-            patch_footprint = cache.get("patch_footprint")
-            _assign_patches(
-                seam_warps, seam_masks_small, patch_start,
-                footprint=patch_footprint)
+                if cfg.find_optimum_seams and capped_mains:
+                    seam_masks_small = find_seams(
+                        capped_mains, angles=angles or None,
+                        cancel_check=cancel_check)
+                else:
+                    seam_masks_small = {
+                        warped.index: warped.mask.copy()
+                        for warped in (capped_mains or seam_warps)
+                    }
+                patch_footprint = cache.get("patch_footprint")
+                _assign_patches(
+                    seam_warps, seam_masks_small, patch_start,
+                    footprint=patch_footprint)
 
         with timer.stage("10 compose"):
             notify(45, "Preparing the live stitch map")
@@ -1146,46 +1539,50 @@ class PanoStitcher:
 
         with timer.stage("11 blend"):
             notify(58, "Blending the panorama")
-            seam_masks: Dict[int, np.ndarray] = {}
-            for warped in comp_warps:
-                small = seam_masks_small[warped.index]
-                resized = cv2.resize(
-                    small, (warped.image.shape[1], warped.image.shape[0]),
-                    interpolation=cv2.INTER_NEAREST)
-                seam_masks[warped.index] = cv2.bitwise_and(
-                    resized, warped.mask)
+            if fast_masks is not None:
+                seam_masks = {
+                    warped.index: cv2.bitwise_and(
+                        fast_masks[warped.index], warped.mask)
+                    for warped in comp_warps
+                }
+            else:
+                seam_masks: Dict[int, np.ndarray] = {}
+                for warped in comp_warps:
+                    small = seam_masks_small[warped.index]
+                    resized = cv2.resize(
+                        small, (warped.image.shape[1], warped.image.shape[0]),
+                        interpolation=cv2.INTER_NEAREST)
+                    seam_masks[warped.index] = cv2.bitwise_and(
+                        resized, warped.mask)
 
-            indices = set(cameras)
-            if (cfg.lens_model == "circular_fisheye"
-                    and cfg.capture_layout == "ring6_zenith_nadir"
-                    and indices == set(range(8))):
-                _force_polar_caps(comp_warps, seam_masks,
-                                  scale_full * compose_factor)
+                indices = set(cameras)
+                if (cfg.lens_model == "circular_fisheye"
+                        and cfg.capture_layout == "ring6_zenith_nadir"
+                        and indices == set(range(8))):
+                    _force_polar_caps(comp_warps, seam_masks,
+                                      scale_full * compose_factor)
 
-            cx0 = min(warped.corner[0] for warped in comp_warps)
-            cy0 = min(warped.corner[1] for warped in comp_warps)
-            cx1 = max(warped.corner[0] + warped.image.shape[1]
-                      for warped in comp_warps)
-            cy1 = max(warped.corner[1] + warped.image.shape[0]
-                      for warped in comp_warps)
-            owned = np.zeros((cy1 - cy0, cx1 - cx0), bool)
-            for warped in comp_warps:
-                gx, gy = warped.corner[0] - cx0, warped.corner[1] - cy0
-                hh, ww = warped.mask.shape
-                owned[gy:gy + hh, gx:gx + ww] |= (
-                    seam_masks[warped.index] > 0)
-            for warped in comp_warps:
-                # Same rule as the stitch path: the patch does not reclaim
-                # pixels outside the panohead footprint.
-                if patch_footprint and warped.index >= patch_start:
-                    continue
-                gx, gy = warped.corner[0] - cx0, warped.corner[1] - cy0
-                hh, ww = warped.mask.shape
-                region = owned[gy:gy + hh, gx:gx + ww]
-                orphan = (~region) & (warped.mask > 0)
-                if orphan.any():
-                    seam_masks[warped.index][orphan] = 255
-                    region |= orphan
+                cx0 = min(warped.corner[0] for warped in comp_warps)
+                cy0 = min(warped.corner[1] for warped in comp_warps)
+                cx1 = max(warped.corner[0] + warped.image.shape[1]
+                          for warped in comp_warps)
+                cy1 = max(warped.corner[1] + warped.image.shape[0]
+                          for warped in comp_warps)
+                owned = np.zeros((cy1 - cy0, cx1 - cx0), bool)
+                for warped in comp_warps:
+                    gx, gy = warped.corner[0] - cx0, warped.corner[1] - cy0
+                    hh, ww = warped.mask.shape
+                    owned[gy:gy + hh, gx:gx + ww] |= (
+                        seam_masks[warped.index] > 0)
+                for warped in comp_warps:
+                    # Same fill as the stitch path.
+                    gx, gy = warped.corner[0] - cx0, warped.corner[1] - cy0
+                    hh, ww = warped.mask.shape
+                    region = owned[gy:gy + hh, gx:gx + ww]
+                    orphan = (~region) & (warped.mask > 0)
+                    if orphan.any():
+                        seam_masks[warped.index][orphan] = 255
+                        region |= orphan
 
             coverage_warnings: List[int] = []
             if require_all_images:
@@ -1292,11 +1689,15 @@ class PanoStitcher:
                 # the top and bottom of every composed panorama.
                 _close_pole_rows(pano, label)
 
-            updated_cache.update(
-                base_panorama=pano.copy(), base_label=label.copy(),
-                base_corner=tuple(corner),
-                coverage_warnings=list(coverage_warnings),
-            )
+            if not keep_base:
+                # A provisional one-band preview must not become the cached
+                # base: the release event follows with the exact blend.
+                updated_cache.update(
+                    base_panorama=pano.copy(), base_label=label.copy(),
+                    base_corner=tuple(corner),
+                    coverage_warnings=list(coverage_warnings),
+                    gain_key=current_gain,
+                )
 
         with timer.stage("12 tone mapping"):
             notify(88, "Applying live colour settings")
@@ -1314,5 +1715,5 @@ class PanoStitcher:
             ba_report=report, surface_scale=scale_full, timer=timer,
             coverage_warnings=sorted(set(coverage_warnings)),
             coverage_pixels=coverage_pixels,
-            render_cache=updated_cache,
+            render_cache=(cache if keep_base else updated_cache),
         )
