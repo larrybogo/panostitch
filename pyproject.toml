@@ -7,7 +7,7 @@ name = "panostitch"
 version = "1.0.100.20"
 description = "A 360° panorama stitcher for fisheye and wide-angle panohead captures, with bundle adjustment, graph-cut seams, multiband blending, manual control points and a desktop window"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { file = "LICENSE" }
 authors = [{ name = "Adarsh Ranjan" }]
 keywords = ["panorama", "image-stitching", "bundle-adjustment", "computer-vision"]
