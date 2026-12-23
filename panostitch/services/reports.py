@@ -211,6 +211,17 @@ def _save_control_points(images: List[np.ndarray], report: Dict[str, Any],
     for number, pair in labels:
         for view, (x, y) in zip(sides, pair):
             _draw_point(view, round(x * scale), round(y * scale), number)
+    if labels:
+        xs = [pair[0][0] * scale for _, pair in labels]
+        xs += [left_width + pair[1][0] * scale for _, pair in labels]
+        ys = [pair[0][1] * scale for _, pair in labels]
+        ys += [pair[1][1] * scale for _, pair in labels]
+        pad = max(32, round(0.18 * max(max(xs) - min(xs), max(ys) - min(ys))))
+        x0 = max(0, int(min(xs) - pad))
+        y0 = max(0, int(min(ys) - pad))
+        x1 = min(canvas.shape[1], int(max(xs) + pad) + 1)
+        y1 = min(canvas.shape[0], int(max(ys) + pad) + 1)
+        canvas = canvas[y0:y1, x0:x1]
     write_image(path, canvas)
 
 

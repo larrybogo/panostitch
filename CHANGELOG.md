@@ -1,5 +1,11 @@
 # Panostitch changelog
 
+## 1.0.100.23
+
+- **Removed the Match lines and Warped blend pair views.** The Alignment view now shows the control-point pair only, and the alignment no longer writes those unused pair images.
+- **The pair view is zoomed to the control points.** The two-frame pair image is cropped around the labelled matches with padding, so the pair fills the viewer at a useful size. The separate Control points editor keeps its 18% default; **Fit** remains.
+- Fixes from 1.0.100.22: desktop first, the last completed panorama stays available in the 360 view while edits are pending, and the control-point editor opens at 18%.
+
 ## 1.0.100.22
 
 - **Desktop first.** The main Panostitch menu entry and the `panostitch` launcher now open the Qt desktop window. The browser remains available as **Panostitch (browser)** and with `panostitch gui`.

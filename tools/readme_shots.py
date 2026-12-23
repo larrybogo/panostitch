@@ -81,11 +81,8 @@ def capture(page, dest, errors, args):
     wait(page, "aligned")
     if page.is_disabled("#preview"):
         raise RuntimeError(page.inner_text("#status"))
-    for mode, key in (("points", "pair-overlay"), ("matches", "matches"), ("warp", "warp")):
-        page.click(f"#{mode}Mode")
-        page.wait_for_selector("#viewerImg:visible")
-        shot(page, dest, key)
-    page.click("#pointsMode")
+    page.wait_for_selector("#viewerImg:visible")
+    shot(page, dest, "pair-overlay")
     page.click("#preview")
     final = wait(page, "done")
     if page.is_disabled("#save"):

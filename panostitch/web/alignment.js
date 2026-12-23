@@ -1,6 +1,6 @@
 function showSelected() {
   const pair = reports[selectedIndex];
-  const name = pair && (viewMode === "warp" ? pair.warp : viewMode === "points" ? pair.control || pair.overlay : pair.overlay);
+  const name = pair && pair.control;
   const display = Boolean(pair?.verified && name && pair.has_overlay !== false);
   $("pairTitle").textContent = pair ? `Frames ${pair.i + 1} and ${pair.j + 1}` : "Overlap";
   $("viewerImg").hidden = !display;
@@ -10,14 +10,8 @@ function showSelected() {
     "This pair could not be verified. Check the frame order or add matching control points.";
   const count = pair?.visible_labels ? `${pair.visible_labels} shown. ` : "";
   $("viewHint").textContent = display && pair.refined ?
-    "Original alignment. Open Control points to inspect the refined matches." : display ? {
-    points: `${count}Matching numbers identify the same feature in both frames.`,
-    matches: "Green: RANSAC inliers. Red: rejected matches.",
-    warp: "The right frame is warped onto the left frame.",
-  }[viewMode] : pair?.status || "";
-  for (const mode of ["matches", "points", "warp"]) {
-    $(mode + "Mode").setAttribute("aria-pressed", String(viewMode === mode));
-  }
+    "Original alignment. Open Control points to inspect the refined matches." : display ?
+    `${count}Matching numbers identify the same feature in both frames.` : pair?.status || "";
   if (display) setImage($("viewerImg"), name);
   else $("viewerImg").removeAttribute("src");
 }
@@ -76,14 +70,11 @@ function renderPairs(data, selected = reports[selectedIndex]) {
   selectPair(match ?? visible.find(i => reports[i].verified) ?? visible[0] ?? -1);
 }
 $("showRejected").onchange = () => renderPairs(lastState);
-for (const mode of ["matches", "points", "warp"]) {
-  $(mode + "Mode").onclick = $(mode + "Menu").onclick = () => {
-    viewMode = mode;
-    showView("alignment");
-    showSelected();
-    fitImage($("viewerImg"));
-  };
-}
+$("pointsMode").onclick = () => {
+  showView("alignment");
+  showSelected();
+  fitImage($("viewerImg"));
+};
 function drawPanorama() {
   const overlay = Boolean(showPanoramaOverlay && panoramaOverlay);
   const img = $("panoImg");

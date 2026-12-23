@@ -255,14 +255,14 @@ def test_folder_chooser_cancellation_and_manual_path_fallback(page, capture):
 def test_build_folder_and_save_dialog_fallback(page, tmp_path):
     builds = tmp_path / "Test builds"
     builds.mkdir()
-    (builds / "panostitch_1.0.100.22_all.deb").write_bytes(b"test file only")
+    (builds / "panostitch_1.0.100.24_all.deb").write_bytes(b"test file only")
     page.route("**/api/choose-folder", lambda r: r.fulfill(status=400, json={"error": "Native chooser unavailable."}))
     page.click('[aria-controls="helpMenu"]')
     page.click("#checkUpdates")
     page.wait_for_selector("#appDialog[open]")
     page.fill("#enteredPath", str(builds))
     page.click("#appDialogOk")
-    page.wait_for_function("$('updateSummary').textContent.includes('1.0.100.22')")
+    page.wait_for_function("$('updateSummary').textContent.includes('1.0.100.24')")
     assert page.is_visible("#updateInstall")
     assert str(builds) in page.inner_text("#updateCommand")
     page.click("#updateClose")

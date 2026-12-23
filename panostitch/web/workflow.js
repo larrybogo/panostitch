@@ -201,7 +201,7 @@ function applyStepGating(data = lastState) {
   disable("patchSavePano", working || !current || Boolean(patchState.entry) || patchState.working);
   disable("editorMerge", working || !needsOptimization || editorDetached);
   disable("panoramaTab", !available);
-  disable("alignmentTab pointsMenu matchesMenu warpMenu", !pairs || painting);
+  disable("alignmentTab pointsMenu", !pairs || painting);
   disable("sourcesTab", painting);
   disable("panoMapToggle", !available || !data.panorama_overlay || data.panorama_stage === "stale" || painting);
   disable("sphereToggle", !available || painting);

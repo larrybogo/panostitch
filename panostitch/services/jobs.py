@@ -41,9 +41,7 @@ from .reports import (
     _reports_from_selected_pair,
     _save_control_point_views,
     _save_control_points,
-    _save_overlay,
     _save_panorama_editor_overlay,
-    _save_warp_preview,
 )
 from .retouch import _apply_pending_patches, _project_patches_payload, stage_render_edits
 from .sessions import (
@@ -202,19 +200,15 @@ def _run_job(image_dir: str, settings: Dict[str, Any],
                 normalized_manual.get((a, b), []))
             if pair_match is not None:
                 pairs.append(pair_match)
-            report["overlay"] = f"pair_{a + 1}_{b + 1}.jpg"
             report["control"] = f"control_{a + 1}_{b + 1}.jpg"
-            report["warp"] = f"warp_{a + 1}_{b + 1}.jpg"
             report["control_points"] = _editor_control_payload(
                 points, len(normalized_manual.get((a, b), [])))
             # Failed pairs remain selectable. Use the original editor images
             # for these, as there is no verified transformation to illustrate.
             report["has_overlay"] = report["verified"]
             if report["verified"]:
-                _save_overlay(images, report, points, out_dir / report["overlay"])
                 _save_control_points(images, report, points, out_dir / report["control"])
                 _save_control_point_views(images, report, points, out_dir)
-                _save_warp_preview(images, report, homography, out_dir / report["warp"])
             reports.append(report)
         _raise_if_cancelled(cancel)
         phase_times["match+report"] = time.time() - phase_started
