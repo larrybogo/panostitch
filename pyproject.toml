@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "panostitch"
-version = "1.0.100.24"
+version = "1.0.100.25"
 description = "A 360° panorama stitcher for fisheye and wide-angle panohead captures, with bundle adjustment, graph-cut seams, multiband blending, manual control points and a desktop window"
 readme = "README.md"
 requires-python = ">=3.10"

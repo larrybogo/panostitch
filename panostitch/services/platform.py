@@ -1,6 +1,7 @@
 """Desktop file pickers, viewers, editors and local updates."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -255,78 +256,114 @@ def _installed_package_version() -> str:
     return value if result.returncode == 0 and value else __version__
 
 
-def _update_folder_store() -> Path:
-    """Where the last checked build folder is remembered, between runs."""
-    return _recovery_path().parent / "update_folder"
+GITHUB_REPO = "larrybogo/panostitch"
+
+
+def _gh_executable() -> str | None:
+    found = shutil.which("gh")
+    if found:
+        return found
+    for candidate in (Path.home() / ".local" / "bin" / "gh",
+                      Path("/usr/local/bin/gh"), Path("/usr/bin/gh")):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _github_release() -> Tuple[dict | None, str]:
+    """The latest published GitHub release, authenticated with the GitHub CLI."""
+    gh = _gh_executable()
+    if not gh:
+        return None, ("GitHub CLI is not installed. Install it and run "
+                      "`gh auth login`, then check for updates again.")
+    try:
+        done = subprocess.run(
+            [gh, "api", f"repos/{GITHUB_REPO}/releases/latest"],
+            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, f"Could not reach GitHub: {exc}"
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip()[-400:]
+        return None, ("Could not read the latest GitHub release. Run "
+                      "`gh auth login` and check again." + (" " + detail if detail else ""))
+    try:
+        release = json.loads(done.stdout)
+    except (TypeError, ValueError) as exc:
+        return None, f"GitHub returned an unreadable release: {exc}"
+    if not isinstance(release, dict) or release.get("draft"):
+        return None, "No published GitHub release is available."
+    return release, ""
 
 
 def _check_for_updates(folder: str = "") -> Dict[str, Any]:
-    """Look for a newer Panostitch package in the folder builds are copied to.
+    """Check the latest published GitHub release for a newer .deb package.
 
-    The folder is remembered after the first successful check, so the button
-    is one click after that.  Nothing is installed here: the answer is the
-    package, its version and the exact command to install it.
+    The GitHub CLI supplies authentication for this private repository. The
+    local build-folder argument is kept for older callers and ignored.
     """
-    folder = str(folder or "").strip()
-    remembered = _update_folder_store()
-    if not folder:
-        try:
-            folder = remembered.read_text(encoding="utf-8").strip()
-        except OSError:
-            folder = ""
     current = _installed_package_version()
     current_key = _version_key(current)
-    result: Dict[str, Any] = {"current": current, "folder": folder,
-                              "newer": False, "latest": None,
-                              "package_count": 0}
-    if not folder:
-        result["needs_folder"] = True
+    result: Dict[str, Any] = {"current": current, "source": "github",
+                              "repo": GITHUB_REPO, "newer": False,
+                              "latest": None}
+    release, error = _github_release()
+    if error:
+        result["error"] = error
         return result
-    root = Path(folder).expanduser()
-    if not root.is_dir():
-        result["error"] = "That folder does not exist."
-        return result
-    try:
-        root = root.resolve()
-    except OSError:
-        pass
-    result["folder"] = str(root)
-    packages = []
-    for entry in root.glob("panostitch_*_all.deb"):
-        match = _UPDATE_PACKAGE.match(entry.name)
-        if not match or not entry.is_file():
+    tag = str(release.get("tag_name") or "")
+    candidates = []
+    for asset in release.get("assets") or []:
+        name = str(asset.get("name") or "")
+        match = _UPDATE_PACKAGE.match(name)
+        if not match or not asset.get("browser_download_url"):
             continue
         version = tuple(int(part) for part in match.groups() if part is not None)
-        try:
-            modified = entry.stat().st_mtime
-        except OSError:
-            modified = 0.0
-        packages.append((version, modified, entry))
-    result["package_count"] = len(packages)
-    if not packages:
+        candidates.append((version, name, asset))
+    if not candidates:
+        result["error"] = "The latest GitHub release has no installable .deb package."
         return result
-    version, _, newest = max(packages, key=lambda item: (item[0], item[1]))
-    try:
-        size = newest.stat().st_size
-    except OSError:
-        size = 0
-    result["latest"] = {
+    version, name, asset = max(candidates, key=lambda item: item[0])
+    latest = {
         "version": ".".join(str(part) for part in version),
-        "file": newest.name,
-        "path": str(newest),
-        "size": size,
+        "file": name,
+        "release": tag,
+        "url": str(asset.get("browser_download_url") or ""),
+        "size": int(asset.get("size") or 0),
     }
-    # 1.0.100 replaces 1.0.100~preview1: the same numbers, but the preview
-    # sorts first.  A plain tuple comparison alone would call them equal.
+    result["latest"] = latest
     result["newer"] = (version > current_key
                        or (version == current_key and "~" in current))
-    result["command"] = "sudo apt install --reinstall --allow-downgrades " + shlex.quote(str(newest))
-    try:
-        remembered.parent.mkdir(parents=True, exist_ok=True)
-        remembered.write_text(str(root) + "\n", encoding="utf-8")
-    except OSError:
-        pass
+    result["command"] = (
+        f"gh release download {shlex.quote(tag)} -R {GITHUB_REPO} "
+        f"-p {shlex.quote(name)} -D ~/Downloads && "
+        f"sudo apt install --reinstall --allow-downgrades ~/Downloads/{shlex.quote(name)}")
     return result
+
+
+def _download_update_package(latest: Dict[str, Any]) -> Tuple[Path | None, str]:
+    """Download the release asset named by the update check into the cache."""
+    gh = _gh_executable()
+    if not gh:
+        return None, ("GitHub CLI is not installed. Install it and run "
+                      "`gh auth login`, then try again.")
+    tag = str(latest.get("release") or "")
+    name = str(latest.get("file") or "")
+    if not tag or not name:
+        return None, "The update has no release asset to download."
+    cache = _recovery_path().parent / "updates"
+    cache.mkdir(parents=True, exist_ok=True)
+    target = cache / name
+    try:
+        done = subprocess.run(
+            [gh, "release", "download", tag, "-R", GITHUB_REPO,
+             "-p", name, "-D", str(cache), "--clobber"],
+            capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, f"Could not download the update: {exc}"
+    if done.returncode != 0 or not target.is_file():
+        detail = (done.stderr or done.stdout or "").strip()[-400:]
+        return None, ("Could not download the GitHub release. " + detail).strip()
+    return target, ""
 
 
 def _choose_image_file(initial_path: str = "") -> Tuple[str | None, str | None]:

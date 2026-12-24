@@ -1,5 +1,11 @@
 # Panostitch changelog
 
+## 1.0.100.25
+
+- **Updates now come from GitHub.** Check for updates reads the latest published GitHub release and installs its `.deb` from inside the program. The release must be uploaded to GitHub first; the local build folder is no longer the update source.
+- Because the repository is private, the updater uses the GitHub CLI (`gh`) already signed in on the machine. It downloads the release asset, then uses the normal system password prompt to install it.
+- This builds on 1.0.100.24 (the welcome illustration as the top-left logo), 1.0.100.23 (removed Match lines/Warped blend and zoomed pair view) and 1.0.100.22 (desktop default, persistent last panorama, 18% editor and keyboard zoom).
+
 ## 1.0.100.24
 
 - The top-left Panostitch logo now uses the same landscape and panorama-frame illustration as the welcome screen.

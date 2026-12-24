@@ -252,19 +252,19 @@ def test_folder_chooser_cancellation_and_manual_path_fallback(page, capture):
     assert page.is_enabled("#run") and page.locator("#sourceImages .source-card").count() == 3
 
 
-def test_build_folder_and_save_dialog_fallback(page, tmp_path):
-    builds = tmp_path / "Test builds"
-    builds.mkdir()
-    (builds / "panostitch_1.0.100.25_all.deb").write_bytes(b"test file only")
-    page.route("**/api/choose-folder", lambda r: r.fulfill(status=400, json={"error": "Native chooser unavailable."}))
+def test_github_update_and_save_dialog_fallback(page, tmp_path):
+    page.route("**/api/update-check**", lambda r: r.fulfill(json={
+        "current": "1.0.100.24", "source": "github", "newer": True,
+        "latest": {"version": "1.0.100.25", "file": "panostitch_1.0.100.25_all.deb",
+                   "release": "v1.0.100.25", "url": "https://github.com/example/update.deb",
+                   "size": 1234},
+        "command": "gh release download v1.0.100.25 -R larrybogo/panostitch -p panostitch_1.0.100.25_all.deb -D ~/Downloads",
+    }))
     page.click('[aria-controls="helpMenu"]')
     page.click("#checkUpdates")
-    page.wait_for_selector("#appDialog[open]")
-    page.fill("#enteredPath", str(builds))
-    page.click("#appDialogOk")
     page.wait_for_function("$('updateSummary').textContent.includes('1.0.100.25')")
     assert page.is_visible("#updateInstall")
-    assert str(builds) in page.inner_text("#updateCommand")
+    assert "gh release download" in page.inner_text("#updateCommand")
     page.click("#updateClose")
     page.route("**/api/choose-save-path", lambda r: r.fulfill(status=400, json={"error": "Save dialog failed."}))
     page.evaluate("window.exportPicker = choosePath('choose-save-path', 'test.jpg'); void 0")

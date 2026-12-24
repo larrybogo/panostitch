@@ -1,12 +1,4 @@
 // ---- update check ---------------------------------------------------------
-const UPDATE_FOLDER_KEY = "panostitch.updateFolder";
-function rememberedUpdateFolder() {
-  try { return localStorage.getItem(UPDATE_FOLDER_KEY) || ""; }
-  catch (error) { return ""; }
-}
-function rememberUpdateFolder(folder) {
-  try { localStorage.setItem(UPDATE_FOLDER_KEY, folder); } catch (error) { /* private mode */ }
-}
 let updateLatest = null;
 function setUpdateResult(summary, command, latest) {
   updateLatest = latest || null;
@@ -40,55 +32,37 @@ async function installUpdate() {
     $("updateInstall").disabled = false;
   }
 }
-async function fetchUpdateCheck(folder) {
-  const response = await fetch("/api/update-check?folder=" + encodeURIComponent(folder || ""));
+async function fetchUpdateCheck() {
+  const response = await fetch("/api/update-check");
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || (data.error && !data.needs_folder)) {
-    throw new Error(data.error || "Could not check for updates.");
-  }
+  if (!response.ok) throw new Error(data.error || "Could not check GitHub for updates.");
   return data;
 }
-async function checkForUpdates(pickFolder = false) {
+async function checkForUpdates() {
   $("checkUpdates").disabled = true;
-  $("updateFolder").disabled = true;
   $("updatePanel").hidden = false;
-  setUpdateResult("Checking the build folder…", "");
+  setUpdateResult("Checking GitHub for the latest release…", "");
   try {
-    let folder = rememberedUpdateFolder();
-    let data = null;
-    if (!pickFolder) {
-      // The server remembers the folder from an earlier run, so the dialog is
-      // only needed the first time.
-      data = await fetchUpdateCheck(folder);
-    }
-    if (pickFolder || !data || data.needs_folder || data.error) {
-      const start = (data && data.folder) || folder;
-      folder = await choosePath("choose-folder", start || "");
-      $("updatePanel").hidden = false;
-      if (!folder) return setUpdateResult("No build folder selected.", "");
-      data = await fetchUpdateCheck(folder);
-    }
-    if (data.folder) rememberUpdateFolder(data.folder);
+    const data = await fetchUpdateCheck();
+    if (data.error && !data.latest) throw new Error(data.error);
     if (data.newer && data.latest) {
-      setUpdateResult(`Panostitch ${data.latest.version} is ready in ${data.folder}. You are running ${data.current}.`, data.command, data.latest);
+      setUpdateResult(`Panostitch ${data.latest.version} is ready on GitHub. You are running ${data.current}.`, data.command, data.latest);
     } else if (data.latest) {
-      setUpdateResult(`Up to date: ${data.current}. The newest package in ${data.folder} is ${data.latest.version}.`, "");
+      setUpdateResult(`Up to date: ${data.current}. The latest GitHub release is ${data.latest.version}.`, "");
     } else {
-      setUpdateResult(`No panostitch_*.deb package was found in ${data.folder}.`, "");
+      setUpdateResult("No released package was found on GitHub.", "");
     }
   } catch (error) {
-    setUpdateResult(error.message || "Could not check for updates.", "");
+    setUpdateResult(error.message || "Could not check GitHub for updates.", "");
   } finally {
     $("checkUpdates").disabled = false;
-    $("updateFolder").disabled = false;
   }
 }
 if ($("updateInstall")) {
   $("updateInstall").onclick = installUpdate;
 }
 if ($("checkUpdates")) {
-  $("checkUpdates").onclick = () => checkForUpdates(false);
-  $("updateFolder").onclick = () => checkForUpdates(true);
+  $("checkUpdates").onclick = checkForUpdates;
   $("updateClose").onclick = () => { $("updatePanel").hidden = true; };
   $("updateCopy").onclick = async () => {
     const command = $("updateCommand").textContent;

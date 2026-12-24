@@ -1,4 +1,4 @@
-"""Check local package selection and confirmation without installing software."""
+"""Check GitHub release selection and confirmation without installing software."""
 from __future__ import annotations
 
 import shlex
@@ -9,42 +9,57 @@ from panostitch import gui
 from panostitch.services import platform
 
 
-def test_update_check_selects_numeric_versions_and_remembers_the_folder(monkeypatch, tmp_path):
-    monkeypatch.setenv("PANOSTITCH_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setattr(platform, "_installed_package_version", lambda: "1.0.100.9")
-    folder = tmp_path / "Finn's builds $trial"
-    folder.mkdir()
-    assert platform._check_for_updates()["needs_folder"]
-    for version in ("1.0.99", "1.0.100", "1.0.100.20", "1.0.100.9", "1.0.81_build2", "nonsense"):
-        (folder / f"panostitch_{version}_all.deb").write_bytes(b"only a filename fixture")
-    (folder / "panostitch_2.0.0_all.deb").mkdir()
-    result = platform._check_for_updates(str(folder))
-    assert result["package_count"] == 5 and result["newer"]
-    assert result["latest"]["version"] == "1.0.100.20"
-    assert shlex.split(result["command"])[-1] == str(folder.resolve() / "panostitch_1.0.100.20_all.deb")
-    assert platform._check_for_updates() == result
-    monkeypatch.setattr(platform, "_installed_package_version", lambda: "1.0.100.20~preview1")
-    assert platform._check_for_updates()["newer"]
-    monkeypatch.setattr(platform, "_installed_package_version", lambda: "1.0.100.21")
+def release(version: str) -> dict:
+    return {
+        "tag_name": f"v{version}",
+        "assets": [{
+            "name": f"panostitch_{version}_all.deb",
+            "browser_download_url": f"https://github.com/larrybogo/panostitch/releases/download/v{version}/panostitch_{version}_all.deb",
+            "size": 1234,
+        }],
+    }
+
+
+def test_update_check_reads_the_latest_github_release(monkeypatch):
+    monkeypatch.setattr(platform, "_installed_package_version", lambda: "1.0.100.24")
+    monkeypatch.setattr(platform, "_github_release", lambda: (release("1.0.100.25"), ""))
+    result = platform._check_for_updates()
+    assert result["source"] == "github" and result["newer"]
+    assert result["latest"]["version"] == "1.0.100.25"
+    assert result["latest"]["release"] == "v1.0.100.25"
+    assert result["latest"]["file"] == "panostitch_1.0.100.25_all.deb"
+    assert "gh release download" in result["command"]
+    monkeypatch.setattr(platform, "_installed_package_version", lambda: "1.0.100.25")
     assert not platform._check_for_updates()["newer"]
+    monkeypatch.setattr(platform, "_github_release", lambda: (None, "gh auth login is required"))
+    failed = platform._check_for_updates()
+    assert failed["error"] == "gh auth login is required" and not failed["newer"]
 
 
-def test_install_targets_only_the_confirmed_package(monkeypatch, tmp_path):
-    monkeypatch.setenv("PANOSTITCH_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setattr(platform, "_installed_package_version", lambda: "1.0.100.20")
+def test_install_downloads_only_the_confirmed_release(monkeypatch, tmp_path):
+    monkeypatch.setattr(platform, "_installed_package_version", lambda: "1.0.100.24")
+    monkeypatch.setattr(platform, "_github_release", lambda: (release("1.0.100.25"), ""))
     attempts = []
+    downloaded = []
+
+    def fake_download(latest):
+        downloaded.append(latest["version"])
+        target = tmp_path / latest["file"]
+        target.write_bytes(b"package fixture")
+        return target, ""
 
     def fake_installer(path):
         attempts.append(path)
         return False, "No graphical password prompt."
 
+    monkeypatch.setattr(platform, "_download_update_package", fake_download)
     monkeypatch.setattr(platform, "_install_update_package", fake_installer)
-    (tmp_path / "panostitch_1.0.100.21_all.deb").touch()
-    checked = platform._check_for_updates(str(tmp_path))
+    checked = platform._check_for_updates()
     result, status = gui._install_update(checked["latest"])
     assert status == 400 and "password" in result["error"]
     assert result["command"] == checked["command"]
-    (tmp_path / "panostitch_1.0.100.22_all.deb").touch()
-    with pytest.raises(gui.Conflict, match="package has changed"):
+    assert downloaded == ["1.0.100.25"]
+    assert attempts == [str(tmp_path / "panostitch_1.0.100.25_all.deb")]
+    monkeypatch.setattr(platform, "_github_release", lambda: (release("1.0.100.26"), ""))
+    with pytest.raises(gui.Conflict, match="release has changed"):
         gui._install_update(checked["latest"])
-    assert attempts == [checked["latest"]["path"]]

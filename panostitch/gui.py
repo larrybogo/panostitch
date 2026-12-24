@@ -95,13 +95,16 @@ def _choose(action: str, payload: dict) -> dict:
 def _install_update(requested: dict | None = None) -> tuple[dict, int]:
     info = platform._check_for_updates("")
     latest = info.get("latest")
-    if not info.get("newer") or not latest:
-        raise ValueError("No newer package is available in the build folder.")
+    if info.get("error") or not info.get("newer") or not latest:
+        raise ValueError(info.get("error") or "No newer release is available on GitHub.")
     if requested is not None and requested != latest:
-        raise Conflict("The available package has changed. Check for updates again.")
-    installed, detail = platform._install_update_package(str(latest["path"]))
+        raise Conflict("The available release has changed. Check for updates again.")
+    package, error = platform._download_update_package(latest)
+    if package is None:
+        return {"error": f"Could not download the update. {error}", "command": info.get("command", "")}, 400
+    installed, detail = platform._install_update_package(str(package))
     if not installed:
-        return {"error": f"Installation failed. {detail}", "command": info["command"]}, 400
+        return {"error": f"Installation failed. {detail}", "command": info.get("command", "")}, 400
     return {"ok": True, "message": f"Panostitch {latest['version']} installed. Reopen to use it."}, 200
 
 
