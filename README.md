@@ -5,7 +5,7 @@ for a calibrated fisheye on a level panohead. You can check the camera solution
 and inspect individual matches before committing to a full-resolution stitch.
 Processing runs locally, with the same workspace in a browser or Qt window.
 
-Current version: **1.0.100.23**. The 1.0.100.21 studio interface, based on the 1.0.100.20 release, with the desktop, panorama and pair-view fixes below.
+Current version: **1.0.100.24**. The 1.0.100.21 studio interface, based on the 1.0.100.20 release, with the desktop, panorama and pair-view fixes below.
 
 ![Eight fisheye frames in capture order, with camera and output settings](assets/workflow.jpg)
 
@@ -15,7 +15,7 @@ Close the previous version and keep a backup of your project and photos.
 Run these commands from the extracted source directory on Debian 12:
 
 ```sh
-sudo apt install ./dist/panostitch_1.0.100.23_all.deb
+sudo apt install ./dist/panostitch_1.0.100.24_all.deb
 /usr/bin/python3 tools/install_check.py
 export PANOSTITCH_STATE_DIR="$HOME/.local/state/panostitch-trial"
 panostitch

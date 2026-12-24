@@ -1,5 +1,9 @@
 # Panostitch changelog
 
+## 1.0.100.24
+
+- The top-left Panostitch logo now uses the same landscape and panorama-frame illustration as the welcome screen.
+
 ## 1.0.100.23
 
 - **Removed the Match lines and Warped blend pair views.** The Alignment view now shows the control-point pair only, and the alignment no longer writes those unused pair images.

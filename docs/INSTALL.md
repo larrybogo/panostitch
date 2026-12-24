@@ -15,8 +15,8 @@ For other distributions use the [source instructions](#run-from-source).
    and may need an internet connection.
 
    ```sh
-   dpkg-deb -f ./dist/panostitch_1.0.100.23_all.deb Package Version
-   sudo apt install ./dist/panostitch_1.0.100.23_all.deb
+   dpkg-deb -f ./dist/panostitch_1.0.100.24_all.deb Package Version
+   sudo apt install ./dist/panostitch_1.0.100.24_all.deb
    dpkg-query -W panostitch
    ```
 
