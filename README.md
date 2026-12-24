@@ -55,8 +55,8 @@ procedure, see [Installation and rollback](docs/INSTALL.md).
 
 ![The built-in spherical viewer](assets/viewer.jpg)
 
-The screenshots show the actual workspace using eight views reprojected from
-Poly Haven's **Boma** panorama. [Image credits and reproduction](assets/README.md).
+The screenshots show the actual workspace using Panostitch's ten-frame sample
+capture. [Sample capture and screenshot notes](assets/README.md).
 
 
 ## Updating
@@ -71,16 +71,16 @@ The local build folder is no longer the update source.
 
 ## What was verified
 
-The eight-frame Boma comparison against 1.0.100.20 produced identical camera
-layouts, pair counts, seam maps, coverage, decoded pixels and exported JPEGs
-at **3324 × 1662** and **5983 × 2991**. Seven synthetic tests also matched the
-original renders. Two rectilinear cases that crashed during rendering now
-finish with their original camera solutions.
+The studio test suite passes (147 tests). The screenshots use the ten-frame
+sample capture; its full-resolution stitch produced **14958 × 7479** with 20
+verified pairs. A separate verification against 1.0.100.20 used reprojected
+reference panoramas: the camera layouts, pair counts, seam maps, coverage and
+exported files matched on the reference set, and seven synthetic scenes
+matched the earlier solutions.
 
 These comparisons measure changes to the software. A reprojected scene cannot
 establish the quality of a real shoot with lens variation, moving subjects or
-parallax. The original terrace source frames were unavailable for this build.
-See [Verification results and limitations](docs/VERIFICATION.md).
+parallax. See [Verification results and limitations](docs/VERIFICATION.md).
 
 ## Processing and limits
 

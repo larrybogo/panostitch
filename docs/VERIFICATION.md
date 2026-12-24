@@ -67,8 +67,8 @@ camera estimator, bundle adjustment, seam and blending defaults are unchanged.
 
 ### Photographic fixtures
 
-[Boma and Kloppenheim](../assets/README.md) are CC0 photographs
-reprojected into separate views. The supplied Boma sample contains eight
+The verification used reprojected reference panoramas, separate from the
+ten-frame sample shown in the README screenshots. The Boma reference contains eight
 1350 × 2400 PNG frames, two exported reference JPEGs, the original JSON
 manifest and instructions. Select its `frames` subfolder only.
 
