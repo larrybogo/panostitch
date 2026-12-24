@@ -1,13 +1,14 @@
 # Sample capture and screenshots
 
-The five JPEGs here are screenshots of the running **1.0.100.25** interface at
+The five JPEGs here are screenshots of the running **1.0.100.26** interface at
 1440 × 900. They use Panostitch's ten-frame sample capture
 (`pano_bracket_01.jpg` through `pano_bracket_10.jpg`). The source sheet,
 matched points, panorama, stitch map and 360° viewer all come from the same
 session. No third-party panoramas are used.
 
-`panostitch.png` is the 512 × 512 desktop icon from the 1.0.100.20 archive.
-The wordmark symbol, capture illustration and control icons in
+`panostitch.png` is the new 512 × 512 desktop icon: the landscape and
+panorama-frame illustration with the Panostitch wordmark on a black rounded
+square. The browser tab uses the same icon. The control icons in
 `panostitch/web/` are original SVGs. The interface uses locally installed
 system fonts.
 

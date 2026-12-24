@@ -1,5 +1,11 @@
 # Panostitch changelog
 
+## 1.0.100.26
+
+- **New Panostitch icon.** The landscape/panorama illustration with the Panostitch wordmark on a black rounded square is now the application icon, window icon, desktop icon and browser-tab icon.
+- **The public GitHub updater needs no GitHub login.** With the repository now public, Check for updates reads the public GitHub API, downloads the release `.deb` and installs it. The `gh` dependency is gone.
+- Includes 1.0.100.25 (GitHub-first in-app updates) and the earlier studio, desktop, panorama and zoom fixes.
+
 ## 1.0.100.25
 
 - **Updates now come from GitHub.** Check for updates reads the latest published GitHub release and installs its `.deb` from inside the program. The release must be uploaded to GitHub first; the local build folder is no longer the update source.

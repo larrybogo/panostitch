@@ -28,7 +28,7 @@ def test_update_check_reads_the_latest_github_release(monkeypatch):
     assert result["latest"]["version"] == "1.0.100.25"
     assert result["latest"]["release"] == "v1.0.100.25"
     assert result["latest"]["file"] == "panostitch_1.0.100.25_all.deb"
-    assert "gh release download" in result["command"]
+    assert "curl -L" in result["command"]
     monkeypatch.setattr(platform, "_installed_package_version", lambda: "1.0.100.25")
     assert not platform._check_for_updates()["newer"]
     monkeypatch.setattr(platform, "_github_release", lambda: (None, "gh auth login is required"))

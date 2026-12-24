@@ -5,7 +5,7 @@ for a calibrated fisheye on a level panohead. You can check the camera solution
 and inspect individual matches before committing to a full-resolution stitch.
 Processing runs locally, with the same workspace in a browser or Qt window.
 
-Current version: **1.0.100.25**. The 1.0.100.21 studio interface, based on the 1.0.100.20 release, with the desktop, panorama and pair-view fixes below.
+Current version: **1.0.100.26**. The 1.0.100.21 studio interface, based on the 1.0.100.20 release, with the desktop, panorama and pair-view fixes below.
 
 ![Eight fisheye frames in capture order, with camera and output settings](assets/workflow.jpg)
 
@@ -15,7 +15,7 @@ Close the previous version and keep a backup of your project and photos.
 Run these commands from the extracted source directory on Debian 12:
 
 ```sh
-sudo apt install ./dist/panostitch_1.0.100.25_all.deb
+sudo apt install ./dist/panostitch_1.0.100.26_all.deb
 /usr/bin/python3 tools/install_check.py
 export PANOSTITCH_STATE_DIR="$HOME/.local/state/panostitch-trial"
 panostitch
@@ -61,13 +61,7 @@ capture. [Sample capture and screenshot notes](assets/README.md).
 
 ## Updating
 
-**Check for updates…** reads the latest published GitHub release and installs its `.deb` from inside the app. The release must be uploaded to GitHub before the updater can see it. This repository is private, so the machine needs the GitHub CLI (`gh`) installed and signed in:
-
-```sh
-gh auth login
-```
-
-The local build folder is no longer the update source.
+**Check for updates…** reads the latest published public GitHub release and installs its `.deb` from inside the app. The release must be uploaded to GitHub before the updater can see it. No GitHub login is needed. The local build folder is no longer the update source.
 
 ## What was verified
 

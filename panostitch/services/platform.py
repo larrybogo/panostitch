@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -259,48 +261,28 @@ def _installed_package_version() -> str:
 GITHUB_REPO = "larrybogo/panostitch"
 
 
-def _gh_executable() -> str | None:
-    found = shutil.which("gh")
-    if found:
-        return found
-    for candidate in (Path.home() / ".local" / "bin" / "gh",
-                      Path("/usr/local/bin/gh"), Path("/usr/bin/gh")):
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    return None
-
-
 def _github_release() -> Tuple[dict | None, str]:
-    """The latest published GitHub release, authenticated with the GitHub CLI."""
-    gh = _gh_executable()
-    if not gh:
-        return None, ("GitHub CLI is not installed. Install it and run "
-                      "`gh auth login`, then check for updates again.")
+    """The latest published GitHub release. The repository is public."""
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
+        headers={"Accept": "application/vnd.github+json",
+                 "User-Agent": f"Panostitch/{__version__}"})
     try:
-        done = subprocess.run(
-            [gh, "api", f"repos/{GITHUB_REPO}/releases/latest"],
-            capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired) as exc:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            release = json.load(response)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None, "No published GitHub release is available."
+        return None, f"GitHub returned {exc.code} while checking for updates."
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
         return None, f"Could not reach GitHub: {exc}"
-    if done.returncode != 0:
-        detail = (done.stderr or done.stdout or "").strip()[-400:]
-        return None, ("Could not read the latest GitHub release. Run "
-                      "`gh auth login` and check again." + (" " + detail if detail else ""))
-    try:
-        release = json.loads(done.stdout)
-    except (TypeError, ValueError) as exc:
-        return None, f"GitHub returned an unreadable release: {exc}"
     if not isinstance(release, dict) or release.get("draft"):
         return None, "No published GitHub release is available."
     return release, ""
 
 
 def _check_for_updates(folder: str = "") -> Dict[str, Any]:
-    """Check the latest published GitHub release for a newer .deb package.
-
-    The GitHub CLI supplies authentication for this private repository. The
-    local build-folder argument is kept for older callers and ignored.
-    """
+    """Check the latest published GitHub release for a newer .deb package."""
     current = _installed_package_version()
     current_key = _version_key(current)
     result: Dict[str, Any] = {"current": current, "source": "github",
@@ -334,35 +316,28 @@ def _check_for_updates(folder: str = "") -> Dict[str, Any]:
     result["newer"] = (version > current_key
                        or (version == current_key and "~" in current))
     result["command"] = (
-        f"gh release download {shlex.quote(tag)} -R {GITHUB_REPO} "
-        f"-p {shlex.quote(name)} -D ~/Downloads && "
+        f"curl -L -o ~/Downloads/{shlex.quote(name)} {shlex.quote(latest['url'])} && "
         f"sudo apt install --reinstall --allow-downgrades ~/Downloads/{shlex.quote(name)}")
     return result
 
 
 def _download_update_package(latest: Dict[str, Any]) -> Tuple[Path | None, str]:
-    """Download the release asset named by the update check into the cache."""
-    gh = _gh_executable()
-    if not gh:
-        return None, ("GitHub CLI is not installed. Install it and run "
-                      "`gh auth login`, then try again.")
-    tag = str(latest.get("release") or "")
+    """Download the public release asset named by the update check."""
+    url = str(latest.get("url") or "")
     name = str(latest.get("file") or "")
-    if not tag or not name:
+    if not url or not name:
         return None, "The update has no release asset to download."
     cache = _recovery_path().parent / "updates"
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / name
+    request = urllib.request.Request(
+        url, headers={"User-Agent": f"Panostitch/{__version__}"})
     try:
-        done = subprocess.run(
-            [gh, "release", "download", tag, "-R", GITHUB_REPO,
-             "-p", name, "-D", str(cache), "--clobber"],
-            capture_output=True, text=True, timeout=600)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return None, f"Could not download the update: {exc}"
-    if done.returncode != 0 or not target.is_file():
-        detail = (done.stderr or done.stdout or "").strip()[-400:]
-        return None, ("Could not download the GitHub release. " + detail).strip()
+        with urllib.request.urlopen(request, timeout=600) as response, target.open("wb") as handle:
+            shutil.copyfileobj(response, handle)
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        target.unlink(missing_ok=True)
+        return None, f"Could not download the GitHub release: {exc}"
     return target, ""
 
 
