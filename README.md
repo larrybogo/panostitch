@@ -116,9 +116,3 @@ and Debian application. The CLI remains available via `python -m panostitch`.
 
 [Changes](CHANGELOG.md) · [Design](DESIGN.md) · [Release notes for maintainers](docs/RELEASING.md)
 · [Earlier roadmap](docs/ROADMAP.md) · [Original improvement plan](docs/Panostitch-improvement-plan.pdf)
-
-## Licence
-
-MIT. The original Panostitch was written by Adarsh Ranjan. The capture
-workflow, constrained solver, seam and blend stages and Debian packaging were
-developed on that foundation. See [LICENSE](LICENSE).
